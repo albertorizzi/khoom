@@ -59,7 +59,7 @@ Run from the root.
 
 ```bash
 just build              # on-chain (writes the blueprint), then off-chain
-just test               # all unit tests + model/backend tests + frontend typecheck + devnet e2e (~3 min)
+just test               # all unit tests + model/backend tests + frontend typecheck + devnet e2e (~2 min)
 just test-on-chain      # aiken check: fast, use it while writing validators
 just test-off-chain     # off-chain unit tests (e2e skipped without a devnet)
 just test-model         # typecheck + tests of @khoom/model
@@ -106,7 +106,7 @@ The generated **gift card** example (`giftcard.ak`, `spec/giftcard.md`, `off-cha
 
 - Branch from `main` (`feat/…`, `fix/…`, `chore/…`, `docs/…`), open a PR, merge only with green CI.
 - Conventional Commits, in English: `feat(distribution): claim with MPF proof`.
-- Small PRs: a CI run takes ~3 minutes, mostly the devnet e2e.
+- Small PRs: a CI run takes ~2 minutes, mostly the devnet e2e. Pull requests that only touch documentation (`*.md`, `docs/`, `.claude/`, `LICENSE`) skip build and tests and pass in seconds.
 - Feature freeze on **13 Dec 2026, 12:00 UTC**; submission at 18:00 UTC.
 
 ## Cardano knowledge: use cardano-dev-skills

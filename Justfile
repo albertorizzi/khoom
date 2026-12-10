@@ -33,6 +33,37 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Khoom app: shared model, backend, frontend (npm workspaces) ---
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+test-model: _install
+    @echo '{{BOLD + CYAN}}▶ model · testing{{NORMAL}}'
+    @npm run --silent typecheck -w model
+    @npm run --silent test -w model
+
+test-backend: _install
+    @echo '{{BOLD + CYAN}}▶ backend · testing{{NORMAL}}'
+    @npm run --silent typecheck -w backend
+    @npm run --silent test -w backend
+
+typecheck-frontend: _install
+    @echo '{{BOLD + CYAN}}▶ frontend · type-checking{{NORMAL}}'
+    @npm run --silent typecheck -w frontend
+
+# Run the dApp against the network in .env (preprod). Needs frontend/.env.local
+# (copy frontend/.env.example).
+frontend: build-on-chain build-off-chain
+    npm run dev -w frontend
+
+# Run the API. Needs backend/.env (copy backend/.env.example) and Postgres (`just db`).
+backend: _install
+    npm run dev -w backend
+
+# Start a local Postgres for the backend (Docker).
+db:
+    docker compose up -d postgres
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
@@ -40,7 +71,7 @@ build: build-on-chain build-off-chain
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-model test-backend typecheck-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
@@ -48,4 +79,5 @@ clean:
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
+    rm -rf node_modules frontend/.next
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

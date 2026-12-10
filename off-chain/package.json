@@ -1,5 +1,5 @@
 {
-  "name": "khoom-off-chain",
+  "name": "@khoom/off-chain",
   "version": "0.0.0",
   "description": "Off-chain GiftCard + contracts-library Settings bindings for khoom — importable as a library",
   "type": "module",
@@ -43,5 +43,6 @@
     "tsx": "^4.0.0",
     "typescript": "^5.0.0",
     "vitest": "^2.0.0"
-  }
+  },
+  "private": true
 }

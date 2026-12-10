@@ -68,12 +68,15 @@ function readEnv(): Record<string, string> {
 
 const env = readEnv();
 const enabled = !!env.INDEXER_URL && !!env.YACI_ADMIN_URL;
+// Tests and hooks that wait for the chain. Vitest's default hook timeout
+// (10 s) is too short for the faucet top-up and a confirmed transaction.
+const CHAIN_TIMEOUT = 300_000;
 const ADA = 1_000_000n;
 const lovelace = (n: bigint) => [{ unit: "lovelace", quantity: n.toString() }];
 
 type Member = { name: string; wallet: MeshWallet; keyHash: string; address: string };
 
-describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: 300_000 }, () => {
+describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, () => {
   let provider: DevnetProvider;
   let alice: Member, bob: Member, carol: Member, dave: Member;
 
@@ -158,7 +161,7 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: 300_000 }, () => {
     }
     // A second UTxO for collateral.
     await payFrom(alice, alice.address, 50n * ADA);
-  });
+  }, CHAIN_TIMEOUT);
 
   // ------------------------------------------------------------ treasury
 
@@ -168,7 +171,7 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: 300_000 }, () => {
     beforeAll(async () => {
       t = treasury({ members: [alice.keyHash, bob.keyHash, carol.keyHash], required: 2 }, { type: "script" }, 0);
       await payFrom(alice, t.address, 1_000n * ADA);
-    });
+    }, CHAIN_TIMEOUT);
 
     it("spends with 2 signatures", async () => {
       const before = lovelaceOf(await utxosAt(dave.address));
@@ -397,7 +400,7 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: 300_000 }, () => {
 
       // 3. Deposit: a plain payment to the account address.
       await payFrom(alice, accountBech32, 50n * ADA);
-    });
+    }, CHAIN_TIMEOUT);
 
     // Spends the largest account UTxO (never the settings): `amount` to
     // carol (with `datum`, as a DeFi order would carry), the rest back.

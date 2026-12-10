@@ -112,7 +112,13 @@ async function poll<T>(
     // Launch the Settings instance, unpaused.
     const launch = await launchSettings({ ...settingsInput, applyDelay: 0 });
     await waitForTx(provider, await signAndSubmit(launch.built));
-    const settings = new ProtocolSettings({ ...settingsInput, deployment: launch.deployment });
+    // The default propose window (3 minutes, sized for public networks) is
+    // what apply waits out; the devnet's fast blocks need far less.
+    const settings = new ProtocolSettings({
+      ...settingsInput,
+      deployment: launch.deployment,
+      proposeTtlMs: 20_000,
+    });
     expect(await settings.read()).toEqual({ paused: false, pending: null });
 
     const contract = new GiftCardContract({

@@ -150,6 +150,13 @@
   color: var(--sidebar-foreground);
 }
 
+/* A scroll area that does not shout: the thumb in the muted tone, no track. */
+@utility scroll-slim {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 20%, transparent) transparent;
+  scrollbar-gutter: stable;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

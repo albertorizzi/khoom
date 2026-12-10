@@ -2,8 +2,7 @@
 
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { toast } from "sonner";
-import { errorMessage } from "@/lib/errors";
+import { notify } from "@/lib/notify";
 
 /**
  * The cache and everything that happens to every call: how a failure is shown, what is retried,
@@ -13,7 +12,7 @@ import { errorMessage } from "@/lib/errors";
 export function QueryProvider({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => {
     const report = (error: unknown, silent: boolean | undefined) => {
-      if (!silent) toast.error(errorMessage(error));
+      if (!silent) notify.error(error);
     };
 
     return new QueryClient({

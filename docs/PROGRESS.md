@@ -21,7 +21,7 @@
 | Milestone | Theme | Depends on | State |
 |---|---|---|---|
 | M0 | Foundations: validators, builders, app shells | — | `[~]` mostly done |
-| M1 | Wallet sign-in (R1) | M0 | `[~]` |
+| M1 | Wallet sign-in (R1) | M0 | `[~]` backend and dApp done, wallet switcher left |
 | M2 | Organizations, members, invitations (R2) | M1 | `[ ]` |
 | M3 | Treasury creation (R3, R5) | M2 | `[ ]` |
 | M4 | Proposals and co-signing (R4) | M3 | `[ ]` |
@@ -48,10 +48,14 @@ Everything the feature milestones build on. No user-visible flow here.
 | M0.8 | FE | App shell: route groups `(public)/(auth)/(private)`, shadcn primitives, API client, multichain wallet connection | `[x]` |
 | M0.9 | OPS | CI: `just build` + `just test` on every PR, docs-only PRs skip | `[x]` |
 | M0.10 | ON/OFF | **Remove the gift card** after the devnet e2e moved to our flows | `[ ]` |
+| M0.11a | BE | **Database that runs:** PGlite when `DATABASE_URL` is empty (as `.env.example` and the `Justfile` already promised), migrations applied at start-up, in-memory PGlite per test file | `[x]` |
 | M0.11 | BE | Port [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) to Drizzle in full (`members`, `accounts`, `account_members`, `approvals`, `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves`) + `transactions`, `transaction_signatures`, `reserved_utxos`, append-only triggers, first migration | `[ ]` |
 | M0.12 | BE/OFF | Provider wiring: Demeter on preprod, Yaci locally, one provider object reused (`createProvider`) | `[ ]` |
 
-> M0.11 blocks M1–M6: the current schema has only `organizations`, `members`, `pending_transactions`, `signatures`. Do it first, in one PR, as a plain port of the spec — no redesign.
+> M0.11 blocks M2–M6. M1 no longer waits for it: the auth tables, `members` with its three
+> role flags, and the first migration are in (M0.11a). The rest of
+> [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) is still a plain port of the spec, in
+> its own PR and its own migration — no redesign.
 
 ---
 
@@ -61,17 +65,21 @@ Nothing else can be scoped to a user until this exists.
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M1.1 | BE | `users`, `user_wallets`, `auth_challenges`, `sessions` tables + migration | M0.11 | `[ ]` |
-| M1.2 | BE | `POST /api/auth/challenge`: domain + nonce + 5 min expiry, per chain | M1.1 | `[ ]` |
-| M1.3 | BE | `POST /api/auth/verify`: Cardano CIP-8 (Mesh `checkSignature`), Ethereum EIP-191 (viem `verifyMessage` + `recoverPublicKey` stored for the account), single-use challenge, user + wallet upsert | M1.2 | `[ ]` |
-| M1.4 | BE | Session cookie (`httpOnly`, `SameSite=Lax`), SHA-256 hash in the DB, `GET /api/auth/me`, `POST /api/auth/logout`, `requireSession` decorator | M1.3 | `[ ]` |
-| M1.5 | BE | Linking a second wallet to the logged-in user | M1.4 | `[ ]` |
-| M1.6 | MODEL | `@khoom/model`: auth schemas (challenge, verify, session, wallet) | M1.2 | `[ ]` |
-| M1.7 | FE | `(auth)/login`: wallet picker → `signData` / `personal_sign` → verify → redirect | M1.6 | `[ ]` |
-| M1.8 | FE | Session context, protected `(private)` layout, wallet switcher + logout in the header | M1.7 | `[ ]` |
-| M1.9 | BE | Tests: wrong key, expired, replayed challenge, wrong network | M1.4 | `[ ]` |
+| M1.1 | BE | `users`, `user_wallets`, `auth_challenges`, `sessions` tables + migration | — | `[x]` |
+| M1.2 | BE | `POST /api/auth/challenge`: domain + nonce + 5 min expiry, per chain | M1.1 | `[x]` |
+| M1.3 | BE | `POST /api/auth/verify`: `verifyProof` in `@khoom/off-chain` — Cardano CIP-8 (Mesh `checkSignature`), Ethereum EIP-191 (`@noble/curves`: the key is recovered and its address compared, and the key is stored for the account); single-use challenge, user + wallet upsert | M1.2 | `[x]` |
+| M1.4 | BE | Session cookie (`httpOnly`, `SameSite=Lax`), SHA-256 hash in the DB, `GET /api/auth/me`, `POST /api/auth/logout`, `requireSession` decorator | M1.3 | `[x]` |
+| M1.5 | BE | Linking a second wallet to the logged-in user | M1.4 | `[x]` |
+| M1.6 | MODEL | `@khoom/model`: auth schemas (challenge, verify, session, wallet) | — | `[x]` |
+| M1.7 | FE | `(auth)/login`: wallet picker → `signData` / `personal_sign` → verify → redirect | M1.6 | `[x]` |
+| M1.8 | FE | Session state (TanStack Query) + persisted wallet (Zustand), protected `(private)` layout, logout in the header | M1.7 | `[~]` wallet switcher left |
+| M1.9 | BE | Tests: wrong key, expired, replayed challenge, wrong network | M1.4 | `[x]` |
 
 **Done when:** a Cardano wallet and MetaMask can both sign in on the same account, and the private area is unreachable without a session.
+
+> How M1 was built, file by file, and the decisions it settled: [`AUTH-PLAN.md`](AUTH-PLAN.md).
+> Still to check in a real browser: CIP-8 in Eternl and Lace, and the silent reconnection after a
+> reload (PRD Q9 for hardware wallets).
 
 ---
 

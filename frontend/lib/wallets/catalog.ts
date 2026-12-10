@@ -57,6 +57,20 @@ export function toWalletEntry(args: {
 }
 
 /**
+ * One row per wallet, not per injected key. An extension can answer to more than one key
+ * (a pro build, an SSO variant), and the user sees one wallet: the first key wins, which is
+ * the one it announced first.
+ */
+function byName(entries: WalletEntry[]): WalletEntry[] {
+  const shown = new Map<string, WalletEntry>();
+  for (const entry of entries) {
+    const name = entry.name.trim().toLowerCase();
+    if (!shown.has(name)) shown.set(name, entry);
+  }
+  return [...shown.values()];
+}
+
+/**
  * The installed wallets first, then the ones from the catalog we have not
  * seen. Keeps the picker in a stable, useful order.
  */
@@ -65,13 +79,20 @@ export function mergeWithCatalog(
   catalog: CatalogEntry[],
   live: Array<{ key: string; name?: string; icon?: string }>,
 ): WalletEntry[] {
-  const seen = new Set(live.map((w) => w.key.toLowerCase()));
-  return [
-    ...live.map((w) =>
+  const seenKeys = new Set(live.map((w) => w.key.toLowerCase()));
+  const installed = byName(
+    live.map((w) =>
       toWalletEntry({ chain, catalog, key: w.key, reported: { name: w.name, icon: w.icon } }),
     ),
+  );
+  // A wallet already on screen is not offered again under its catalog key or name.
+  const seenNames = new Set(installed.map((w) => w.name.trim().toLowerCase()));
+  return [
+    ...installed,
     ...catalog
-      .filter((w) => !seen.has(w.key.toLowerCase()))
+      .filter(
+        (w) => !seenKeys.has(w.key.toLowerCase()) && !seenNames.has(w.name.trim().toLowerCase()),
+      )
       .map((w) => toWalletEntry({ chain, catalog, key: w.key })),
   ];
 }

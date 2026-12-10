@@ -9,14 +9,17 @@ export {
   WALLET_ADAPTERS,
   WALLET_CATALOGS,
 } from "./registry";
+export { useConnectedWallet, useWalletLoading, useWalletStore } from "./store";
 export {
   CHAIN_LABEL,
   CHAINS,
   type Chain,
   type ConnectedWallet,
+  SIGN_IN_CHAINS,
   type SignedProof,
   WALLET_ERROR_MESSAGE,
   type WalletAdapter,
+  type WalletBalance,
   type WalletEntry,
   WalletError,
   type WalletErrorReason,

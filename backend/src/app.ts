@@ -1,17 +1,51 @@
+import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import Fastify from "fastify";
+import type { Db } from "./db/client.ts";
 import type { Env } from "./env.ts";
 import { registerErrorHandler } from "./errors.ts";
+import { registerSession } from "./plugins/session.ts";
+import { authRoutes } from "./routes/auth.ts";
 import { healthRoutes } from "./routes/health.ts";
 
+export type AppOptions = {
+  env: Pick<Env, "CORS_ORIGINS" | "CARDANO_NETWORK">;
+  db: Db;
+};
+
+/**
+ * Where the dApp is served from: it names the domain in the sign-in message and decides
+ * whether the session cookie is `secure`. Taken from the first allowed origin, so there is
+ * no second place to configure it.
+ */
+function site(corsOrigins: string[]) {
+  try {
+    const url = new URL(corsOrigins[0] ?? "http://localhost:3000");
+    return { domain: url.host, secureCookie: url.protocol === "https:" };
+  } catch {
+    return { domain: "localhost:3000", secureCookie: false };
+  }
+}
+
 /** Builds the app without listening, so tests can use `app.inject`. */
-export async function buildApp(env: Pick<Env, "CORS_ORIGINS" | "CARDANO_NETWORK">) {
+export async function buildApp({ env, db }: AppOptions) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== "test",
   }).withTypeProvider<TypeBoxTypeProvider>();
   registerErrorHandler(app);
-  await app.register(cors, { origin: env.CORS_ORIGINS.split(",").map((o) => o.trim()) });
+
+  const origins = env.CORS_ORIGINS.split(",").map((o) => o.trim());
+  const { domain, secureCookie } = site(origins);
+
+  // With credentials a wildcard origin is refused by browsers, so the list is explicit.
+  await app.register(cors, { origin: origins, credentials: true });
+  await app.register(cookie);
+
+  app.decorate("db", db);
+  registerSession(app, { secure: secureCookie });
+
   await app.register(healthRoutes, { network: env.CARDANO_NETWORK });
+  await app.register(authRoutes, { network: env.CARDANO_NETWORK, domain, secureCookie });
   return app;
 }

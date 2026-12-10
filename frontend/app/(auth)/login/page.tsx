@@ -3,11 +3,29 @@
 import { ArrowLeft } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
+import { SessionGate } from "@/components/auth/SessionGate";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
 import { Button } from "@/components/ui/button";
 import { WalletPicker } from "@/components/wallets/WalletPicker";
+import { SIGN_IN_MESSAGE, useSignIn } from "@/hooks/api/use-auth-api";
+import { useWallets } from "@/hooks/use-wallets";
 
 export default function LoginPage() {
+  // Someone already signed in has nothing to do here. The guard is in the page and not in
+  // the layout: see `app/(private)/layout.tsx`.
+  return (
+    <SessionGate needs="out" redirectTo="/dashboard">
+      <SignIn />
+    </SessionGate>
+  );
+}
+
+function SignIn() {
+  // Sign-in is one mutation: connect, ask for the challenge, sign it, send the proof.
+  // A refused wallet or a refused proof raises a toast and leaves the page as it was.
+  const wallets = useWallets();
+  const signIn = useSignIn();
+
   return (
     <div className="grid min-h-svh flex-1 lg:grid-cols-[1.15fr_1fr]">
       <aside className="relative hidden overflow-hidden bg-evergreen p-10 text-parchment lg:flex lg:flex-col lg:justify-between xl:p-16">
@@ -47,9 +65,9 @@ export default function LoginPage() {
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 260, damping: 30 }}
-        className="container flex flex-col justify-center py-12 lg:px-14"
+        className="container flex flex-col justify-center py-12 lg:h-svh lg:overflow-hidden lg:px-16"
       >
-        <div className="flex w-full flex-col gap-10 lg:mx-auto lg:max-w-sm">
+        <div className="flex w-full flex-col gap-8 lg:mx-auto lg:max-w-md">
           <Link href="/" aria-label="Khoom home" className="flex w-fit items-center lg:hidden">
             <KhoomLogo
               direction="horizontal"
@@ -74,7 +92,19 @@ export default function LoginPage() {
             </p>
           </header>
 
-          <WalletPicker />
+          <WalletPicker
+            entries={wallets ?? undefined}
+            discovering={wallets === null}
+            onSelect={(entry) => signIn.mutate(entry)}
+            pending={
+              signIn.phase && signIn.entry
+                ? {
+                    entryId: signIn.entry.id,
+                    note: SIGN_IN_MESSAGE[signIn.phase](signIn.entry.name),
+                  }
+                : null
+            }
+          />
 
           <footer className="space-y-6">
             <p className="text-pretty text-xs text-muted-foreground lg:hidden">

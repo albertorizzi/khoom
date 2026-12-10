@@ -184,10 +184,12 @@ All of P0 must work on preprod for the demo. **P0 scope is deliberately thin in 
 
 1. `POST /api/auth/challenge {chain, address}`: the backend stores a challenge (domain, nonce, expiry 5 minutes) and returns the message to sign.
 2. The wallet signs it: CIP-30 `signData` (CIP-8) for Cardano wallets (Eternl, Lace), `personal_sign` (EIP-191) for Ethereum wallets (MetaMask).
-3. `POST /api/auth/verify {challengeId, signature}`: the backend checks the signature (Cardano: Mesh `checkSignature`; Ethereum: viem `verifyMessage`, plus `recoverPublicKey` to store the secp256k1 public key the smart account needs), marks the challenge used, and creates the user and the wallet if they are new.
+3. `POST /api/auth/verify {challengeId, proof}`: the backend checks the proof through `verifyProof` of `@khoom/off-chain` (Cardano: Mesh `checkSignature` against the address; Ethereum: the secp256k1 public key is recovered with `@noble/curves` and its address compared, and that key — the one the smart account needs — is stored), marks the challenge used, and creates the user and the wallet if they are new. Decided 10 Dec: no `viem`, because the approval path already recovers and verifies external signatures.
 4. The session is a random token in an `httpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
 
-A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary) by signing in with the second wallet while logged in.
+A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary) by signing in with the second wallet while logged in (`POST /api/auth/link`).
+
+Sign-in with a **Bitcoin** wallet stays P1: the key can be recovered from a BIP-137 signature, but matching it to a Bitcoin address needs that address's encoding (P2PKH, P2WPKH, P2TR), so P0 ships Cardano and Ethereum.
 
 - [ ] Given a connected wallet, when the user signs the challenge, then the backend sets the session cookie and the UI shows the organizations the user belongs to.
 - [ ] A signature by another key, a wrong or expired challenge, or a challenge already used is rejected.
@@ -281,7 +283,7 @@ devnet/    Yaci DevKit, end-to-end tests
   - **ContractsLibrary**: `contracts-library-aiken` imported by our validators (smart-wallet checks, withdraw-zero registration); `@contracts-library/meshjs` for the gift card's Settings until the gift card is removed.
   - **Mesh SDK**: `TxBuilder` (inputs, fee, collateral, `requiredSignerHash`), CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8, `addVKeyWitnessSetToTransaction` to merge witnesses.
   - **Merkle Patricia Forestry** (`aiken-lang/merkle-patricia-forestry` on-chain, its JS package off-chain) for payroll roots and proofs.
-  - **Ethereum and Bitcoin**: an EIP-1193 provider (MetaMask) for `personal_sign`, a Bitcoin wallet for `signMessage`; `@khoom/off-chain` (`@noble/curves`) verifies and normalises approvals; **viem** verifies sign-in (R1).
+  - **Ethereum and Bitcoin**: an EIP-1193 provider (MetaMask) for `personal_sign`, a Bitcoin wallet for `signMessage`; `@khoom/off-chain` (`@noble/curves`) verifies and normalises both approvals and sign-in (R1), and recovers the public keys the account lists.
 - The backend never holds keys. It builds transactions, stores digests, external signatures, unsigned transactions and witnesses, keeps payroll tries and builds claims, and submits once the threshold is met.
 - Chain access goes through a Blockfrost-compatible provider (Demeter on preprod, Yaci locally).
 

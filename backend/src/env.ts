@@ -5,7 +5,10 @@ import { Value } from "typebox/value";
 const Env = Type.Object({
   PORT: Type.String({ default: "4000" }),
   CORS_ORIGINS: Type.String({ default: "http://localhost:3000" }),
-  DATABASE_URL: Type.String({ minLength: 1 }),
+  /** Empty means the embedded PGlite in DATA_DIR: no Docker, no server to run. */
+  DATABASE_URL: Type.String({ default: "" }),
+  /** Where PGlite keeps its data when DATABASE_URL is empty. */
+  DATA_DIR: Type.String({ default: "./.data" }),
   CARDANO_NETWORK: Network,
   DEMETER_API_KEY: Type.String({ default: "" }),
 });

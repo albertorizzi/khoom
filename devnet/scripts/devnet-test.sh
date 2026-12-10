@@ -100,27 +100,37 @@ teardown() {
     echo "Recent devnet log:"
     tail -n 80 "$LOG" 2>/dev/null || true
   fi
-  echo "Tearing down the ephemeral devnet ..."
-  stop_devnet
+  if [ -n "$DEVNET_PID" ]; then
+    echo "Tearing down the ephemeral devnet ..."
+    stop_devnet
+  fi
   exit "$status"
 }
 trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
-echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
-# Start the devnet in its own process group (its PGID is its PID), so
-# stop_devnet can stop all of it at once. `setsid` does this on Linux; job
-# control does it elsewhere (macOS), but dash turns job control off when
-# there is no terminal, as in CI.
-if command -v setsid >/dev/null 2>&1; then
-  nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+# DEVNET_STARTED=1: a devnet was already started (CI boots it in the
+# background while it installs, builds and runs the unit tests). Wait for it
+# and use it; whoever started it stops it, so DEVNET_PID stays empty and
+# teardown leaves it alone.
+if [ -n "${DEVNET_STARTED:-}" ]; then
+  echo "Using the devnet that is already starting (logs: $LOG) ..."
 else
-  set -m 2>/dev/null
-  nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
-  set +m
+  echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
+  # Start the devnet in its own process group (its PGID is its PID), so
+  # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
+  # control does it elsewhere (macOS), but dash turns job control off when
+  # there is no terminal, as in CI.
+  if command -v setsid >/dev/null 2>&1; then
+    nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  else
+    set -m 2>/dev/null
+    nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+    set +m
+  fi
+  DEVNET_PID=$!
 fi
-DEVNET_PID=$!
 
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 node -e "

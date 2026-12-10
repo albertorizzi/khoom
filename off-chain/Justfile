@@ -58,5 +58,24 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
+# Unit tests only (no devnet).
+test-unit: _install
+    @npm run --silent bundle-blueprint
+    @npx vitest run --exclude "**/*.integration.test.ts"
+
+# Regenerate the Aiken test vectors (real signatures, proofs) into
+# ../on-chain/lib/khoom/test_vectors.ak. Run after changing an encoding.
+vectors: _install
+    npm run vectors
+
+# Write ../blueprint/addresses.json: hashes, addresses of the contracts
+# without parameters, and of the parameterised ones with example parameters.
+addresses: _install
+    npm run --silent addresses
+
+# Print a native-script treasury: just treasury "--required 2 --member <hash> --member <hash>"
+treasury args: _install
+    npm run --silent treasury -- {{args}}
+
 clean:
     @rm -rf node_modules dist src/blueprint.generated.ts

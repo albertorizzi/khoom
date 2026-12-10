@@ -388,6 +388,8 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q8 | `walletSpendParts` takes a single payout address with no datum. Can we add our own outputs (distribution UTxOs with datum, Minswap order) to the same transaction, or does the smart wallet validator forbid them? And where does a swap's output go: Minswap's batcher pays the order's receiver later, so tokens sent to the treasury address land outside the wallet UTxO (like any plain send). Options: a `sweep` transaction that deposits them back, or a receiver that deposits on arrival. | Engineering (Lorenzo) | Yes for R6–R8 |
 | Q9 | Hardware wallets (Ledger via Eternl/Lace) have limited CIP-8 `signData` support. Fallback for signers who can't sign a message: accept by signing a zero-value transaction? | Engineering | No |
 | Q10 | Exact encoding of the intent message that Ethereum signers sign and `khoom_signers` rebuilds (which fields, order, hashing). | Engineering (Raul) | Yes for R4–R5 |
+| Q11 | Treasury: the library smart wallet + `khoom_signers`, or `smart_account` ([spec](../spec/smart-account.md)), which follows the smart wallet's settings-NFT design but keeps funds in any UTxOs at its address (no single-UTxO bottleneck, deposits are plain payments, outputs with datums for DeFi; answers Q8 and Q10)? It is a fork of the smart wallet's design, so it needs an entry here (AGENTS.md rule 5). | Team | Yes for R3–R5 |
+| Q12 | Payroll: `payroll` ([spec](../spec/payroll.md), MPF root, batch claims by a relayer, owner reclaims at any time) vs `distribution` as in R6–R7 (employee key hash, employee signs, recovery after a deadline, linear vesting). Which rules do we keep? | Team | Yes for R6–R7 |
 
 ## 14. Timeline
 

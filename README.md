@@ -86,6 +86,20 @@ just build-on-chain
 just test-on-chain
 ```
 
+### Smart account, spend rules and payroll
+
+| Validator | What it does | Spec |
+|---|---|---|
+| `smart_account` | The treasury: M-of-N over Cardano, Bitcoin, Ethereum, secp256k1, Schnorr and Ed25519 keys, with at least one Cardano key. Its only parameter is a seed UTxO; signers, threshold and optional spend rules live in the datum of a settings NFT minted once (ContractsLibrary smart-wallet design), and change with the threshold without moving funds. Members approve the exact UTxOs and outputs, datums included, so it can sign DeFi orders. Funds are any UTxOs at its address: deposits are plain payments. | [spec](spec/smart-account.md) |
+| `unlock_after`, `spend_limit` | Example spend rules (withdraw-0) an account can require on every spend, configured in its settings: funds move only after a time; a cap on ADA and one token per transaction. | [spec](spec/smart-account.md#spend-rules) |
+| `payroll` | One UTxO per period with a Merkle Patricia Forestry root of the payouts and a claim date. Batch claims through a relayer; the last claim closes the UTxO; the owner (the smart account) can take the rest back. | [spec](spec/payroll.md) |
+
+Off chain (`@khoom/off-chain`): `smartAccountCreate`, `smartAccountExecute`, `smartAccountUpdateSettings`, `spendDigest` and the wallet helpers for Bitcoin/Ethereum signatures, `payrollCreate` / `payrollClaim` / `payrollReclaim`, `buildTrie` / `planBatch`, `PayrollStore`. The devnet end-to-end test (`off-chain/test/devnet.integration.test.ts`) creates an account, spends with Cardano + Bitcoin + Ethereum approvals, approves a DeFi datum, changes the settings to add a spend limit, and runs the payroll create / claim / close / reclaim flows. Security review: [SECURITY.md](SECURITY.md).
+
+```bash
+just addresses    # blueprint/addresses.json: hashes and addresses (example parameters)
+```
+
 ## Off-chain: MeshJS
 
 The `off-chain/` directory contains the transaction building and submission logic written in TypeScript.
@@ -116,6 +130,16 @@ The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test
 ```bash
 just test-integration
 ```
+
+## Pre-existing code
+
+Code that existed before the hackathon, and what we did with it:
+
+- **ContractsLibrary smart wallet** ([contracts-library-aiken](https://github.com/input-output-hk/contracts-library-aiken) v0.2.0, Apache-2.0, a dependency). The smart account follows its design: a settings NFT minted once from a seed UTxO whose datum holds the account's rules, and spend rules as withdraw-0 scripts with their configuration (its `spenders` map). We import its checks (`keys_unique`, `withdrawals_invoked`, `withdrawals_stay_registered`, `withdraw_zero.accept_registration`). Our changes: multichain signers and a threshold in the settings; funds in any number of UTxOs at the address (no single wallet UTxO, deposits are plain payments); a settings change approved by the old settings that moves no funds; rules that read their configuration from the settings NFT, so one rule script serves every account.
+- **FluidTokens smart accounts** (Apache-2.0), used as the starting library for the signature part of the smart account: [ft-cardano-fluidswaps-sc](https://github.com/FluidTokens/ft-cardano-fluidswaps-sc) (`validators/global.ak`) and [ft-cardano-btc-eth-accounts](https://github.com/FluidTokens/ft-cardano-btc-eth-accounts). From them: the "hash everything" approval (signers approve the spent UTxOs plus a hash of the outputs) and the Bitcoin (BIP-137) and Ethereum (EIP-191) message formats. We rewrote and changed it: one signer became M-of-N with typed signers and unique keys, at least one Cardano co-signer on every action; the threshold is checked once per transaction by a withdraw-zero handler; a typed, domain-separated intent bound to the account's hash; the outputs hashed in full, datums included, over a chosen slice; new handlers for delegation with a deadline, reward compounding and stake registration; CIP-69 spends without a datum.
+- **Libraries**: aiken-lang/stdlib, aiken-lang/merkle-patricia-forestry (and `@aiken-lang/merkle-patricia-forestry`), MeshJS, `@noble/curves` and `@noble/hashes`.
+
+The payroll validator, the spend rules (`unlock_after`, `spend_limit`), the native-script treasury tooling and the payroll backend store are our own.
 
 ## Network
 

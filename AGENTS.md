@@ -158,4 +158,7 @@ Repository: https://github.com/cardano-foundation/cardano-dev-skills
 - **ContractsLibrary is v0.2, unaudited.** Keep `contracts-library-aiken` (`on-chain/aiken.toml`) and `@contracts-library/meshjs` (`off-chain/package.json`) pinned, and bump them together.
 - **Two-phase signing:** Ethereum/Bitcoin signatures go in the `khoom_signers` redeemer, and redeemers are covered by the body's `script_data_hash`. Collect them first (over the intent message), then have the backend build the final transaction, then collect Cardano witnesses with `signTx(cbor, true)`. After that the body must not change, or every collected witness becomes invalid.
 - **Min-ADA:** every output carries ≈1–2 ADA and fees are paid in ADA, even when payroll is in a stablecoin.
+- **Script inputs need no datum (CIP-69).** In Mesh use `txInInlineDatumPresent()`, never a dummy datum.
+- **Withdraw-zero on the devnet:** Mesh's `YaciProvider` rejects evaluations with a `withdraw` redeemer; `createProvider` returns `DevnetProvider` (`off-chain/src/node.ts`), which parses them.
+- **Shared encodings are tested on both sides.** `off-chain/src/vectors.ts` generates `on-chain/lib/khoom/test_vectors.ak` (`npm run vectors -w off-chain`); a test fails when it is stale. Regenerate it after changing an intent, datum or proof encoding.
 - **`@meshsdk/core` is pinned** (see `off-chain/Justfile` for why). Use the same provider object for wallet and contracts, or Mesh's UTxO cache will reuse spent inputs.

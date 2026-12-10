@@ -130,9 +130,9 @@ export function AccountMenu() {
           </div>
         )}
 
-        {wallet ? (
-          <div className="px-3 pb-3">
-            <div className="flex items-baseline justify-between gap-2 rounded-xl bg-secondary/60 px-3 py-2">
+        <div className="space-y-3 px-3 pb-3">
+          {wallet ? (
+            <div className="flex items-baseline justify-between gap-2 rounded-xl border border-border/60 bg-secondary/40 px-3 py-2">
               <span className="text-xs font-medium text-muted-foreground">In this wallet</span>
               {balance ? (
                 <motion.span
@@ -147,24 +147,41 @@ export function AccountMenu() {
                 <Skeleton className="h-4 w-20" />
               )}
             </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <p className="px-1 text-xs font-medium text-muted-foreground">Keys you have proved</p>
+            {/* The same row as the balance above it: label on the left, mono value on the
+                right, one hairline between rows. The connected key is named as such instead
+                of repeating the address the header already shows. */}
+            <ul className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-secondary/40">
+              {session.wallets.map((proved) => {
+                const connected = proved.address.toLowerCase() === wallet?.address.toLowerCase();
+
+                return (
+                  <li
+                    key={`${proved.chain}:${proved.key}`}
+                    className="flex items-center gap-2 px-3 py-2"
+                  >
+                    <ChainGlyph chain={CHAIN_OF[proved.chain]} className="size-3.5 shrink-0" />
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {CHAIN_NAME[proved.chain]}
+                    </span>
+                    <span className="ml-auto flex min-w-0 items-center gap-1.5">
+                      {connected ? (
+                        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary">
+                          Connected
+                        </span>
+                      ) : null}
+                      <span className="truncate font-mono text-xs">
+                        {shortAddress(proved.address, 8, 4)}
+                      </span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
-        ) : null}
-
-        <Separator />
-
-        <div className="space-y-1.5 p-3">
-          <p className="text-xs font-medium text-muted-foreground">Keys you have proved</p>
-          <ul className="space-y-1">
-            {session.wallets.map((proved) => (
-              <li key={`${proved.chain}:${proved.key}`} className="flex items-center gap-2 text-sm">
-                <ChainGlyph chain={CHAIN_OF[proved.chain]} className="size-3.5" />
-                <span className="text-muted-foreground">{CHAIN_NAME[proved.chain]}</span>
-                <span className="ml-auto truncate font-mono text-xs">
-                  {shortAddress(proved.address, 8, 4)}
-                </span>
-              </li>
-            ))}
-          </ul>
         </div>
 
         <Separator />

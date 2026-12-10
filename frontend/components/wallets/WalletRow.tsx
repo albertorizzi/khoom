@@ -18,7 +18,9 @@ import { WalletIcon } from "./WalletIcon";
 export type WalletRowState = "idle" | "waiting" | "done";
 
 const ROW = [
-  "group relative flex w-full items-center gap-3.5 overflow-hidden rounded-2xl border px-3.5 py-3 text-left",
+  // `shrink-0`: the list is a flex column with a maximum height, and a flex item shrinks by
+  // default — without it the rows squash into each other instead of scrolling.
+  "group relative flex w-full shrink-0 items-center gap-3.5 overflow-hidden rounded-2xl border px-3.5 py-3 text-left",
   "transition-[color,background-color,border-color,box-shadow] duration-150",
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
 ].join(" ");

@@ -28,6 +28,12 @@ const CHAIN_OF: Record<string, WalletChain> = {
   bitcoin: "btc",
 };
 
+const CHAIN_NAME: Record<string, string> = {
+  cardano: "Cardano",
+  ethereum: "Ethereum",
+  bitcoin: "Bitcoin",
+};
+
 export default function DashboardPage() {
   // The guard is here and not in the layout: see `app/(private)/layout.tsx`.
   return (
@@ -80,13 +86,21 @@ function Overview() {
               <KeyRound aria-hidden="true" className="size-4 text-primary" />
               <h2 className="text-sm font-medium">Keys you have proved</h2>
             </div>
-            <ul className="space-y-2">
+            {/* The same row as the account menu's: chain on the left, mono address on the
+                right, one hairline between them. */}
+            <ul className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-secondary/40">
               {(session?.wallets ?? []).map((proved) => (
                 <li
                   key={`${proved.chain}:${proved.key}`}
-                  className="flex items-center gap-2 rounded-xl bg-secondary/50 px-3 py-2 text-sm"
+                  className="flex items-center gap-2 px-3 py-2"
                 >
-                  <ChainGlyph chain={CHAIN_OF[proved.chain] ?? "cardano"} className="size-3.5" />
+                  <ChainGlyph
+                    chain={CHAIN_OF[proved.chain] ?? "cardano"}
+                    className="size-3.5 shrink-0"
+                  />
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {CHAIN_NAME[proved.chain] ?? proved.chain}
+                  </span>
                   <span className="ml-auto truncate font-mono text-xs">
                     {shortAddress(proved.address, 10, 6)}
                   </span>

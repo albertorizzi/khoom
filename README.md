@@ -13,7 +13,7 @@ Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Ge
 |---|---|
 | Alberto Rizzi | Backend, infrastructure |
 | Raul Rosa | On-chain (Aiken) |
-| Lorenzo Marcolli | Off-chain (MeshJS) |
+| Lorenzo Marcolli | Frontend, off-chain (MeshJS) |
 
 ## Deployed on preprod
 
@@ -70,6 +70,30 @@ just frontend                             # dApp on :3000
 ```
 
 ## Development
+
+### Frontend and backend tooling
+
+The frontend uses Next.js App Router, Tailwind CSS 4, shadcn/ui (Radix Luma,
+neutral palette), Lucide icons, Motion and TanStack Query. See
+[frontend/README.md](frontend/README.md) for providers, component commands and conventions.
+
+Biome is installed once at the root and checks **only `frontend/` and `backend/`**.
+It shares formatting, import organization and the recommended lint rules. Next.js
+ESLint checks remain enabled for React hooks and framework-specific rules.
+
+```bash
+npm run check             # Biome checks, then Next.js ESLint
+npm run check:fix         # Apply safe Biome fixes and organize imports
+npm run format            # Format frontend and backend
+npm run typecheck         # Typecheck all workspaces
+npm run build -w frontend # Production frontend build
+```
+
+CI runs the shared checks and the frontend production build alongside `just build`
+and `just test`. TypeScript's strict defaults stay in `tsconfig.base.json`; API
+schemas and types stay in `@khoom/model`. There is no separate configuration package.
+
+### Component tasks
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.
 
@@ -136,6 +160,7 @@ Code that existed before the hackathon, and what we did with it:
 - **ContractsLibrary smart wallet** ([contracts-library-aiken](https://github.com/input-output-hk/contracts-library-aiken) v0.2.0, Apache-2.0, a dependency). The smart account follows its design: a settings NFT minted once from a seed UTxO whose datum holds the account's rules, and spend rules as withdraw-0 scripts with their configuration (its `spenders` map). We import its checks (`keys_unique`, `withdrawals_invoked`, `withdrawals_stay_registered`, `withdraw_zero.accept_registration`). Our changes: multichain signers and a threshold in the settings; funds in any number of UTxOs at the address (no single wallet UTxO, deposits are plain payments); a settings change approved by the old settings that moves no funds; rules that read their configuration from the settings NFT, so one rule script serves every account.
 - **FluidTokens smart accounts** (Apache-2.0), used as the starting library for the signature part of the smart account: [ft-cardano-fluidswaps-sc](https://github.com/FluidTokens/ft-cardano-fluidswaps-sc) (`validators/global.ak`) and [ft-cardano-btc-eth-accounts](https://github.com/FluidTokens/ft-cardano-btc-eth-accounts). From them: the "hash everything" approval (signers approve the spent UTxOs plus a hash of the outputs) and the Bitcoin (BIP-137) and Ethereum (EIP-191) message formats. We rewrote and changed it: one signer became M-of-N with typed signers and unique keys, at least one Cardano co-signer on every action; the threshold is checked once per transaction by a withdraw-zero handler; a typed, domain-separated intent bound to the account's hash; the outputs hashed in full, datums included, over a chosen slice; new handlers for delegation with a deadline, reward compounding and stake registration; CIP-69 spends without a datum.
 - **Libraries**: aiken-lang/stdlib, aiken-lang/merkle-patricia-forestry (and `@aiken-lang/merkle-patricia-forestry`), MeshJS, `@noble/curves` and `@noble/hashes`.
+- **shadcn/ui** ([source](https://github.com/shadcn-ui/ui), MIT): the Radix Luma components in `frontend/components/ui/` and the theme in `frontend/app/globals.css` were generated with the official CLI. They use Radix UI (MIT). Other frontend dependencies are listed in `frontend/package.json`; no application code was copied from mes-donelli.
 
 The payroll validator, the spend rules (`unlock_after`, `spend_limit`), the native-script treasury tooling and the payroll backend store are our own.
 

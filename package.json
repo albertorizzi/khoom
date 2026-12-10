@@ -12,6 +12,12 @@
     "frontend"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "biome check frontend backend && npm run lint:next -w frontend",
+    "check:fix": "biome check --write frontend backend",
+    "format": "biome format --write frontend backend"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
   }
 }

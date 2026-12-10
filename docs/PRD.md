@@ -353,7 +353,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 
 | # | Question | Who | Blocking? |
 |---|---|---|---|
-| Q1 | Who owns the frontend? | Team | **Yes** |
+| Q1 | Frontend ownership: Lorenzo Marcolli (confirmed 10 Dec). | Lorenzo | Resolved |
 | Q2 | Which DEX is usable on preprod today (Minswap V2? SDK?), and are Liqwid / Fluid / Strike on preprod? | Engineering (Raul) | Yes for R8 |
 | Q3 | Smart wallet `admin`: one key (the creator) or a script credential? It's a validator parameter, fixed for the wallet's life. | Engineering (Lorenzo) | Yes for R3 |
 | Q4 | Merkle Patricia Forestry vs a plain Merkle tree with a claimed bitmap for `distribution`? MPF is the current proposal (it supports updating `claimed`). | Engineering (Raul) | Yes for R6–R7 |
@@ -379,6 +379,6 @@ All times UTC. Feature freeze leaves the last 6 hours for deployment, the README
 | 13 Dec, 12:00–18:00 | Preprod deployment, addresses in the README, final checks, submit the commit SHA |
 | 15 Dec, 18:00 | Pitch PDF in the repo (or recorded call if shortlisted) |
 
-**Ownership:** Raul: on-chain (`khoom_signers`, `distribution`, ContractsLibrary integration). Lorenzo: off-chain builders. Alberto: backend, infrastructure, CI. Frontend: Q1.
+**Ownership:** Raul: on-chain (`khoom_signers`, `distribution`, ContractsLibrary integration). Lorenzo: frontend and off-chain builders. Alberto: backend, infrastructure, CI.
 
 **Cut order if we fall behind:** R8 down to a single hard-coded pair; Ethereum signers (R5) down to Cardano-only signers, keeping the script; R4 auto-submit replaced by a manual "submit" button.

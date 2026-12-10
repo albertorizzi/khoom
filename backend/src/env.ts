@@ -1,6 +1,6 @@
+import { Network } from "@khoom/model";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import { Network } from "@khoom/model";
 
 const Env = Type.Object({
   PORT: Type.String({ default: "4000" }),
@@ -15,7 +15,9 @@ export type Env = Static<typeof Env>;
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const env = Value.Default(Env, { ...source });
   if (!Value.Check(Env, env)) {
-    const problems = [...Value.Errors(Env, env)].map((e) => `${e.instancePath || "/"} ${e.message}`);
+    const problems = [...Value.Errors(Env, env)].map(
+      (e) => `${e.instancePath || "/"} ${e.message}`,
+    );
     throw new Error(`Invalid environment:\n  ${problems.join("\n  ")}`);
   }
   return env;

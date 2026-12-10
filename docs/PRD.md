@@ -169,9 +169,18 @@ All of P0 must work on preprod for the demo. **P0 scope is deliberately thin in 
 
 ### P0 — must ship
 
-**R1. Wallet sign-in.** The user connects a wallet and signs a login challenge: CIP-30 + CIP-8 for Cardano wallets (Eternl, Lace), `personal_sign` (EIP-191) for Ethereum wallets (MetaMask). The backend opens a session tied to the key.
-- [ ] Given a connected wallet, when the user signs the login challenge, then the backend returns a session and the UI shows the organizations the key belongs to.
-- [ ] A signature for another address, or an expired challenge, is rejected.
+**R1. Wallet sign-in.** No passwords, no emails, no auth library: our own challenge–response flow (decided 10 Dec; better-auth considered and dropped).
+
+1. `POST /api/auth/challenge {chain, address}`: the backend stores a challenge (domain, nonce, expiry 5 minutes) and returns the message to sign.
+2. The wallet signs it: CIP-30 `signData` (CIP-8) for Cardano wallets (Eternl, Lace), `personal_sign` (EIP-191) for Ethereum wallets (MetaMask).
+3. `POST /api/auth/verify {challengeId, signature}`: the backend checks the signature (Cardano: Mesh `checkSignature`; Ethereum: viem `verifyMessage`, plus `recoverPublicKey` to store the secp256k1 public key `khoom_signers` needs), marks the challenge used, and creates the user and the wallet if they are new.
+4. The session is a random token in an `httpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
+
+A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary) by signing in with the second wallet while logged in.
+
+- [ ] Given a connected wallet, when the user signs the challenge, then the backend sets the session cookie and the UI shows the organizations the user belongs to.
+- [ ] A signature by another key, a wrong or expired challenge, or a challenge already used is rejected.
+- [ ] Logging out deletes the session; an expired session is refused.
 
 **R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin. Members join by **wallet invitation**:
 
@@ -231,10 +240,11 @@ All of P0 must work on preprod for the demo. **P0 scope is deliberately thin in 
 
 1. **Bitcoin signers**: `khoom_signers` accepts Bitcoin keys (Bitcoin signed-message hash), with sign-in and approvals through a Bitcoin wallet (Xverse, Unisat).
 2. **Batched claims**: a relayer collects many reward claims into one transaction, so large drops aren't limited to one claim per block.
-3. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
-4. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
-5. **Spending limit**: another delegated script on the smart wallet that caps spends per period, so small payments need fewer approvals.
-6. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
+3. **Sponsored claims**: a Khoom wallet pays fee and collateral, so employees paid in stablecoins need no ADA. It would be the only key on the server side: a deliberate exception to "the backend never holds keys", limited to fees and collateral.
+4. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
+5. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
+6. **Spending limit**: another delegated script on the smart wallet that caps spends per period, so small payments need fewer approvals.
+7. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
 
 ### P2 — future, but the design must not block it
 
@@ -258,9 +268,49 @@ devnet/    Yaci DevKit, end-to-end tests
   - **ContractsLibrary**: `@contracts-library/meshjs` for smart wallet and Settings transactions (`wallet*Parts`, Settings parts); `contracts-library-aiken` imported by our validators (withdrawal helpers, `vested_quantity`).
   - **Mesh SDK**: `TxBuilder` (inputs, fee, collateral, `requiredSignerHash`), CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8, `addVKeyWitnessSetToTransaction` to merge witnesses.
   - **Merkle Patricia Forestry** (`aiken-lang/merkle-patricia-forestry` on-chain, its JS package off-chain) for distribution roots and proofs.
-  - **Ethereum**: an EIP-1193 provider (MetaMask) for `personal_sign`; signature recovery to get the public key.
+  - **Ethereum**: an EIP-1193 provider (MetaMask) for `personal_sign`; **viem** to verify signatures and recover the public key.
 - The backend never holds keys. It stores intents, other-chain signatures, unsigned transactions and witnesses, keeps distribution tries and serves proofs, and submits once the threshold is met.
 - Chain access goes through a Blockfrost-compatible provider (Demeter on preprod, Yaci locally).
+
+### 10.1 Data model
+
+Postgres via Drizzle (`backend/src/db/schema.ts`). The chain is the source of truth for funds and signer sets; the database is what the app needs to drive flows, and a cache that can be rebuilt from the chain.
+
+```
+users                 id, created_at
+user_wallets          user_id, chain (cardano | evm | btc), key (Cardano pkh | secp256k1 pubkey), address
+auth_challenges       id, chain, address, nonce, message, expires_at, used_at
+sessions              id, user_id, token_hash, expires_at
+
+organizations         id, name, created_by
+memberships           org_id, user_id, display_name, twitter, discord,
+                      is_admin    (manages the app: members, proposals)
+                      is_signer   (in the on-chain M-of-N)
+                      is_employee + salary_amount, salary_asset, payout_address (Cardano only)
+invitations           org_id, chain, key, roles, salary fields, status, acceptance_signature
+
+treasuries            org_id, wallet_nft, address, settings_ref, khoom_signers_hash, threshold_m, current_utxo
+proposals             org_id, kind (payment | payroll | reward_drop | swap | signers_change),
+                      intent (json), intent_hash, tx_cbor, tx_hash, status, valid_until
+approvals             proposal_id, user_id, kind (evm_sig | btc_sig | cardano_witness), signature
+
+distributions         org_id, kind (payroll | reward), asset, total, start, end, recovery_at,
+                      root_initial, root_current, utxo_current, funding_proposal_id
+distribution_entries  distribution_id, recipient_pkh, membership_id (null for reward recipients), amount, claimed
+claims                entry_id, amount, tx_hash, root_before, root_after, status (submitted | confirmed | failed)
+```
+
+- **No "projects"**: an organization is the only grouping.
+- **Admin ≠ signer.** They usually coincide, but an admin who doesn't sign, or an outside signer who doesn't run the app, are both valid.
+- **Payroll snapshots.** A payroll run copies each selected employee's key and amount into `distribution_entries`; later salary changes don't touch funded months.
+
+**Claims and the Merkle state.** On-chain there is only the root. To build a proof, the backend needs every leaf with its current `claimed`, so the database keeps them. Rules:
+
+1. **Claims are built by the backend** (`@khoom/off-chain`), signed in the employee's wallet, and submitted by the backend.
+2. **Submitted is not confirmed.** A claim is stored as `submitted` with its `root_after`. Before building the next proof, the backend compares `root_current` with the root in the on-chain datum of `utxo_current`: if they match, pending claims become `confirmed`; if not, they become `failed` and the state is recomputed. No chain listener is needed for the demo.
+3. **One claim in flight per distribution.** Two claims spending the same UTxO can't both succeed, so the backend locks a distribution while a claim is in flight; the next one waits a few seconds or gets "retry".
+4. **Rebuildable.** Every claim transaction carries its leaf in the redeemer, so the whole state can be replayed from the chain if the database is lost.
+5. **Employees need ADA**, even when paid in a stablecoin: about 0.3–0.5 ADA in fees and about 5 ADA as collateral, from their own wallet. Onboarding says so. Sponsored claims are P1.
 
 ## 11. Business model
 

@@ -4,7 +4,7 @@ Guidance for coding agents (Claude Code reads it through `CLAUDE.md`) and for th
 
 ## What Khoom is
 
-The on-chain back office for teams on Cardano. A company keeps its treasury (ADA or stablecoins) in a ContractsLibrary **smart wallet**, whose spends are approved by our **`khoom_signers`** script: M-of-N over Cardano, Ethereum and Bitcoin keys. From there it pays **salaries** and grants **vested rewards** through our **`distribution`** validator (one UTxO per drop, whatever the number of recipients, each claiming with a Merkle Patricia Forestry proof), and uses **DeFi** (a swap on Minswap). Every outflow goes through the same co-signing flow.
+The on-chain back office for teams on Cardano. A company keeps its treasury (ADA or stablecoins) in our **`smart_account`**: M-of-N over Cardano, Bitcoin, Ethereum and other keys, with signers, threshold and spend rules in the datum of a settings NFT (the ContractsLibrary smart-wallet design). From there it pays **salaries** and grants **rewards** through our **`payroll`** validator (one UTxO per period or drop, whatever the number of recipients, each claiming with a Merkle Patricia Forestry proof), and uses **DeFi** (a swap on Minswap). Every outflow goes through the same co-signing flow.
 
 **Read [`docs/PRD.md`](docs/PRD.md) before any task.** It holds the scope (P0/P1/P2), the requirements with acceptance criteria, who owns what, and the open questions. Its §6, *Ground rules*, is binding: the hackathon rules, the technical limits and the team agreements.
 
@@ -16,7 +16,7 @@ Breaking one of these can disqualify the entry or break the build for everyone. 
 2. **`just build` and `just test` stay green**, devnet end-to-end tests included. Run them before opening a PR; CI runs them on every PR.
 3. **Every validator we write has tests**: unit tests in Aiken (`aiken check`) covering every redeemer, failure paths included, plus a devnet end-to-end test of its transactions.
 4. **Preprod is the target network.** `CARDANO_NETWORK=preprod` in the root `.env`. Never build anything judged on mainnet.
-5. **Compose ContractsLibrary, don't replace it.** The treasury is the library's smart wallet, its base floor lives in Settings, and our scripts plug into it (`khoom_signers` as a delegated withdraw-0 script) or import its functions (`distribution` uses `vesting/linear.vested_quantity`). Write our own code only where the library has nothing, and don't fork library modules without an entry in the PRD.
+5. **Build on ContractsLibrary; fork only with a PRD entry.** Import the library's functions where they fit, and write our own code only where it has nothing. The treasury, `smart_account`, is a recorded fork (PRD Q11): it follows the library's smart-wallet design (settings NFT minted once, spend rules as withdraw-0 scripts in a `spenders`-style map) and imports its checks, but keeps funds in any UTxOs at its address. Any other fork of a library module needs its own PRD entry.
 6. **No secrets in git.** Mnemonics go in `off-chain/.env.local`, provider keys in `backend/.env` and `frontend/.env.local`: all gitignored. Only test wallets, never real funds.
 7. **Write for people.** No text addressed to automated reviewers or AI judges anywhere in the repo (comments, README, docs, commit messages): it disqualifies the entry.
 8. **Write new code; declare anything borrowed.** Libraries are fine. Don't copy code written before the hackathon, including a team member's own earlier projects: rewrite it here. If code is ever copied from another project, it must be listed in the README as pre-existing, with its source and licence.
@@ -29,7 +29,7 @@ Breaking one of these can disqualify the entry or break the build for everyone. 
 | Off-chain | MeshJS 2 + `@contracts-library/meshjs` | `off-chain/` | `@khoom/off-chain` |
 | Devnet | Yaci DevKit 0.12 | `devnet/` | — |
 | API model | TypeBox | `model/` | `@khoom/model` |
-| Backend | Fastify 5 + Drizzle + Postgres | `backend/` | `@khoom/backend` |
+| Backend | Fastify 5 + Drizzle + PGlite (Postgres) | `backend/` | `@khoom/backend` |
 | Frontend | Next.js 16 + Tailwind 4, CIP-30 wallets | `frontend/` | `@khoom/frontend` |
 
 `off-chain/`, `model/`, `backend/` and `frontend/` are **npm workspaces** of the root `package.json`. Install from the root (`npm install`); never run `npm install` inside a package with its own lockfile. Node 22+ (`.node-version`).
@@ -39,18 +39,18 @@ Breaking one of these can disqualify the entry or break the build for everyone. 
 ```
 khoom/
 ├── on-chain/       # Aiken validators; `build` writes blueprint/plutus.json
-├── off-chain/      # @khoom/off-chain: transaction builders, importable by backend and frontend
+├── off-chain/      # @khoom/off-chain: transaction builders, used by the backend
 ├── devnet/         # Yaci DevKit: throwaway local chain + end-to-end tests
 ├── blueprint/      # CIP-57 blueprint (build artifact, gitignored)
 ├── spec/           # Protocol specification, one Markdown file per validator/flow
 ├── model/          # @khoom/model: API schemas + types shared by backend and frontend
-├── backend/        # @khoom/backend: API, pending multisig transactions, claims, history
+├── backend/        # @khoom/backend: API; builds, collects signatures for and submits every transaction
 ├── frontend/       # @khoom/frontend: the dApp (has its own AGENTS.md for Next.js)
 ├── docs/           # PRD, pitch
 ├── .github/        # CI: just build + just test on every PR
 ├── .env            # Shared, committed, no secrets: network + local endpoints
 ├── Justfile        # Task orchestration
-└── compose.yaml    # Local Postgres
+└── compose.yaml    # Optional Postgres server (PGlite is the default)
 ```
 
 ## Commands
@@ -66,9 +66,9 @@ just test-model         # typecheck + tests of @khoom/model
 just test-backend       # typecheck + tests of @khoom/backend
 just typecheck-frontend
 just test-integration   # devnet end-to-end only
-just db                 # local Postgres (Docker)
+just db                 # optional Postgres server in Docker (set DATABASE_URL to use it)
 just backend            # API on :4000 (needs backend/.env)
-just frontend           # dApp on :3000 against preprod (needs frontend/.env.local)
+just frontend           # dApp on :3000 + API on :4000 against preprod (needs DEMETER_API_KEY)
 just -f devnet/Justfile dev   # persistent devnet; writes INDEXER_URL into .env
 ```
 
@@ -82,19 +82,19 @@ These keep the components composable. The first four come from `cardano-init`.
 2. **`plutus.json` may be absent** (before the first build). Consumers degrade gracefully instead of crashing.
 3. **The root `.env` is the connection seam.** Whoever provisions a local endpoint (the devnet's `dev`) writes `INDEXER_URL` & co. there; consumers fall back to Demeter when they are blank. Don't hand-edit those keys or add per-pair config.
 4. **Each component `Justfile` exposes `build`, `test`, `clean`** and works on its own. Long-running `dev` modes stay per component and are never aggregated.
-5. **Transactions are built only in `@khoom/off-chain`.** Backend and frontend import it as a package (its `dist/`), never its sources, and never build transactions on their own. The same builder runs in the browser and on the server.
+5. **The backend builds and submits every transaction, with `@khoom/off-chain`.** The backend imports it as a package (its `dist/`), never its sources. The frontend never builds or submits: it sends the request plus the wallet's change address, UTxOs and collateral (CIP-30), gets back unsigned CBOR, signs it with `signTx(cbor, true)` and returns the witness set. External signers sign the `spendDigest` the backend gives them. Every transaction, its signers, its proposer and its submitter are recorded in the `transactions` table (PRD §10.1); the smart account and payroll tables follow [`spec/payroll-backend.md`](spec/payroll-backend.md).
 6. **API shapes live only in `@khoom/model`.** Backend routes declare them as Fastify schemas; the frontend imports the same types. No duplicated interfaces.
-7. **The backend never holds keys.** It stores unsigned transactions and the witnesses signers send, verifies them, merges them at the threshold and submits. Signing happens in the user's wallet (CIP-30 `signTx` with partial signing).
-8. **One treasury spend at a time.** The smart wallet is a single UTxO: every spend and every deposit consumes it. The backend refuses a new proposal while another is collecting signatures. Funding uses `walletDepositParts`, never a plain send to the address.
+7. **The backend never holds keys.** It builds unsigned transactions, stores them with the witnesses signers send, verifies them, merges them at the threshold and submits. Signing happens in the user's wallet (CIP-30 `signTx` with partial signing).
+8. **A pending spend reserves its UTxOs.** The treasury's funds are any UTxOs at the smart account address, and one spend can consume as many as it needs. Approvals sign the exact UTxOs and outputs (`spendDigest`), so the backend refuses a proposal that would spend a UTxO already reserved by another pending one (the `reserved_utxos` primary key), and voids the approvals of a spend whose UTxO was spent elsewhere. A settings change (signers, threshold, rules) voids the pending approvals too. Deposits are plain payments to the address.
 
 ## Components
 
-- **On-chain** (`on-chain/`): our validators. `khoom_signers`: withdraw-0 script in the smart wallet's `spenders`, M-of-N over Cardano key hashes (required signers) and Ethereum/Bitcoin secp256k1 keys (signatures in its redeemer over the intent message). `distribution`: one UTxO per payroll month or reward drop, MPF root of `recipient → (total, claimed)`, claims pay `vested_quantity(...) − claimed` (payroll is the `start = end` case), treasury recovers after the deadline. Smart wallet and Settings come precompiled with `@contracts-library/meshjs`: they are **not** in our blueprint, don't add them. Docs: https://aiken-lang.org
-- **Off-chain** (`off-chain/`): builders for treasury (`wallet*Parts`), Settings, `khoom_signers` intents and redeemers, distributions (MPF roots and proofs) and the swap, assembled with Mesh `TxBuilder`. Reads the blueprint and the root `.env`. Docs: https://meshjs.dev
+- **On-chain** (`on-chain/`): our validators ([spec/](spec/)). `smart_account`: the treasury, parameterised by a seed UTxO; M-of-N over Cardano, Bitcoin, Ethereum, secp256k1, Schnorr and Ed25519 keys, at least one Cardano key signing every body; external signatures travel in the `Execute` withdraw-0 redeemer over `spendDigest(h, utxos, outputs)`. `unlock_after`, `spend_limit`: example spend rules. `payroll`: one UTxO per period, MPF root of `beneficiary address → amount`, claims from `claim_after`, the owner can reclaim at any time. The gift card's Settings still come precompiled with `@contracts-library/meshjs`: they are **not** in our blueprint, don't add them. Docs: https://aiken-lang.org
+- **Off-chain** (`off-chain/`): run by the backend only. Builders for the smart account (`smartAccountCreate`, `smartAccountExecute`, `smartAccountUpdateSettings`, `spendDigest`, signature helpers), payroll (`payrollCreate` / `payrollClaim` / `payrollReclaim`, `buildTrie`, `PayrollStore`) and the swap, assembled with Mesh `TxBuilder`. Reads the blueprint and the root `.env`. Docs: https://meshjs.dev
 - **Devnet** (`devnet/`): `just test-integration` starts a throwaway Yaci chain, runs the e2e tests and tears it down. DEXs don't exist there: DeFi is tested on preprod. Docs: https://devkit.yaci.xyz
 - **Model** (`model/`): TypeBox schemas exported as TypeScript sources (`./src/index.ts`). Imports between its files use the `.ts` extension.
-- **Backend** (`backend/`): Fastify with the TypeBox type provider; `buildApp()` is separate from `server.ts` so tests use `app.inject`. Drizzle schema in `src/db/schema.ts`; migrations with `npm run db:generate -w backend` and `db:migrate`.
-- **Frontend** (`frontend/`): Next.js 16, which differs from older Next versions. **Read `frontend/AGENTS.md` before touching it.** It transpiles `@khoom/model`.
+- **Backend** (`backend/`): Fastify with the TypeBox type provider, on PostgreSQL (relational model, money as `numeric`, see PRD §10.1). The database is PGlite (embedded Postgres) by default, in `backend/.data/` or in memory for tests; `DATABASE_URL` switches to a Postgres server with the same schema: the team's shared staging and the public demo use a Postgres on our Coolify server (its URL only in `backend/.env` and the deployment, never in git). `just frontend` must keep working on PGlite with no `DATABASE_URL`. PGlite allows one process at a time: run one backend. Tables for the smart account and payroll follow [`spec/payroll-backend.sql`](spec/payroll-backend.sql). `buildApp()` is separate from `server.ts` so tests use `app.inject`. Drizzle schema in `src/db/schema.ts`; migrations with `npm run db:generate -w backend` and `db:migrate`.
+- **Frontend** (`frontend/`): Next.js 16, which differs from older Next versions. **Read `frontend/AGENTS.md` before touching it.** It transpiles `@khoom/model`. It talks to wallets (CIP-30, EIP-1193, Bitcoin wallets) to sign, and to the backend for everything else: it never builds or submits transactions.
 
 ## Specification (`spec/`)
 
@@ -105,7 +105,7 @@ The generated **gift card** example (`giftcard.ak`, `spec/giftcard.md`, `off-cha
 ## Git workflow
 
 - Branch from `main` (`feat/…`, `fix/…`, `chore/…`, `docs/…`), open a PR, merge only with green CI.
-- Conventional Commits, in English: `feat(distribution): claim with MPF proof`.
+- Conventional Commits, in English: `feat(payroll): claim with MPF proof`.
 - Small PRs: a CI run takes ~2 minutes, mostly the devnet e2e. Pull requests that only touch documentation (`*.md`, `docs/`, `.claude/`, `LICENSE`) skip build and tests and pass in seconds.
 - Feature freeze on **13 Dec 2026, 12:00 UTC**; submission at 18:00 UTC.
 
@@ -156,7 +156,7 @@ Repository: https://github.com/cardano-foundation/cardano-dev-skills
 - **Blank connection keys in `.env` are a valid state**: they mean "use Demeter". Set `DEMETER_API_KEY` for preprod.
 - **The devnet test skips and passes when `yaci-devkit` is missing.** Locally, a green `just test` without Yaci installed has not run the e2e. CI fails in that case on purpose.
 - **ContractsLibrary is v0.2, unaudited.** Keep `contracts-library-aiken` (`on-chain/aiken.toml`) and `@contracts-library/meshjs` (`off-chain/package.json`) pinned, and bump them together.
-- **Two-phase signing:** Ethereum/Bitcoin signatures go in the `khoom_signers` redeemer, and redeemers are covered by the body's `script_data_hash`. Collect them first (over the intent message), then build the final transaction, then collect Cardano witnesses with `signTx(tx, true)`. After that the body must not change, or every collected witness becomes invalid.
+- **Two-phase signing:** external signatures (Bitcoin, Ethereum, …) go in the smart account's `Execute` redeemer, and redeemers are covered by the body's `script_data_hash`. Collect them first (over `spendDigest`), then have the backend build the final transaction, then collect Cardano witnesses with `signTx(cbor, true)`. After that the body must not change, or every collected witness becomes invalid.
 - **Min-ADA:** every output carries ≈1–2 ADA and fees are paid in ADA, even when payroll is in a stablecoin.
 - **Script inputs need no datum (CIP-69).** In Mesh use `txInInlineDatumPresent()`, never a dummy datum.
 - **Withdraw-zero on the devnet:** Mesh's `YaciProvider` rejects evaluations with a `withdraw` redeemer; `createProvider` returns `DevnetProvider` (`off-chain/src/node.ts`), which parses them.

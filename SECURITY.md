@@ -130,7 +130,7 @@ Tests: `delegate_with_threshold`, `delegate_to_other_pool_is_rejected`,
   `recoverBitcoinPublicKey` / `recoverEthereumPublicKey` give a member's
   public key at enrolment.
 - Test vectors are real signatures generated from `off-chain/src/vectors.ts`.
-  A test fails if `lib/company/test_vectors.ak` is stale.
+  A test fails if `lib/khoom/test_vectors.ak` is stale.
 
 Tests: `verify_*_signature`, `digest_matches_off_chain`,
 `intent_encoding_matches_off_chain`, `smart-account.test.ts`, `vectors.test.ts`.
@@ -374,8 +374,8 @@ and is refused with 1.
   month's last day).
 - **Secrets**: test keys come from `privateKey(label)`, which derives them
   from a label. They are for tests only. Production signing keys stay in
-  the members' wallets. The backend holds no key that can move company
-  funds; a relayer key only pays fees.
+  the members' wallets. The backend holds no key: beneficiaries pay their
+  own claim fees.
 
 ## 5. Before mainnet
 

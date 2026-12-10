@@ -110,18 +110,11 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
-# DEVNET_STARTED=1: a devnet was already started (CI boots it in the
-# background while it installs, builds and runs the unit tests). Wait for it
-# and use it; whoever started it stops it, so DEVNET_PID stays empty and
-# teardown leaves it alone.
-if [ -n "${DEVNET_STARTED:-}" ]; then
-  echo "Using the devnet that is already starting (logs: $LOG) ..."
-else
-  echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
-  # Start the devnet in its own process group (its PGID is its PID), so
-  # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
-  # control does it elsewhere (macOS), but dash turns job control off when
-  # there is no terminal, as in CI.
+# Start a devnet in its own process group (its PGID is its PID), so
+# stop_devnet can stop all of it at once. `setsid` does this on Linux; job
+# control does it elsewhere (macOS), but dash turns job control off when there
+# is no terminal, as in CI.
+start_devnet() {
   if command -v setsid >/dev/null 2>&1; then
     nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
   else
@@ -130,17 +123,44 @@ else
     set +m
   fi
   DEVNET_PID=$!
-fi
+}
 
-echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
-node -e "
+# Stop whatever devnet is running, including one this script did not start
+# (CI boots it in an earlier step), and delete its chain and indexer state, so
+# the next start is a fresh chain.
+reset_devnet() {
+  stop_devnet
+  if [ -f "$YACI_PIDFILE" ]; then
+    cli_pid="$(cat "$YACI_PIDFILE")"
+    if ps -p "$cli_pid" -o comm= 2>/dev/null | grep -q yaci-cli; then
+      kill -TERM "$cli_pid" 2>/dev/null || true
+    fi
+    rm -f "$YACI_PIDFILE"
+  fi
+  pkill -TERM -f "$HOME/.yaci-cli/" 2>/dev/null || true
+  sleep 5
+  pkill -KILL -f "$HOME/.yaci-cli/" 2>/dev/null || true
+  rm -rf "$HOME/.yaci-cli/local-clusters/default" "$HOME/.yaci-cli/pids"
+}
+
+# Show why a devnet attempt failed: the indexer's own log, which the CLI log
+# does not include.
+devnet_diagnostics() {
+  echo "Recent Yaci Store log:"
+  tail -n 40 "$HOME/.yaci-cli/components/store/logs/yaci-store.log" 2>/dev/null || echo "(none)"
+}
+
+# Wait up to $1 seconds until the node forges, the indexer follows it and the
+# faucet can submit.
+wait_ready() {
+  node -e "
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
 const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + 150000;
+const deadline = Date.now() + ${1} * 1000;
 let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
@@ -189,7 +209,43 @@ const probe = async () => {
   setTimeout(probe, 3000);
 };
 probe();
-" || { echo "✗ Devnet did not become ready."; exit 1; }
+"
+}
+
+# DEVNET_STARTED=1: a devnet was already started (CI boots it in the
+# background while it installs, builds and runs the unit tests). Wait for it
+# and use it; whoever started it stops it, so DEVNET_PID stays empty and
+# teardown leaves it alone, unless this script has to restart it.
+if [ -n "${DEVNET_STARTED:-}" ]; then
+  echo "Using the devnet that is already starting (logs: $LOG) ..."
+else
+  echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
+  start_devnet
+fi
+
+# A devnet sometimes comes up with its indexer stuck behind the node (seen in
+# CI on busy runners): waiting longer doesn't help, a fresh start does. So a
+# devnet that is not ready in time is reset and started again, up to
+# DEVNET_ATTEMPTS times in all, each waiting DEVNET_WAIT_SECONDS. Only a devnet
+# that never comes up fails the run.
+attempts="${DEVNET_ATTEMPTS:-3}"
+wait_seconds="${DEVNET_WAIT_SECONDS:-180}"
+attempt=1
+while :; do
+  echo "Waiting for the devnet node, indexer and faucet (attempt $attempt of $attempts, up to ${wait_seconds}s) ..."
+  if wait_ready "$wait_seconds"; then
+    break
+  fi
+  devnet_diagnostics
+  if [ "$attempt" -ge "$attempts" ]; then
+    echo "✗ Devnet did not become ready after $attempts attempts."
+    exit 1
+  fi
+  echo "Restarting the devnet from a clean state ..."
+  reset_devnet
+  start_devnet
+  attempt=$((attempt + 1))
+done
 
 # Devnet is up. Point the test at it explicitly (overrides ../.env) and run the
 # standalone smoke test.

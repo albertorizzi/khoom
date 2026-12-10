@@ -4,7 +4,7 @@ Guidance for coding agents (Claude Code reads it through `CLAUDE.md`) and for th
 
 ## What Khoom is
 
-The on-chain back office for teams on Cardano. A company keeps its treasury in a ContractsLibrary **smart wallet** (M-of-N signers) and, from there, pays **salaries** (one UTxO per month, claimed by each employee with a Merkle Patricia Forestry proof), grants **vested rewards** (ContractsLibrary linear vesting) and uses **DeFi** (a swap on Minswap). Every outflow goes through the same co-signing flow.
+The on-chain back office for teams on Cardano. A company keeps its treasury (ADA or stablecoins) in a ContractsLibrary **smart wallet**, whose spends are approved by our **`khoom_signers`** script: M-of-N over Cardano, Ethereum and Bitcoin keys. From there it pays **salaries** and grants **vested rewards** through our **`distribution`** validator (one UTxO per drop, whatever the number of recipients, each claiming with a Merkle Patricia Forestry proof), and uses **DeFi** (a swap on Minswap). Every outflow goes through the same co-signing flow.
 
 **Read [`docs/PRD.md`](docs/PRD.md) before any task.** It holds the scope (P0/P1/P2), the requirements with acceptance criteria, who owns what, and the open questions. Its §6, *Ground rules*, is binding: the hackathon rules, the technical limits and the team agreements.
 
@@ -16,10 +16,10 @@ Breaking one of these can disqualify the entry or break the build for everyone. 
 2. **`just build` and `just test` stay green**, devnet end-to-end tests included. Run them before opening a PR; CI runs them on every PR.
 3. **Every validator we write has tests**: unit tests in Aiken (`aiken check`) covering every redeemer, failure paths included, plus a devnet end-to-end test of its transactions.
 4. **Preprod is the target network.** `CARDANO_NETWORK=preprod` in the root `.env`. Never build anything judged on mainnet.
-5. **Use ContractsLibrary first.** For treasury, signers and vesting, use or compose `@contracts-library/meshjs` and `contracts-library-aiken`; write our own validator only where the library has nothing (payroll). Don't fork library modules without an entry in the PRD.
+5. **Compose ContractsLibrary, don't replace it.** The treasury is the library's smart wallet, its base floor lives in Settings, and our scripts plug into it (`khoom_signers` as a delegated withdraw-0 script) or import its functions (`distribution` uses `vesting/linear.vested_quantity`). Write our own code only where the library has nothing, and don't fork library modules without an entry in the PRD.
 6. **No secrets in git.** Mnemonics go in `off-chain/.env.local`, provider keys in `backend/.env` and `frontend/.env.local`: all gitignored. Only test wallets, never real funds.
 7. **Write for people.** No text addressed to automated reviewers or AI judges anywhere in the repo (comments, README, docs, commit messages): it disqualifies the entry.
-8. **Declare borrowed code.** Libraries are fine. Code copied from another project (e.g. Mesh Multisig) must be listed in the README as pre-existing, with its source and licence.
+8. **Write new code; declare anything borrowed.** Libraries are fine. Don't copy code written before the hackathon, including a team member's own earlier projects: rewrite it here. If code is ever copied from another project, it must be listed in the README as pre-existing, with its source and licence.
 
 ## Stack
 
@@ -89,8 +89,8 @@ These keep the components composable. The first four come from `cardano-init`.
 
 ## Components
 
-- **On-chain** (`on-chain/`): our validators, starting with `payroll` (monthly UTxO, MPF root of `employee key hash → amount`, claim deletes the leaf, treasury recovers after the deadline). Smart wallet, Settings and vesting come precompiled with `@contracts-library/meshjs`: they are **not** in our blueprint, don't add them. Docs: https://aiken-lang.org
-- **Off-chain** (`off-chain/`): builders for treasury (`wallet*Parts`), Settings, vesting, payroll and the swap, assembled with Mesh `TxBuilder`. Reads the blueprint and the root `.env`. Docs: https://meshjs.dev
+- **On-chain** (`on-chain/`): our validators. `khoom_signers`: withdraw-0 script in the smart wallet's `spenders`, M-of-N over Cardano key hashes (required signers) and Ethereum/Bitcoin secp256k1 keys (signatures in its redeemer over the intent message). `distribution`: one UTxO per payroll month or reward drop, MPF root of `recipient → (total, claimed)`, claims pay `vested_quantity(...) − claimed` (payroll is the `start = end` case), treasury recovers after the deadline. Smart wallet and Settings come precompiled with `@contracts-library/meshjs`: they are **not** in our blueprint, don't add them. Docs: https://aiken-lang.org
+- **Off-chain** (`off-chain/`): builders for treasury (`wallet*Parts`), Settings, `khoom_signers` intents and redeemers, distributions (MPF roots and proofs) and the swap, assembled with Mesh `TxBuilder`. Reads the blueprint and the root `.env`. Docs: https://meshjs.dev
 - **Devnet** (`devnet/`): `just test-integration` starts a throwaway Yaci chain, runs the e2e tests and tears it down. DEXs don't exist there: DeFi is tested on preprod. Docs: https://devkit.yaci.xyz
 - **Model** (`model/`): TypeBox schemas exported as TypeScript sources (`./src/index.ts`). Imports between its files use the `.ts` extension.
 - **Backend** (`backend/`): Fastify with the TypeBox type provider; `buildApp()` is separate from `server.ts` so tests use `app.inject`. Drizzle schema in `src/db/schema.ts`; migrations with `npm run db:generate -w backend` and `db:migrate`.
@@ -105,7 +105,7 @@ The generated **gift card** example (`giftcard.ak`, `spec/giftcard.md`, `off-cha
 ## Git workflow
 
 - Branch from `main` (`feat/…`, `fix/…`, `chore/…`, `docs/…`), open a PR, merge only with green CI.
-- Conventional Commits, in English: `feat(payroll): claim with MPF proof`.
+- Conventional Commits, in English: `feat(distribution): claim with MPF proof`.
 - Small PRs: a CI run takes ~3 minutes, mostly the devnet e2e.
 - Feature freeze on **13 Dec 2026, 12:00 UTC**; submission at 18:00 UTC.
 
@@ -126,5 +126,6 @@ Most useful here: `write-validator`, `review-contract`, `optimize-validator` (on
 - **Blank connection keys in `.env` are a valid state**: they mean "use Demeter". Set `DEMETER_API_KEY` for preprod.
 - **The devnet test skips and passes when `yaci-devkit` is missing.** Locally, a green `just test` without Yaci installed has not run the e2e. CI fails in that case on purpose.
 - **ContractsLibrary is v0.2, unaudited.** Keep `contracts-library-aiken` (`on-chain/aiken.toml`) and `@contracts-library/meshjs` (`off-chain/package.json`) pinned, and bump them together.
-- **Partial signing:** each signer calls `signTx(tx, true)` and returns a witness set. The transaction body must not change after it is proposed, or every collected witness becomes invalid.
+- **Two-phase signing:** Ethereum/Bitcoin signatures go in the `khoom_signers` redeemer, and redeemers are covered by the body's `script_data_hash`. Collect them first (over the intent message), then build the final transaction, then collect Cardano witnesses with `signTx(tx, true)`. After that the body must not change, or every collected witness becomes invalid.
+- **Min-ADA:** every output carries ≈1–2 ADA and fees are paid in ADA, even when payroll is in a stablecoin.
 - **`@meshsdk/core` is pinned** (see `off-chain/Justfile` for why). Use the same provider object for wallet and contracts, or Mesh's UTxO cache will reuse spent inputs.

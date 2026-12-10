@@ -50,17 +50,9 @@ jobs:
       - uses: extractions/setup-just@v4
         if: steps.scope.outputs.code == 'true'
 
-      # The node, indexer and ogmios binaries `yaci-devkit up` downloads on
-      # its first start. The chain itself (local-clusters/) is not cached.
-      - name: Cache Yaci DevKit components
-        if: steps.scope.outputs.code == 'true'
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.yaci-cli/cardano-node
-            ~/.yaci-cli/components
-          key: yaci-devkit-0.12-${{ runner.os }}
-
+      # Yaci DevKit is not cached: ~/.yaci-cli/components also holds the
+      # indexer's state, and a cached copy of it stops the indexer syncing a
+      # fresh chain. Its downloads happen in the background step below anyway.
       - name: Install Yaci DevKit
         if: steps.scope.outputs.code == 'true'
         run: npm install -g @bloxbean/yaci-devkit@0.12

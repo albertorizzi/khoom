@@ -9,9 +9,9 @@
 // so it slides between tabs instead of blinking on and off. That is the only
 // animation here besides the panel's fade: rows do not move on their own.
 //
-// Still static. Wiring it up is two changes, both here: take `entries` from
-// the wallet provider (`discoverWallets`) and pass its `connect` as
-// `onSelect`; then drop `KNOWN_WALLETS`.
+// `entries` comes from discovery (`useWallets`); the catalog below is what the
+// list shows before discovery has answered, so the page never flickers from
+// empty to full.
 
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
@@ -48,9 +48,12 @@ const EDGE_FADE =
 export function WalletPicker({
   entries = KNOWN_WALLETS,
   onSelect,
+  /** While one wallet is being connected and signed with, no row takes a second click. */
+  busy = false,
 }: {
   entries?: WalletEntry[];
   onSelect?: (entry: WalletEntry) => void;
+  busy?: boolean;
 }) {
   const [tab, setTab] = useState<Chain>("cardano");
 
@@ -106,7 +109,7 @@ export function WalletPicker({
           )}
         >
           {shown.map((entry) => (
-            <WalletRow key={entry.id} entry={entry} onSelect={onSelect} />
+            <WalletRow key={entry.id} entry={entry} onSelect={onSelect} disabled={busy} />
           ))}
         </motion.div>
       </AnimatePresence>

@@ -8,6 +8,13 @@ import type { Chain } from "@khoom/model";
 /** How long a challenge is good for (PRD R1: five minutes). */
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
+/** The chain's name as a person reads it, for the message itself. */
+const CHAIN_LABEL: Record<Chain, string> = {
+  cardano: "Cardano",
+  ethereum: "Ethereum",
+  bitcoin: "Bitcoin",
+};
+
 export function newNonce(): string {
   return randomBytes(16).toString("hex");
 }
@@ -33,7 +40,7 @@ export function signInMessage({
   expiresAt: Date;
 }): string {
   return [
-    `${domain} wants you to sign in with your ${chain} wallet.`,
+    `${domain} wants you to sign in with your ${CHAIN_LABEL[chain]} wallet.`,
     "",
     "This signature proves you hold the key. It authorises no transaction and costs no fee.",
     "",

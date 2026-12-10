@@ -2,6 +2,7 @@
 // the default, so `just frontend`, the tests and CI need no Docker and no DATABASE_URL;
 // setting DATABASE_URL switches to a Postgres server with the same schema and migrations.
 // PGlite allows one process at a time: run one backend.
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -38,7 +39,10 @@ export function createDb({ url, dataDir }: { url?: string; dataDir?: string } = 
       close: () => sql.end(),
     };
   }
-  const client = new PGlite(dataDir ?? "./.data");
+  const dir = dataDir ?? "./.data";
+  // PGlite creates one level only, so a nested data directory must exist first.
+  if (!dir.includes("://")) mkdirSync(dir, { recursive: true });
+  const client = new PGlite(dir);
   const db = drizzlePglite(client, { schema });
   return {
     db,

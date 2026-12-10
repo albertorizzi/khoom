@@ -9,6 +9,7 @@ export {
   WALLET_ADAPTERS,
   WALLET_CATALOGS,
 } from "./registry";
+export { useConnectedWallet, useWalletStore } from "./store";
 export {
   CHAIN_LABEL,
   CHAINS,

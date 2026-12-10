@@ -6,8 +6,15 @@ import Link from "next/link";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
 import { Button } from "@/components/ui/button";
 import { WalletPicker } from "@/components/wallets/WalletPicker";
+import { useSignIn } from "@/hooks/api/use-auth-api";
+import { useWallets } from "@/hooks/use-wallets";
 
 export default function LoginPage() {
+  // Sign-in is one mutation: connect, ask for the challenge, sign it, send the proof.
+  // A refused wallet or a refused proof raises a toast and leaves the page as it was.
+  const wallets = useWallets();
+  const signIn = useSignIn();
+
   return (
     <div className="grid min-h-svh flex-1 lg:grid-cols-[1.15fr_1fr]">
       <aside className="relative hidden overflow-hidden bg-evergreen p-10 text-parchment lg:flex lg:flex-col lg:justify-between xl:p-16">
@@ -74,7 +81,11 @@ export default function LoginPage() {
             </p>
           </header>
 
-          <WalletPicker />
+          <WalletPicker
+            entries={wallets ?? undefined}
+            onSelect={(entry) => signIn.mutate(entry)}
+            busy={signIn.isPending}
+          />
 
           <footer className="space-y-6">
             <p className="text-pretty text-xs text-muted-foreground lg:hidden">

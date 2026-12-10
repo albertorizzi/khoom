@@ -29,6 +29,8 @@ async function request<T>(
   try {
     res = await fetch(url, {
       method,
+      // The session is an httpOnly cookie: every call carries it, cross-origin included.
+      credentials: "include",
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       // Content-type only with a body: Fastify rejects an empty body declared as JSON.
       headers: body === undefined ? undefined : { "content-type": "application/json" },

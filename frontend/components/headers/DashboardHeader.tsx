@@ -1,7 +1,8 @@
 "use client";
 
-import { Activity, Bell, UserRound, Wallet } from "lucide-react";
+import { Activity, Bell } from "lucide-react";
 import Link from "next/link";
+import { AccountMenu } from "@/components/auth/AccountMenu";
 import { HeaderBar } from "@/components/headers/HeaderBar";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,32 +62,7 @@ export function DashboardHeader() {
         </Tooltip>
       </div>
 
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon-lg" className="md:w-auto md:gap-2 md:px-3" asChild>
-            <Link href="/login" aria-label="Connect wallet">
-              <Wallet data-icon="inline-start" aria-hidden="true" />
-              <span className="hidden md:inline">Connect wallet</span>
-            </Link>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={12}>
-          Connect wallet
-        </TooltipContent>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="secondary" size="icon-lg" asChild>
-            <Link href="/login" aria-label="Account">
-              <UserRound aria-hidden="true" />
-            </Link>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={12}>
-          Account
-        </TooltipContent>
-      </Tooltip>
+      <AccountMenu />
     </HeaderBar>
   );
 }

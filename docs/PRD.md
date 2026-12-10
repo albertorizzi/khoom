@@ -304,6 +304,20 @@ payroll_events          APPEND-ONLY: created, claimed, reclaimed
 payroll_removed_leaves  APPEND-ONLY: every leaf removed by a claim
 ```
 
+**Transactions**, a log of every transaction the backend builds and submits (decided 10 Dec, Q13), next to that schema:
+
+```
+transactions            id, org_id, account_id, kind (account_create | spend | settings_change | payroll_funding |
+                        reward_funding | swap | claim | reclaim), status (awaiting_signatures | submitted |
+                        confirmed | failed | expired), digest, intent (jsonb: utxos + outputs),
+                        unsigned_cbor, tx_hash, proposed_by, submitted_by,
+                        created_at, submitted_at, confirmed_at, error
+transaction_signatures  transaction_id, user_id, member_id, kind (external | cardano_witness), signature, created_at
+reserved_utxos          utxo (primary key), transaction_id
+```
+
+`approvals` stays the working set of external signatures for a pending digest, with a `transaction_id`; `transaction_signatures` keeps every signature, external and Cardano, after submission too. `payroll_events` rows of transactions the backend submitted point to them through `tx_hash`; claims submitted elsewhere have no row in `transactions`.
+
 **Sign-in and organizations**, which that schema does not cover (R1, R2):
 
 ```
@@ -321,8 +335,8 @@ invitations             org_id, chain, key, roles, salary fields, status, accept
 - **Admin ≠ signer.** They usually coincide, but an admin who doesn't sign, or an outside signer who doesn't run the app, are both valid.
 - **The signer set is a snapshot.** `accounts.settings` mirrors the settings NFT datum and changes only after an approved settings change confirms; `is_signer` is what the admin wants. A mismatch is shown as "pending signer change".
 - **Payroll snapshots.** A payroll run copies each selected employee's address and amount into `payroll_leaves`; later salary changes don't touch funded months.
-- **Reserved UTxOs.** A pending spend's UTxOs are in its `approvals.intent`; the backend refuses a proposal that reuses one (R4).
-- **History of every transaction:** whether to add a `transactions` table that logs every transaction the backend builds and submits (who proposed, who signed, who submitted, status) is open (Q13).
+- **One table for every transaction.** A treasury spend collects M signatures; a claim has one. Status, signers, proposer, submitter and timestamps live in `transactions` and `transaction_signatures`, so the history of everything Khoom put on chain is in one place.
+- **Reserved UTxOs, enforced by the database.** A pending spend inserts its UTxOs into `reserved_utxos`, whose primary key refuses a second reservation of the same UTxO (R4). The rows go when the transaction is submitted, expires or fails.
 
 **Claims and the Merkle state.** On-chain there is only the root. To build a proof, the backend needs every leaf still in the trie, so it keeps the append-only log ([spec/payroll-backend.md](../spec/payroll-backend.md) §2–4). Rules:
 
@@ -371,7 +385,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q10 | ~~Exact encoding of the intent message that external signers sign.~~ **Answered (10 Dec):** `spendDigest`, specified in [spec/smart-account.md](../spec/smart-account.md) and tested against the same vectors on- and off-chain. | Engineering (Raul) | Closed |
 | Q11 | ~~Treasury: the library smart wallet + `khoom_signers`, or `smart_account`?~~ **Decided (10 Dec): `smart_account`** ([spec](../spec/smart-account.md)). It follows the smart wallet's settings-NFT design but keeps funds in any UTxOs at its address: one spend can consume many UTxOs, deposits are plain payments, approved outputs can carry datums for DeFi. This entry records the fork of the smart wallet's design (AGENTS.md rule 5). | Team | Closed |
 | Q12 | ~~Payroll: `payroll` or `distribution`?~~ **Decided (10 Dec): `payroll`** ([spec](../spec/payroll.md)) for salaries and rewards, with the backend schema of [spec/payroll-backend.sql](../spec/payroll-backend.sql). No relayer: each beneficiary claims and pays the fee. Vesting is one UTxO per unlock date. | Team | Closed |
-| Q13 | Do we add a `transactions` table that logs every transaction the backend builds and submits (proposer, signers, submitter, status, tx hash), linked from `approvals` and `payroll_events`? `approvals` keeps signatures only until submission, so without it the history of who signed what is lost. | Engineering (Alberto, Raul) | No |
+| Q13 | ~~Do we add a `transactions` table that logs every transaction the backend builds and submits?~~ **Decided (10 Dec): yes**, with `transaction_signatures` and `reserved_utxos`, next to the schema of `spec/payroll-backend.sql` (§10.1). | Engineering (Alberto, Raul) | Closed |
 
 ## 14. Timeline
 

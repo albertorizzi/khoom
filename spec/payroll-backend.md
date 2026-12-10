@@ -47,7 +47,7 @@ On Windows the Yaci DevKit npm build does not run natively. Run it in WSL
 
 ## 2. What to store
 
-Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), to be ported to the Drizzle schema in `backend/src/db/schema.ts`.
+Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), to be ported to the Drizzle schema in `backend/src/db/schema.ts`. The backend adds a log of every transaction it builds and submits (`transactions`, `transaction_signatures`, `reserved_utxos`) and the sign-in and organization tables: see [PRD §10.1](../docs/PRD.md#101-data-model).
 
 | Table | Content | Mutable |
 | --- | --- | --- |

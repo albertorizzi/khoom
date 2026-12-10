@@ -21,5 +21,15 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`smart-account.md`](smart-account.md): multichain M-of-N smart account
+  (Cardano, Bitcoin, Ethereum, secp256k1, Schnorr, Ed25519 signers) with a
+  settings NFT and optional spend rules (`unlock_after`, `spend_limit`).
+- [`payroll.md`](payroll.md): salaries, vesting and rewards claimed from a
+  Merkle Patricia Forestry root.
+- [`payroll-backend.md`](payroll-backend.md): what the backend stores for
+  the smart account and payroll, and what it checks
+  ([`payroll-backend.sql`](payroll-backend.sql): reference schema).
+- [`treasury.md`](treasury.md): Cardano-only native-script multisig (not
+  developed further for now).
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. Replace it with your own protocol's spec.

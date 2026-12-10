@@ -1,0 +1,18 @@
+{
+  "type": "atLeast",
+  "required": 2,
+  "scripts": [
+    {
+      "type": "sig",
+      "keyHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    },
+    {
+      "type": "sig",
+      "keyHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+    },
+    {
+      "type": "sig",
+      "keyHash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+    }
+  ]
+}

@@ -9,3 +9,13 @@
 // bundle.
 export * from "./contract.js";
 export * from "./settings.js";
+// Smart account, spend rules, payroll and native-script treasury.
+export * from "./plutus/data.js";
+export * from "./plutus/ledger.js";
+export * from "./contracts.js";
+export * from "./treasury/native-script.js";
+export * from "./smart-account/intent.js";
+export * from "./smart-account/wallets.js";
+export * from "./payroll/payroll.js";
+export * from "./backend/payroll-store.js";
+export * from "./tx/builders.js";

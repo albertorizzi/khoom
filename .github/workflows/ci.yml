@@ -13,28 +13,80 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The devnet started below, in the background, is what `just test` uses.
+      DEVNET_STARTED: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # A pull request that only touches documentation skips the rest. The job
+      # still runs and passes, so the required check on main is satisfied.
+      - name: Decide what to run
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code_files="$(git diff --name-only "$BASE" HEAD | grep -v -E '(\.md$|^docs/|^\.claude/|^LICENSE$)' || true)"
+          if [ -n "$code_files" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Documentation only: skipping build and tests."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.code == 'true'
         with:
           node-version-file: .node-version
           cache: npm
 
       - uses: extractions/setup-just@v4
+        if: steps.scope.outputs.code == 'true'
+
+      # Yaci DevKit is not cached: ~/.yaci-cli/components also holds the
+      # indexer's state, and a cached copy of it stops the indexer syncing a
+      # fresh chain. Its downloads happen in the background step below anyway.
+      - name: Install Yaci DevKit
+        if: steps.scope.outputs.code == 'true'
+        run: npm install -g @bloxbean/yaci-devkit@0.12
+
+      # The devnet takes about a minute to come up: boot it now and let it
+      # start while the steps below install, build and run the unit tests.
+      # devnet/scripts/devnet-test.sh waits for it to be ready.
+      - name: Start the devnet in the background
+        if: steps.scope.outputs.code == 'true'
+        working-directory: devnet
+        run: nohup setsid yaci-devkit up --enable-yaci-store > .yaci-devnet.log 2>&1 &
+
+      - name: Cache Aiken
+        if: steps.scope.outputs.code == 'true'
+        id: aiken-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.aiken
+          key: aiken-v1.1.24-${{ runner.os }}
 
       - name: Install Aiken
+        if: steps.scope.outputs.code == 'true' && steps.aiken-cache.outputs.cache-hit != 'true'
         run: |
           npm install -g @aiken-lang/aikup
           aikup install v1.1.24
-          echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
 
-      - name: Install Yaci DevKit
-        run: npm install -g @bloxbean/yaci-devkit@0.12
+      - name: Put Aiken on the PATH
+        if: steps.scope.outputs.code == 'true'
+        run: echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
 
       # The devnet test skips (and passes) when yaci-devkit is missing.
       # Fail instead, so a green run always means the e2e tests ran.
       - name: Require the devnet tools
+        if: steps.scope.outputs.code == 'true'
         run: |
           command -v aiken
           command -v yaci-devkit
@@ -42,10 +94,13 @@ jobs:
       # From the lockfile, with the npm cache restored by setup-node. The
       # Justfiles' own install step then finds node_modules up to date.
       - name: Install dependencies
+        if: steps.scope.outputs.code == 'true'
         run: npm ci --no-fund --no-audit
 
       - name: Build
+        if: steps.scope.outputs.code == 'true'
         run: just build
 
       - name: Test (unit + devnet end-to-end)
+        if: steps.scope.outputs.code == 'true'
         run: just test

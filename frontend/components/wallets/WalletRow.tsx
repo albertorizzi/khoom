@@ -32,16 +32,25 @@ export function WalletRow({
   state = "idle",
   /** Replaces the second line while a sign-in runs with this wallet. */
   note,
+  /** Discovery has not answered yet: we do not know whether this one is installed. */
+  unknown,
 }: {
   entry: WalletEntry;
   onSelect?: (entry: WalletEntry) => void;
   disabled?: boolean;
   state?: WalletRowState;
   note?: string;
+  unknown?: boolean;
 }) {
   const active = state !== "idle";
-  const install = !entry.installed && entry.homepage !== undefined && !active;
-  const hint = note ?? (entry.installed ? "Detected in this browser" : "Not installed");
+  const install = !entry.installed && entry.homepage !== undefined && !active && !unknown;
+  const hint =
+    note ??
+    (unknown
+      ? "Looking for it in this browser…"
+      : entry.installed
+        ? "Detected in this browser"
+        : "Not installed");
 
   const body = (
     <>
@@ -57,7 +66,10 @@ export function WalletRow({
       ) : null}
 
       <span className="relative">
-        <WalletIcon entry={entry} className={cn("size-10", !entry.installed && "opacity-70")} />
+        <WalletIcon
+          entry={entry}
+          className={cn("size-10", !entry.installed && !unknown && "opacity-70")}
+        />
         <span className="absolute -right-1 -bottom-1 grid size-4.5 place-items-center rounded-full bg-card shadow-sm">
           <span className={cn("size-2 rounded-full", CHAIN_STYLE[entry.chain].dot)} />
         </span>
@@ -130,7 +142,7 @@ export function WalletRow({
   return (
     <button
       type="button"
-      disabled={disabled}
+      disabled={disabled || unknown}
       aria-busy={state === "waiting"}
       onClick={onSelect ? () => onSelect(entry) : undefined}
       className={look}

@@ -16,11 +16,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Surface } from "@/components/ui/surface";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { shortAddress } from "@/lib/format";
-import { useConnectedWallet, type Chain as WalletChain } from "@/lib/wallets";
+import { useConnectedWallet, useWalletLoading, type Chain as WalletChain } from "@/lib/wallets";
 
 const CHAIN_OF: Record<string, WalletChain> = {
   cardano: "cardano",
@@ -46,6 +47,7 @@ export default function DashboardPage() {
 function Overview() {
   const { data: session } = useSession();
   const wallet = useConnectedWallet();
+  const looking = useWalletLoading();
 
   return (
     <div className="flex flex-col gap-6">
@@ -119,7 +121,9 @@ function Overview() {
               <h2 className="text-sm font-medium">Connected wallet</h2>
             </div>
             <p className="text-sm">
-              {wallet ? (
+              {looking && !wallet ? (
+                <Skeleton className="h-4 w-44" />
+              ) : wallet ? (
                 <>
                   {wallet.entry.name}{" "}
                   <span className="font-mono text-xs text-muted-foreground">

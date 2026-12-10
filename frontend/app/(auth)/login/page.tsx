@@ -94,6 +94,7 @@ function SignIn() {
 
           <WalletPicker
             entries={wallets ?? undefined}
+            discovering={wallets === null}
             onSelect={(entry) => signIn.mutate(entry)}
             pending={
               signIn.phase && signIn.entry

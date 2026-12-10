@@ -10,7 +10,7 @@
 // treasury has its own page, and its funds are not this person's.
 
 import type { Chain } from "@khoom/model";
-import { Check, Copy, LogOut, Wallet } from "lucide-react";
+import { Check, Copy, Loader2, LogOut, Wallet } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ import { WalletIcon } from "@/components/wallets/WalletIcon";
 import { useSession, useSignOut } from "@/hooks/api/use-auth-api";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { formatAmount, shortAddress } from "@/lib/format";
-import { useConnectedWallet, type Chain as WalletChain } from "@/lib/wallets";
+import { useConnectedWallet, useWalletLoading, type Chain as WalletChain } from "@/lib/wallets";
 
 /** The API's chain names on one side, the wallet layer's on the other. */
 const CHAIN_OF: Record<Chain, WalletChain> = {
@@ -76,6 +76,9 @@ function CopyAddress({ address }: { address: string }) {
 export function AccountMenu() {
   const { data: session } = useSession();
   const wallet = useConnectedWallet();
+  // Reconnecting to the remembered wallet takes a moment: say "looking" rather than "none",
+  // which would be wrong and would then correct itself under the user's eyes.
+  const looking = useWalletLoading();
   const balance = useWalletBalance();
   const signOut = useSignOut();
 
@@ -87,11 +90,19 @@ export function AccountMenu() {
         <Button variant="secondary" size="icon-lg" className="md:w-auto md:gap-2 md:pr-3 md:pl-2">
           {wallet ? (
             <WalletIcon entry={wallet.entry} className="size-6 rounded-md" />
+          ) : looking ? (
+            <Loader2 aria-hidden="true" className="animate-spin" />
           ) : (
             <Wallet aria-hidden="true" />
           )}
           <span className="hidden font-mono text-xs md:inline">
-            {wallet ? shortAddress(wallet.address, 6, 4) : "No wallet"}
+            {wallet ? (
+              shortAddress(wallet.address, 6, 4)
+            ) : looking ? (
+              <Skeleton className="h-3 w-16" />
+            ) : (
+              "No wallet"
+            )}
           </span>
         </Button>
       </PopoverTrigger>

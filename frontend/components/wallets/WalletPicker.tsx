@@ -81,10 +81,13 @@ export function WalletPicker({
   onSelect,
   /** The wallet a sign-in is running with, and what it is waiting for. */
   pending,
+  /** Discovery is still running: the rows are the catalog, not what this browser has. */
+  discovering = false,
 }: {
   entries?: WalletEntry[];
   onSelect?: (entry: WalletEntry) => void;
   pending?: { entryId: string; note: string } | null;
+  discovering?: boolean;
 }) {
   const [tab, setTab] = useState<Chain>("cardano");
 
@@ -156,6 +159,7 @@ export function WalletPicker({
                 disabled={pending != null && pending.entryId !== entry.id}
                 state={pending?.entryId === entry.id ? "waiting" : "idle"}
                 note={pending?.entryId === entry.id ? pending.note : undefined}
+                unknown={discovering}
               />
             ))
           ) : (

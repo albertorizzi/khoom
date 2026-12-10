@@ -19,6 +19,12 @@ type WalletStore = {
   entryId: string | null;
   wallet: ConnectedWallet | null;
   status: "idle" | "restoring" | "connecting" | "connected";
+  /**
+   * Whether the remembered wallet has been looked for yet. Until it has, the app knows
+   * nothing — not "no wallet" — and shows that it is still looking, instead of saying
+   * "not connected" for a moment and then correcting itself.
+   */
+  hydrated: boolean;
   /** Prompts the user and keeps the connection. Throws `WalletError`. */
   connect: (entry: WalletEntry) => Promise<ConnectedWallet>;
   /** Silent reconnection of the remembered wallet, for a page reload. Never throws. */
@@ -32,6 +38,7 @@ export const useWalletStore = create<WalletStore>()(
       entryId: null,
       wallet: null,
       status: "idle",
+      hydrated: false,
 
       async connect(entry) {
         set({ status: "connecting" });
@@ -47,18 +54,21 @@ export const useWalletStore = create<WalletStore>()(
 
       async restore() {
         const { entryId, wallet } = get();
-        if (!entryId || wallet) return;
+        if (!entryId || wallet) {
+          set({ hydrated: true });
+          return;
+        }
         set({ status: "restoring" });
         const restored = await restoreWallet(entryFromId(entryId)).catch(() => null);
         set(
           restored
-            ? { wallet: restored, status: "connected" }
-            : { wallet: null, entryId: null, status: "idle" },
+            ? { wallet: restored, status: "connected", hydrated: true }
+            : { wallet: null, entryId: null, status: "idle", hydrated: true },
         );
       },
 
       disconnect() {
-        set({ wallet: null, entryId: null, status: "idle" });
+        set({ wallet: null, entryId: null, status: "idle", hydrated: true });
       },
     }),
     {
@@ -73,3 +83,10 @@ export const useWalletStore = create<WalletStore>()(
 
 /** The wallet the user signs with, or null. */
 export const useConnectedWallet = () => useWalletStore((s) => s.wallet);
+
+/**
+ * Whether the app is still finding out which wallet it has: the first read of localStorage,
+ * the silent reconnection, or a connection being opened. Not the same as having no wallet.
+ */
+export const useWalletLoading = () =>
+  useWalletStore((s) => !s.hydrated || s.status === "restoring" || s.status === "connecting");

@@ -10,7 +10,11 @@ import { useWalletStore } from "@/lib/wallets";
 export function WalletProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void (async () => {
-      await useWalletStore.persist.rehydrate();
+      // A storage that refuses to be read is the same as an empty one: `restore` then marks
+      // the store hydrated, so the UI never waits forever on a wallet that is not coming.
+      try {
+        await useWalletStore.persist.rehydrate();
+      } catch {}
       await useWalletStore.getState().restore();
     })();
   }, []);

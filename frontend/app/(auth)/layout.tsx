@@ -1,11 +1,6 @@
 import type { ReactNode } from "react";
-import { SessionGate } from "@/components/auth/SessionGate";
 
+/** The guard is in the page, so this layout always renders `{children}` (see PrivateLayout). */
 export default function AuthLayout({ children }: { children: ReactNode }) {
-  // Someone already signed in has nothing to do here.
-  return (
-    <SessionGate needs="out" redirectTo="/dashboard">
-      <div className="flex flex-1 flex-col">{children}</div>
-    </SessionGate>
-  );
+  return <div className="flex flex-1 flex-col">{children}</div>;
 }

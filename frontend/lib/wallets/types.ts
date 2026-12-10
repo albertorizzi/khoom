@@ -13,6 +13,14 @@ export type Chain = "cardano" | "evm" | "btc";
 
 export const CHAINS: readonly Chain[] = ["cardano", "evm", "btc"];
 
+/**
+ * The chains Khoom can sign in with today. A Bitcoin key is already a valid signer on chain,
+ * but matching a BIP-137 signature to a Bitcoin address needs that address's encoding
+ * (P2PKH, P2WPKH, P2TR), so the browser flow is P1 (PRD §9) and the API refuses it. The
+ * picker says so instead of letting the click fail.
+ */
+export const SIGN_IN_CHAINS: readonly Chain[] = ["cardano", "evm"];
+
 export const CHAIN_LABEL: Record<Chain, string> = {
   cardano: "Cardano",
   evm: "Ethereum",
@@ -42,6 +50,14 @@ export type SignedProof =
   /** BIP-137 `signMessage`: 65 bytes, base64. Some wallets also hand us the key. */
   | { chain: "btc"; signature: string; publicKey?: string };
 
+/** What a wallet holds, in its own native unit. Read from the wallet, not from a provider. */
+export type WalletBalance = {
+  /** The smallest unit, as a decimal string: lovelace, wei. */
+  amount: string;
+  decimals: number;
+  symbol: string;
+};
+
 /** An open connection to one wallet. */
 export type ConnectedWallet = {
   entry: WalletEntry;
@@ -55,6 +71,8 @@ export type ConnectedWallet = {
   signMessage(message: string): Promise<SignedProof>;
   /** Cardano only: partial signing, returns a witness set (hex). */
   signTx?(txCbor: string): Promise<string>;
+  /** What the wallet holds, when it can say. The dApp shows it; nothing depends on it. */
+  balance?(): Promise<WalletBalance>;
 };
 
 /** A chain's implementation: discovery plus connection. */

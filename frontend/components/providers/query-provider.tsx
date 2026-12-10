@@ -2,7 +2,7 @@
 
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { toast } from "sonner";
+import { gooeyToast } from "@/components/ui/goey-toaster";
 import { errorMessage } from "@/lib/errors";
 
 /**
@@ -13,7 +13,7 @@ import { errorMessage } from "@/lib/errors";
 export function QueryProvider({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => {
     const report = (error: unknown, silent: boolean | undefined) => {
-      if (!silent) toast.error(errorMessage(error));
+      if (!silent) gooeyToast.error(errorMessage(error));
     };
 
     return new QueryClient({

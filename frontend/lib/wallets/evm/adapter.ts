@@ -53,6 +53,17 @@ function connection(
   return {
     entry,
     address,
+    async balance() {
+      const wei = await provider
+        .request({ method: "eth_getBalance", params: [address, "latest"] })
+        .catch(() => "0x0");
+      return {
+        amount: BigInt(typeof wei === "string" ? wei : "0x0").toString(),
+        decimals: 18,
+        symbol: "ETH",
+      };
+    },
+
     async signMessage(message) {
       try {
         const signature = await provider.request({

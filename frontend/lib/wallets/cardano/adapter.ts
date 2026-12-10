@@ -76,6 +76,11 @@ async function open(entry: WalletEntry): Promise<ConnectedWallet> {
       }
     },
 
+    async balance() {
+      const lovelace = await wallet.getLovelace().catch(() => "0");
+      return { amount: lovelace, decimals: 6, symbol: "ADA" };
+    },
+
     async signTx(txCbor) {
       try {
         // Always partial, and the witness set only: the other signers add

@@ -1,0 +1,48 @@
+// Every failed answer of the API has the same body, `ApiError` of @khoom/model: the frontend
+// turns it into one error type (`frontend/network/errors.ts`) and shows `message`.
+import type { ApiError } from "@khoom/model";
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+
+/** Codes for the failures that are not a domain rule of ours, by status. */
+const CODE_BY_STATUS: Record<number, string> = {
+  400: "BAD_REQUEST",
+  401: "UNAUTHORIZED",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  409: "CONFLICT",
+  415: "UNSUPPORTED_MEDIA_TYPE",
+  429: "TOO_MANY_REQUESTS",
+};
+
+/** A code a route chose itself, as opposed to one Fastify produced (`FST_ERR_…`). */
+const ownCode = (code: string | undefined) =>
+  code !== undefined && code.length > 0 && !code.startsWith("FST_") ? code : undefined;
+
+/**
+ * Answers both what no route matched and what a route threw with an `ApiError` body. A failure of
+ * ours (5xx) is logged and never described to the caller: the body only says INTERNAL_ERROR.
+ */
+export function registerErrorHandler(app: FastifyInstance) {
+  app.setNotFoundHandler((request, reply) => {
+    const body: ApiError = {
+      code: "NOT_FOUND",
+      message: `No route for ${request.method} ${request.url}.`,
+    };
+    reply.code(404).send(body);
+  });
+
+  app.setErrorHandler((error: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
+    const statusCode = error.statusCode ?? 500;
+    if (statusCode >= 500) {
+      request.log.error({ err: error }, "request failed");
+      const body: ApiError = { code: "INTERNAL_ERROR", message: "Internal server error." };
+      reply.code(statusCode).send(body);
+      return;
+    }
+    const body: ApiError = {
+      code: ownCode(error.code) ?? CODE_BY_STATUS[statusCode] ?? "BAD_REQUEST",
+      message: error.message,
+    };
+    reply.code(statusCode).send(body);
+  });
+}

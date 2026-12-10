@@ -7,7 +7,13 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["frontend/**", "backend/**", "!frontend/next-env.d.ts", "!backend/drizzle"]
+    "includes": [
+      "frontend/**",
+      "backend/**",
+      "!frontend/next-env.d.ts",
+      "!frontend/public",
+      "!backend/drizzle"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

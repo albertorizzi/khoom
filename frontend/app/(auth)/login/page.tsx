@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import Link from "next/link";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
 import { Button } from "@/components/ui/button";
+import { WalletPicker } from "@/components/wallets/WalletPicker";
 
 export default function LoginPage() {
   return (
@@ -73,8 +74,7 @@ export default function LoginPage() {
             </p>
           </header>
 
-          {/* Auth form goes here. */}
-          <div className="min-h-72" />
+          <WalletPicker />
 
           <footer className="space-y-6">
             <p className="text-pretty text-xs text-muted-foreground lg:hidden">

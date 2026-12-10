@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import Link from "next/link";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
 import { Button } from "@/components/ui/button";
+import { surfaceVariants } from "@/components/ui/surface";
 
 const rise = {
   hidden: { opacity: 0, y: 16 },
@@ -21,7 +22,7 @@ export function HomeHero() {
         initial="hidden"
         animate="visible"
         transition={transition}
-        className="rounded-3xl border border-border/60 bg-card/85 p-4 shadow-lg shadow-foreground/5 backdrop-blur-xl"
+        className={surfaceVariants({ shape: "plate" })}
       >
         <KhoomLogo
           direction="symbol"

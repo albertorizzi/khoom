@@ -68,7 +68,7 @@ just typecheck-frontend
 just test-integration   # devnet end-to-end only
 just db                 # optional Postgres server in Docker (set DATABASE_URL to use it)
 just backend            # API on :4000 (needs backend/.env)
-just frontend           # dApp on :3000 against preprod (needs frontend/.env.local)
+just frontend           # dApp on :3000 + API on :4000 against preprod (needs DEMETER_API_KEY)
 just -f devnet/Justfile dev   # persistent devnet; writes INDEXER_URL into .env
 ```
 

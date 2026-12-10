@@ -92,7 +92,7 @@ Read this before starting any task. When in doubt, the [official rules](https://
 - Use **cardano-init and ContractsLibrary correctly**: this is one of the five judging criteria (with technical execution, innovation, completion and security).
 - Keep `just build` and `just test` **passing, devnet end-to-end tests included**, and write tests for every validator we write.
 - Deploy our validators on **preprod** and list script addresses and policy IDs in the README.
-- Make the frontend run against preprod with **one documented command** (`just frontend`), configured only through `.env.example` files with an externally supplied provider key.
+- Make the frontend run against preprod with **one documented command** (`just frontend`), configured only through `.env.example` files with an externally supplied provider key. The key is a Demeter one: Demeter serves a Blockfrost-compatible API and is the replacement Blockfrost names, since Blockfrost takes no new accounts from 1 Dec 2026 and closes preprod on 30 Dec 2026.
 - Keep the README with the **team** and an overview.
 - Deliver a **pitch** that shows how Khoom makes money (who pays, how it earns, why now), as a PDF in the repo by **15 Dec, 18:00 UTC** if we are not shortlisted.
 - Submit the **final commit SHA by 13 Dec, 18:00 UTC**. Only that commit is judged; later changes are ignored, except the pitch PDF.

@@ -197,7 +197,7 @@ Sign-in with a **Bitcoin** wallet stays P1: the key can be recovered from a BIP-
 
 **R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin. Members join by **wallet invitation**:
 
-1. The admin invites a wallet address with a role (`signer` or `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum or Bitcoin address.
+1. The admin invites a wallet address with a role (`signer` or `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum address; Bitcoin signers wait for Bitcoin sign-in (P1), since accepting means signing in with the invited wallet. Employees are invited by a Cardano address, which is where payroll pays them.
 2. Khoom gives a share link (`/invite/<id>`) the admin sends over chat; we don't collect emails.
 3. The invitee connects that wallet and signs in (R1); their pending invites are shown and they accept or decline. **Signers accept by signing the invite text** (CIP-8 or `personal_sign`): that proves they control the key before it goes into the M-of-N, so a typo can never lock the treasury. For Ethereum signers, the public key needed on-chain is recovered from that signature.
 4. Only accepted members count: signers in the treasury (R3), employees in payroll (R6). Reward recipients (R7) need no invite: they connect and claim.

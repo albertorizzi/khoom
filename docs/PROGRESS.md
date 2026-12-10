@@ -52,8 +52,9 @@ Everything the feature milestones build on. No user-visible flow here.
 | M0.11 | BE | Port [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) to Drizzle in full (`members`, `accounts`, `account_members`, `approvals`, `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves`) + `transactions`, `transaction_signatures`, `reserved_utxos`, append-only triggers, first migration | `[ ]` |
 | M0.12 | BE/OFF | Provider wiring: Demeter on preprod, Yaci locally, one provider object reused (`createProvider`) | `[ ]` |
 
-> M0.11 blocks M2–M6. M1 no longer waits for it: the auth tables, `members` with its three
-> role flags, and the first migration are in (M0.11a). The rest of
+> M0.11 blocks M3–M6. M1 and M2 no longer wait for it: the auth tables, `organizations`,
+> `invitations` and `members` in its final shape (per organization, with roles, signer key,
+> payout address and salary; `spec/payroll-backend.sql` updated to match) are in. The rest of
 > [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) is still a plain port of the spec, in
 > its own PR and its own migration — no redesign.
 
@@ -87,17 +88,22 @@ Nothing else can be scoped to a user until this exists.
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M2.1 | BE | `organizations`, `invitations`; `members` gains `org_id`, `user_id`, `is_admin`, `is_signer`, `is_employee`, salary fields | M1.1 | `[ ]` |
-| M2.2 | BE | `POST /api/organizations` (creator becomes admin), `GET /api/organizations`, `GET /api/organizations/:id` | M2.1 | `[ ]` |
-| M2.3 | BE | Invitations: create (role, display name, salary + currency for employees), list, revoke. Cardano invites keyed by payment key hash; address and network validation; script addresses refused for signers | M2.2 | `[ ]` |
-| M2.4 | BE | Accept / decline `/api/invitations/:id`. **Signers accept by signing the invite text** (CIP-8 / `personal_sign`); Ethereum public key recovered and stored | M2.3 | `[ ]` |
-| M2.5 | MODEL | Organization, member, invitation schemas (replace the current draft in `model/src/organizations.ts`) | M2.1 | `[ ]` |
+| M2.1 | BE | `organizations`, `invitations`; `members` gains `org_id`, `user_id`, `is_admin`, `is_signer`, `is_employee`, salary fields | M1.1 | `[x]` |
+| M2.2 | BE | `POST /api/organizations` (creator becomes admin), `GET /api/organizations`, `GET /api/organizations/:id` | M2.1 | `[x]` |
+| M2.3 | BE | Invitations: create (role, display name, salary + currency for employees), list, revoke. Cardano invites keyed by payment key hash; address and network validation; script addresses refused for signers | M2.2 | `[x]` |
+| M2.4 | BE | Accept / decline `/api/invitations/:id`. **Signers accept by signing the invite text** (CIP-8 / `personal_sign`); Ethereum public key recovered and stored | M2.3 | `[x]` |
+| M2.5 | MODEL | Organization, member, invitation schemas (replace the current draft in `model/src/organizations.ts`) | M2.1 | `[x]` |
 | M2.6 | FE | Create organization, organization switcher | M2.5 | `[ ]` |
 | M2.7 | FE | Members page: invite form, pending invites, share link, roles | M2.6 | `[ ]` |
 | M2.8 | FE | `/invite/<id>`: sign in with the invited wallet, show the invite, accept by signing | M2.7 | `[ ]` |
-| M2.9 | BE | Tests: invite for key A refused for key B, reuse of an accepted/declined invite, wrong network | M2.4 | `[ ]` |
+| M2.9 | BE | Tests: invite for key A refused for key B, reuse of an accepted/declined invite, wrong network | M2.4 | `[x]` |
 
 **Done when:** three people, one of them on MetaMask, are accepted signers of the same organization, each having proved their key.
+
+> M2.1–M2.5 and M2.9 shipped the API: an invitation is for a wallet, and whoever accepts it must
+> be signed in with that wallet (or have linked it); signers also sign the invitation's text.
+> Employees are invited by a Cardano address, which is where payroll pays them; Bitcoin signers
+> wait for Bitcoin sign-in (P1). Salaries are visible to admins and to the employee only.
 
 ---
 

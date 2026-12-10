@@ -1,7 +1,7 @@
 # Payroll: salaries, vesting and rewards (Merkle Patricia Forestry)
 
 Code: [`on-chain/validators/payroll/payroll.ak`](../on-chain/validators/payroll/payroll.ak),
-[`on-chain/lib/company/payroll/`](../on-chain/lib/company/payroll/),
+[`on-chain/lib/khoom/payroll/`](../on-chain/lib/khoom/payroll/),
 off chain [`off-chain/src/payroll/payroll.ts`](../off-chain/src/payroll/payroll.ts),
 `payrollCreate` / `payrollClaim` / `payrollReclaim` in
 [`off-chain/src/tx/builders.ts`](../off-chain/src/tx/builders.ts), history in
@@ -91,8 +91,9 @@ For the payroll input spent with `own_ref`:
      and `rest_output` is ignored. Whatever is left goes to the submitter,
      as change.
 
-Funds can only reach the beneficiaries, so claims can be relayed: the
-company's backend batches claims and pays the fees.
+Funds can only reach the beneficiaries, so the contract lets anyone
+submit a claim, including a batch. Khoom runs no relayer: each beneficiary
+claims from their own wallet and pays the fee (decided 10 Dec).
 
 ### Reclaim: the owner takes everything back
 
@@ -141,7 +142,7 @@ picks at or after the slot of `claim_after`.
 Claims of one UTxO are sequential, because each claim spends the UTxO the
 previous one created. Mitigations:
 
-- batch claims through a relayer (one transaction pays many leaves);
+- batch claims (one transaction pays many leaves), if a relayer is ever added;
 - split a period into several UTxOs with `shard(payouts, n)`, which places
   a beneficiary in the same shard every time.
 

@@ -1,7 +1,7 @@
 # Smart account: multichain M-of-N with on-chain settings
 
 Code: [`on-chain/validators/smart_account/smart_account.ak`](../on-chain/validators/smart_account/smart_account.ak),
-[`on-chain/lib/company/smart_account/`](../on-chain/lib/company/smart_account/),
+[`on-chain/lib/khoom/smart_account/`](../on-chain/lib/khoom/smart_account/),
 example spend rules in [`on-chain/validators/rules/`](../on-chain/validators/rules/),
 off chain [`off-chain/src/smart-account/`](../off-chain/src/smart-account/) and
 the `smartAccount*` builders in [`off-chain/src/tx/builders.ts`](../off-chain/src/tx/builders.ts).
@@ -210,7 +210,7 @@ the rule checks the transaction against its configuration. The format is
 the ContractsLibrary smart wallet's `spenders` map.
 
 Rules have no parameters: one deployment serves every account. A rule
-finds the accounts it must check by itself (`company/rules.configurations`):
+finds the accounts it must check by itself (`khoom/rules.configurations`):
 each account that runs a withdrawal in the transaction and whose settings,
 read as a reference input with the NFT, list the rule. The rule must hold
 for each of them, so adding accounts to a transaction can only add checks.
@@ -320,7 +320,7 @@ Script sizes: smart account about 6.0 KB, `unlock_after` 1.2 KB,
 
 - Aiken: [`smart_account.test.ak`](../on-chain/validators/smart_account/smart_account.test.ak),
   with real signatures from [`off-chain/src/vectors.ts`](../off-chain/src/vectors.ts)
-  (generated into `lib/company/test_vectors.ak`, checked for staleness).
+  (generated into `lib/khoom/test_vectors.ak`, checked for staleness).
   Covers on-chain/off-chain encoding agreement, every signer type,
   threshold, settings rules, replay, tampered outputs and datums, the spend
   handler, compound and publish; account creation (once, one NFT, a

@@ -11,8 +11,8 @@ and the team registry.
  │ wallets      │   (sign body / digest)   │  - team registry          │
  └──────────────┘                          │  - payroll events (log)   │
                                            │  - tx builder (library)   │
- ┌──────────────┐   build claims, pay fees │  - relayer (fee wallet)   │
- │ Beneficiaries│◀─────────────────────────│  - chain follower         │
+ ┌──────────────┐   CIP-30 (sign claim,    │  - chain follower         │
+ │ Beneficiaries│◀────pay its fee)────────▶│  - submits every tx       │
  └──────────────┘                          └────────────┬──────────────┘
                                                         │ Blockfrost-compatible API
                                                         ▼ (Yaci on devnet, Demeter on public networks)
@@ -29,7 +29,7 @@ The library reads the root `.env` (see `off-chain/src/node.ts`):
 | `YACI_ADMIN_URL` | Devnet admin API (faucet). Devnet only. |
 | `CARDANO_NETWORK` | `preview`, `preprod` or `mainnet`. |
 | `DEMETER_API_KEY` | Needed when `INDEXER_URL` is blank. |
-| `MNEMONIC` (`off-chain/.env`, never committed) | Relayer wallet: pays fees only. |
+| `MNEMONIC` (`off-chain/.env`, never committed) | Devnet tests and the off-chain CLI only. The backend holds no key (see §6). |
 
 ```ts
 import { loadEnv, createWalletFromEnv } from "@khoom/off-chain/node";
@@ -86,17 +86,22 @@ the same database transaction that records it, and rebuild with
    `payrollDatum(root, terms)`, value = the expected total. Then
    `store.append({ kind: "created", payrollId: "<txHash>#<index>", … })`.
 
-### Claim (relayer)
+### Claim (by the beneficiary)
 
-1. Pick the leaves to pay (all leaves claimable now, or one beneficiary on
-   request).
+Khoom runs no relayer (decided 10 Dec): each beneficiary claims from their
+own wallet and pays the fee. The backend builds the transaction and submits
+it, as for every transaction.
+
+1. Pick the beneficiary's leaf (the contract also accepts batches of several
+   leaves, which Khoom does not use).
 2. `trie = await store.rebuild(id)`, then `planned = await planBatch(trie, payouts)`
    (proofs in order; it mutates the trie).
 3. `payrollClaim(builder, { payroll: live UTxO, planned, rootAfter, rest, validFromSlot, … })`.
    `rest` = UTxO value minus the claimed total, used only if the trie stays
    non-empty. Set `validFromSlot` at or after `claim_after`.
-4. The relayer wallet selects fee inputs, adds collateral and change,
-   signs, and submits.
+4. Fee inputs, collateral and change come from the beneficiary's wallet
+   (CIP-30 `getUtxos`, `getCollateral`, `getChangeAddress`). The
+   beneficiary signs with `signTx(cbor, true)`; the backend submits.
 5. On confirmation: `store.append({ kind: "claimed", spent, next, claimed, rootAfter, txHash })`,
    where `next` is the new payroll UTxO (`txHash#n`), or `null` if the trie
    is now empty.
@@ -112,7 +117,7 @@ UTxO. Members sign. On confirmation: `store.append({ kind: "reclaimed", … })`.
 ## 4. Following the chain
 
 The backend must also see transactions it did not submit (beneficiaries
-can claim on their own; anyone can relay).
+may submit a claim with other tools; the contract lets anyone submit one).
 
 - Follow every **live** payroll UTxO the store knows (`store.byUtxo`). When
   it is spent, decode the redeemer:
@@ -159,8 +164,8 @@ can claim on their own; anyone can relay).
 
 - The backend holds no key that can move company funds. Members keep their
   keys in their own wallets.
-- The relayer key pays fees and collateral only. Keep small balances on it
-  and top it up from the treasury.
+- No relayer key either: beneficiaries pay their own claim fees and
+  collateral.
 - The backend can lose its data and still not lose funds: the owner can
   reclaim any payroll and recreate it. Back up the event log anyway,
   because recreating periods costs fees and members' time.

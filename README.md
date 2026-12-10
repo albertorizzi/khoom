@@ -1,8 +1,8 @@
 # Khoom
 
-**The on-chain back office for teams on Cardano.** A company keeps its treasury in a multisig smart wallet and, from that one place, pays salaries, distributes vested community rewards and uses DeFi, with every move approved by the agreed number of signers.
+**The on-chain back office for teams on Cardano.** A company keeps its treasury in a multisig smart account, whose signers can use Cardano, Ethereum or Bitcoin wallets, and from that one place pays salaries, distributes community rewards and uses DeFi, with every move approved by the agreed number of signers.
 
-Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Generated with [cardano-init](https://github.com/input-output-hk/cardano-init) `--contracts-library` and built on IOG's [ContractsLibrary](https://github.com/input-output-hk/contracts-library) (smart wallet, settings, linear vesting).
+Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Generated with [cardano-init](https://github.com/input-output-hk/cardano-init) `--contracts-library` and built on IOG's [ContractsLibrary](https://github.com/input-output-hk/contracts-library): the treasury follows its smart-wallet design and imports its checks.
 
 - **Product requirements:** [docs/PRD.md](docs/PRD.md)
 - **Protocol specification:** [spec/](spec/)
@@ -31,7 +31,7 @@ khoom/
 ├── blueprint/     # CIP-57 blueprint built from on-chain/
 ├── spec/          # Protocol specification (plain Markdown)
 ├── model/         # @khoom/model: API schemas (TypeBox) shared by backend and frontend
-├── backend/       # @khoom/backend: Fastify + Postgres (pending multisig txs, claims, history)
+├── backend/       # @khoom/backend: Fastify + PGlite/Postgres; builds and submits every transaction
 ├── frontend/      # @khoom/frontend: Next.js dApp (CIP-30 wallets)
 ├── docs/          # PRD, pitch
 ├── Justfile       # Task orchestration
@@ -92,7 +92,7 @@ just test-on-chain
 |---|---|---|
 | `smart_account` | The treasury: M-of-N over Cardano, Bitcoin, Ethereum, secp256k1, Schnorr and Ed25519 keys, with at least one Cardano key. Its only parameter is a seed UTxO; signers, threshold and optional spend rules live in the datum of a settings NFT minted once (ContractsLibrary smart-wallet design), and change with the threshold without moving funds. Members approve the exact UTxOs and outputs, datums included, so it can sign DeFi orders. Funds are any UTxOs at its address: deposits are plain payments. | [spec](spec/smart-account.md) |
 | `unlock_after`, `spend_limit` | Example spend rules (withdraw-0) an account can require on every spend, configured in its settings: funds move only after a time; a cap on ADA and one token per transaction. | [spec](spec/smart-account.md#spend-rules) |
-| `payroll` | One UTxO per period with a Merkle Patricia Forestry root of the payouts and a claim date. Batch claims through a relayer; the last claim closes the UTxO; the owner (the smart account) can take the rest back. | [spec](spec/payroll.md) |
+| `payroll` | One UTxO per period with a Merkle Patricia Forestry root of the payouts and a claim date. Each beneficiary claims from their own wallet and pays the fee; the last claim closes the UTxO; the owner (the smart account) can take the rest back. | [spec](spec/payroll.md) |
 
 Off chain (`@khoom/off-chain`): `smartAccountCreate`, `smartAccountExecute`, `smartAccountUpdateSettings`, `spendDigest` and the wallet helpers for Bitcoin/Ethereum signatures, `payrollCreate` / `payrollClaim` / `payrollReclaim`, `buildTrie` / `planBatch`, `PayrollStore`. The devnet end-to-end test (`off-chain/test/devnet.integration.test.ts`) creates an account, spends with Cardano + Bitcoin + Ethereum approvals, approves a DeFi datum, changes the settings to add a spend limit, and runs the payroll create / claim / close / reclaim flows. Security review: [SECURITY.md](SECURITY.md).
 
@@ -133,13 +133,24 @@ just test-integration
 
 ## Pre-existing code
 
-Code that existed before the hackathon, and what we did with it:
+Everything in this repository was written during the hackathon, from 10 Dec 2026, except what is listed here. Where we started from existing code, we say what we took and what we changed.
+
+**Starting points, modified by us**
 
 - **ContractsLibrary smart wallet** ([contracts-library-aiken](https://github.com/input-output-hk/contracts-library-aiken) v0.2.0, Apache-2.0, a dependency). The smart account follows its design: a settings NFT minted once from a seed UTxO whose datum holds the account's rules, and spend rules as withdraw-0 scripts with their configuration (its `spenders` map). We import its checks (`keys_unique`, `withdrawals_invoked`, `withdrawals_stay_registered`, `withdraw_zero.accept_registration`). Our changes: multichain signers and a threshold in the settings; funds in any number of UTxOs at the address (no single wallet UTxO, deposits are plain payments); a settings change approved by the old settings that moves no funds; rules that read their configuration from the settings NFT, so one rule script serves every account.
 - **FluidTokens smart accounts** (Apache-2.0), used as the starting library for the signature part of the smart account: [ft-cardano-fluidswaps-sc](https://github.com/FluidTokens/ft-cardano-fluidswaps-sc) (`validators/global.ak`) and [ft-cardano-btc-eth-accounts](https://github.com/FluidTokens/ft-cardano-btc-eth-accounts). From them: the "hash everything" approval (signers approve the spent UTxOs plus a hash of the outputs) and the Bitcoin (BIP-137) and Ethereum (EIP-191) message formats. We rewrote and changed it: one signer became M-of-N with typed signers and unique keys, at least one Cardano co-signer on every action; the threshold is checked once per transaction by a withdraw-zero handler; a typed, domain-separated intent bound to the account's hash; the outputs hashed in full, datums included, over a chosen slice; new handlers for delegation with a deadline, reward compounding and stake registration; CIP-69 spends without a datum.
-- **Libraries**: aiken-lang/stdlib, aiken-lang/merkle-patricia-forestry (and `@aiken-lang/merkle-patricia-forestry`), MeshJS, `@noble/curves` and `@noble/hashes`.
+- **Project scaffold** generated by `cardano-init --contracts-library` ([cardano-init](https://github.com/input-output-hk/cardano-init), first commit `20b711c`): Justfiles, devnet test harness, provider wiring, blueprint bundling, and the gift card example with its Settings bindings, which Khoom's validators are replacing.
 
-The payroll validator, the spend rules (`unlock_after`, `spend_limit`), the native-script treasury tooling and the payroll backend store are our own.
+**Libraries, used as they are**
+
+| Library | Where | Licence |
+|---|---|---|
+| ContractsLibrary (`contracts-library-aiken`, `@contracts-library/meshjs`) | `on-chain/aiken.toml`, `off-chain/package.json` | Apache-2.0 |
+| aiken-lang/stdlib, aiken-lang/merkle-patricia-forestry (and `@aiken-lang/merkle-patricia-forestry`) | `on-chain/aiken.toml`, `off-chain/package.json` | Apache-2.0 / MPL-2.0 |
+| MeshJS, `@noble/curves`, `@noble/hashes` | `off-chain/package.json` | Apache-2.0 / MIT |
+| Next.js, Fastify, Drizzle, PGlite, TypeBox and the other npm dependencies | `package.json` of each workspace | MIT / Apache-2.0 |
+
+The payroll validator, the spend rules (`unlock_after`, `spend_limit`), the native-script treasury tooling, the payroll backend store, the backend and the frontend are our own. No code from the team members' earlier projects has been copied into this repository.
 
 ## Network
 
@@ -149,16 +160,3 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 CARDANO_NETWORK=preprod
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`). It is a secret, so it never goes in the committed root `.env`: set it in `backend/.env` for the dApp and in `off-chain/.env` for the off-chain CLI.
-
-## Pre-existing and third-party code
-
-Everything in this repository was written during the hackathon, from 10 Dec 2026, except:
-
-| What | Where | Source | Licence |
-|---|---|---|---|
-| Project scaffold generated by `cardano-init --contracts-library` (first commit, `20b711c`): Justfiles, devnet test harness, provider wiring, blueprint bundling and the gift card example, which is being replaced by Khoom's validators | `Justfile`, `devnet/`, `off-chain/`, `on-chain/`, `spec/giftcard.md` | [cardano-init](https://github.com/input-output-hk/cardano-init) | see its repository |
-| ContractsLibrary: smart wallet, Settings and linear vesting, used as dependencies | `on-chain/aiken.toml`, `off-chain/package.json` | [contracts-library-aiken](https://github.com/input-output-hk/contracts-library), `@contracts-library/meshjs` | Apache-2.0 |
-| Aiken stdlib | `on-chain/aiken.toml` | [aiken-lang/stdlib](https://github.com/aiken-lang/stdlib) | Apache-2.0 |
-| npm dependencies, among them MeshJS, Next.js, Fastify, Drizzle and TypeBox | `package.json` of each workspace | npm | Apache-2.0 / MIT |
-
-No code from earlier projects, including the team members' own, has been copied into this repository.

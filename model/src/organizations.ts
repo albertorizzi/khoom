@@ -7,27 +7,29 @@ import { Address, Hash28, IsoDateTime, Uuid } from "./common.ts";
 export const Organization = Type.Object({
   id: Uuid,
   name: Type.String({ minLength: 1 }),
-  /** Address of the treasury (ContractsLibrary smart wallet), once created. */
+  /** Address of the treasury (`smart_account`), once created. */
   treasuryAddress: Type.Union([Address, Type.Null()]),
   createdAt: IsoDateTime,
 });
 export type Organization = Static<typeof Organization>;
 
-export const MemberRole = Type.Union([
-  /** Signs treasury spends (part of the M-of-N floor). */
-  Type.Literal("signer"),
-  /** Receives payroll and rewards; cannot sign. */
-  Type.Literal("employee"),
-]);
-export type MemberRole = Static<typeof MemberRole>;
-
 export const Member = Type.Object({
   id: Uuid,
   organizationId: Uuid,
+  /** The user who accepted the invitation; null while it is still pending. */
+  userId: Type.Union([Uuid, Type.Null()]),
   displayName: Type.String({ minLength: 1 }),
-  role: MemberRole,
+  /**
+   * The three roles are independent flags, not one role: an admin who does not sign, or an
+   * outside signer who does not run the app, are both valid (PRD §10.1).
+   */
+  isAdmin: Type.Boolean(),
+  /** Part of the treasury's M-of-N. */
+  isSigner: Type.Boolean(),
+  /** Receives payroll and rewards. */
+  isEmployee: Type.Boolean(),
   address: Address,
-  /** Payment key hash of `address`; the smart wallet checks signatures against it. */
+  /** Payment key hash of `address`; `smart_account` checks Cardano signatures against it. */
   paymentKeyHash: Hash28,
   twitter: Type.Optional(Type.String()),
   discord: Type.Optional(Type.String()),

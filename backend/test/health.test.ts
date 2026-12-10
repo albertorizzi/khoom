@@ -1,9 +1,9 @@
 import { ApiError, Health } from "@khoom/model";
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
-import { buildApp } from "../src/app.ts";
+import { testApp } from "./helpers/app.ts";
 
-const build = () => buildApp({ CORS_ORIGINS: "http://localhost:3000", CARDANO_NETWORK: "preprod" });
+const build = async () => (await testApp()).app;
 
 describe("GET /api/health", () => {
   it("reports the configured network", async () => {

@@ -1,6 +1,11 @@
 import { buildApp } from "./app.ts";
+import { createDb } from "./db/client.ts";
 import { loadEnv } from "./env.ts";
 
 const env = loadEnv();
-const app = await buildApp(env);
+// Migrations are applied at start-up, so `just frontend` needs no second command.
+const { db, migrate } = createDb({ url: env.DATABASE_URL || undefined, dataDir: env.DATA_DIR });
+await migrate();
+
+const app = await buildApp({ env, db });
 await app.listen({ port: Number(env.PORT), host: "0.0.0.0" });

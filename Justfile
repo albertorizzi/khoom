@@ -42,7 +42,7 @@ test-model: _install
     @npm run --silent typecheck -w model
     @npm run --silent test -w model
 
-test-backend: _install
+test-backend: _install build-off-chain
     @echo '{{BOLD + CYAN}}▶ backend · testing{{NORMAL}}'
     @npm run --silent typecheck -w backend
     @npm run --silent test -w backend
@@ -65,7 +65,7 @@ frontend: _env _install build-on-chain build-off-chain
     npm run dev -w frontend
 
 # Run the API alone. Needs backend/.env (copy backend/.env.example).
-backend: _install
+backend: _install build-off-chain
     npm run dev -w backend
 
 # Optional Postgres server in Docker, for when PGlite is not enough: set DATABASE_URL

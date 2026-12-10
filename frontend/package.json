@@ -14,6 +14,7 @@
   "dependencies": {
     "@khoom/model": "*",
     "@meshsdk/core": "2.0.1",
+    "@number-flow/react": "^0.6.2",
     "@tanstack/react-query": "^5.108.7",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

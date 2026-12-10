@@ -29,7 +29,7 @@ Breaking one of these can disqualify the entry or break the build for everyone. 
 | Off-chain | MeshJS 2 + `@contracts-library/meshjs` | `off-chain/` | `@khoom/off-chain` |
 | Devnet | Yaci DevKit 0.12 | `devnet/` | — |
 | API model | TypeBox | `model/` | `@khoom/model` |
-| Backend | Fastify 5 + Drizzle + Postgres | `backend/` | `@khoom/backend` |
+| Backend | Fastify 5 + Drizzle + PGlite (Postgres) | `backend/` | `@khoom/backend` |
 | Frontend | Next.js 16 + Tailwind 4, CIP-30 wallets | `frontend/` | `@khoom/frontend` |
 
 `off-chain/`, `model/`, `backend/` and `frontend/` are **npm workspaces** of the root `package.json`. Install from the root (`npm install`); never run `npm install` inside a package with its own lockfile. Node 22+ (`.node-version`).
@@ -50,7 +50,7 @@ khoom/
 ├── .github/        # CI: just build + just test on every PR
 ├── .env            # Shared, committed, no secrets: network + local endpoints
 ├── Justfile        # Task orchestration
-└── compose.yaml    # Local Postgres
+└── compose.yaml    # Optional Postgres server (PGlite is the default)
 ```
 
 ## Commands
@@ -66,7 +66,7 @@ just test-model         # typecheck + tests of @khoom/model
 just test-backend       # typecheck + tests of @khoom/backend
 just typecheck-frontend
 just test-integration   # devnet end-to-end only
-just db                 # local Postgres (Docker)
+just db                 # optional Postgres server in Docker (set DATABASE_URL to use it)
 just backend            # API on :4000 (needs backend/.env)
 just frontend           # dApp on :3000 against preprod (needs frontend/.env.local)
 just -f devnet/Justfile dev   # persistent devnet; writes INDEXER_URL into .env
@@ -93,7 +93,7 @@ These keep the components composable. The first four come from `cardano-init`.
 - **Off-chain** (`off-chain/`): run by the backend only. Builders for treasury (`wallet*Parts`), Settings, `khoom_signers` intents and redeemers, distributions (MPF roots and proofs) and the swap, assembled with Mesh `TxBuilder`. Reads the blueprint and the root `.env`. Docs: https://meshjs.dev
 - **Devnet** (`devnet/`): `just test-integration` starts a throwaway Yaci chain, runs the e2e tests and tears it down. DEXs don't exist there: DeFi is tested on preprod. Docs: https://devkit.yaci.xyz
 - **Model** (`model/`): TypeBox schemas exported as TypeScript sources (`./src/index.ts`). Imports between its files use the `.ts` extension.
-- **Backend** (`backend/`): Fastify with the TypeBox type provider, on PostgreSQL (relational model, money as `numeric`, see PRD §10.1). One kind of treasury: the smart wallet with `khoom_signers`, whatever the signers' chains. `buildApp()` is separate from `server.ts` so tests use `app.inject`. Drizzle schema in `src/db/schema.ts`; migrations with `npm run db:generate -w backend` and `db:migrate`.
+- **Backend** (`backend/`): Fastify with the TypeBox type provider, on PostgreSQL (relational model, money as `numeric`, see PRD §10.1). The database is PGlite (embedded Postgres) by default, in `backend/.data/` or in memory for tests; `DATABASE_URL` switches to a Postgres server with the same schema: the team's shared staging and the public demo use a Postgres on our Coolify server (its URL only in `backend/.env` and the deployment, never in git). `just frontend` must keep working on PGlite with no `DATABASE_URL`. PGlite allows one process at a time: run one backend. One kind of treasury: the smart wallet with `khoom_signers`, whatever the signers' chains. `buildApp()` is separate from `server.ts` so tests use `app.inject`. Drizzle schema in `src/db/schema.ts`; migrations with `npm run db:generate -w backend` and `db:migrate`.
 - **Frontend** (`frontend/`): Next.js 16, which differs from older Next versions. **Read `frontend/AGENTS.md` before touching it.** It transpiles `@khoom/model`. It talks to wallets (CIP-30, EIP-1193) to sign, and to the backend for everything else: it never builds or submits transactions.
 
 ## Specification (`spec/`)

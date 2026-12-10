@@ -40,3 +40,4 @@ frontend/.env*.local
 
 # Next.js
 frontend/.next/
+backend/.data/

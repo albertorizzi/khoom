@@ -245,7 +245,7 @@ A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary
 
 **R9. Hackathon delivery.**
 - [ ] `just build` and `just test` pass, devnet end-to-end tests included; CI runs them on every PR.
-- [ ] `just frontend` runs the dApp against preprod using only values from `.env.example`. Since the backend builds every transaction, that one command must also start Postgres, apply migrations and run the backend (Q11).
+- [ ] `just frontend` runs the dApp against preprod using only values from `.env.example`. Since the backend builds every transaction, that one command also applies migrations to an embedded database (PGlite) and runs the backend: no Docker needed (Q11).
 - [ ] README: team, overview, preprod script addresses and policy IDs.
 
 ### P1 — if time allows, in this order
@@ -288,7 +288,7 @@ devnet/    Yaci DevKit, end-to-end tests
 
 ### 10.1 Data model
 
-**PostgreSQL** via Drizzle (`backend/src/db/schema.ts`), chosen over a document store because the data is relational and the two critical rules (one active treasury spend, one claim in flight per distribution) are enforced by the database: a partial unique index and a row lock. Amounts are `numeric` (no floating point); free-form data (intents, swap parameters) is `jsonb`.
+**PostgreSQL** via Drizzle (`backend/src/db/schema.ts`). By default it runs as **PGlite**, Postgres compiled to WebAssembly inside the backend process: in development, tests, CI and `just frontend`, with data in `backend/.data/` (gitignored) or in memory for tests. Setting `DATABASE_URL` switches to a regular Postgres server with the same schema and migrations. **The team's shared staging and the public demo use a Postgres on our Coolify server** (decided 10 Dec), so the three of us can test multisig flows on preprod against one backend; its connection string lives only in the deployed backend's environment and in our local `backend/.env`, never in git. Judges never need it: `just frontend` runs on PGlite. PGlite allows one process at a time, which is enough for one backend. Postgres was chosen over a document store because the data is relational and the two critical rules (one active treasury spend, one claim in flight per distribution) are enforced by the database: a partial unique index and a row lock. Amounts are `numeric` (no floating point); free-form data (intents, swap parameters) is `jsonb`.
 
 The chain is the source of truth for funds and signer sets; the database is what the app needs to drive flows, and a cache that can be rebuilt from the chain.
 
@@ -388,7 +388,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q8 | `walletSpendParts` takes a single payout address with no datum. Can we add our own outputs (distribution UTxOs with datum, Minswap order) to the same transaction, or does the smart wallet validator forbid them? And where does a swap's output go: Minswap's batcher pays the order's receiver later, so tokens sent to the treasury address land outside the wallet UTxO (like any plain send). Options: a `sweep` transaction that deposits them back, or a receiver that deposits on arrival. | Engineering (Lorenzo) | Yes for R6–R8 |
 | Q9 | Hardware wallets (Ledger via Eternl/Lace) have limited CIP-8 `signData` support. Fallback for signers who can't sign a message: accept by signing a zero-value transaction? | Engineering | No |
 | Q10 | Exact encoding of the intent message that Ethereum signers sign and `khoom_signers` rebuilds (which fields, order, hashing). | Engineering (Raul) | Yes for R4–R5 |
-| Q11 | `just frontend` now needs the backend and Postgres. Start Postgres with Docker (`compose.yaml`), or use an embedded Postgres (PGlite) so judges need nothing beyond Node? | Engineering (Alberto) | Yes for R9 |
+| Q11 | ~~How does `just frontend` start the backend and its database?~~ **Decided (10 Dec):** PGlite, an embedded Postgres in Node, so judges need nothing beyond Node and `just`. See §10.1. | Engineering (Alberto) | Closed |
 
 ## 14. Timeline
 

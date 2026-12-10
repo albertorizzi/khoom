@@ -114,6 +114,29 @@ describe("POST /api/auth/verify", () => {
     expect(second.json().userId).toBe(first.json().userId);
   });
 
+  // Two tabs, or a double click: two challenges for one new wallet, verified at once.
+  it("gives one user to a new key signing in twice at once", async () => {
+    await using harness = await testApp();
+    const challenges = [
+      await challenge(harness.app, addressOf(ALICE)),
+      await challenge(harness.app, addressOf(ALICE)),
+    ];
+    const responses = await Promise.all(
+      challenges.map(({ challengeId, message }) =>
+        harness.app.inject({
+          method: "POST",
+          url: "/api/auth/verify",
+          payload: {
+            challengeId,
+            proof: { chain: "ethereum", signature: ethereumWalletSign(ALICE, message) },
+          },
+        }),
+      ),
+    );
+    expect(responses.map((r) => r.statusCode)).toEqual([200, 200]);
+    expect(new Set(responses.map((r) => r.json().userId)).size).toBe(1);
+  });
+
   it("refuses a signature by another key", async () => {
     await using harness = await testApp();
     const res = await signIn(harness.app, BOB, ALICE);
@@ -222,6 +245,43 @@ describe("the session", () => {
 });
 
 describe("POST /api/auth/link", () => {
+  /**
+   * Asks the challenge now and returns the request that links `wallet` to the user of
+   * `token`, so two of them can be sent at the same moment.
+   */
+  async function link(app: FastifyInstance, token: string | undefined, wallet: Uint8Array) {
+    const { challengeId, message } = await challenge(app, addressOf(wallet));
+    return () =>
+      app.inject({
+        method: "POST",
+        url: "/api/auth/link",
+        headers: { cookie: `khoom_session=${token}` },
+        payload: {
+          challengeId,
+          proof: { chain: "ethereum", signature: ethereumWalletSign(wallet, message) },
+        },
+      });
+  }
+
+  it("links a wallet once when asked twice at once", async () => {
+    await using harness = await testApp();
+    const token = cookieOf(await signIn(harness.app, ALICE))?.value;
+    const requests = [await link(harness.app, token, BOB), await link(harness.app, token, BOB)];
+    const responses = await Promise.all(requests.map((send) => send()));
+    expect(responses.map((r) => r.statusCode)).toEqual([200, 200]);
+    for (const r of responses) expect((r.json() as SessionUser).wallets).toHaveLength(2);
+  });
+
+  it("gives a wallet to one of two users linking it at once, and refuses the other", async () => {
+    await using harness = await testApp();
+    const alice = cookieOf(await signIn(harness.app, ALICE))?.value;
+    const carol = cookieOf(await signIn(harness.app, key("33")))?.value;
+    const requests = [await link(harness.app, alice, BOB), await link(harness.app, carol, BOB)];
+    const results = await Promise.all(requests.map((send) => send()));
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect(results.find((r) => r.statusCode === 409)?.json().code).toBe("WALLET_TAKEN");
+  });
+
   it("adds a second wallet to the user who is signed in", async () => {
     await using harness = await testApp();
     const token = cookieOf(await signIn(harness.app, ALICE))?.value;

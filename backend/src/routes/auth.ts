@@ -84,6 +84,16 @@ async function consumeChallenge(db: Db, challengeId: string) {
   return row;
 }
 
+/** The user a wallet belongs to, for a key that a conflicting insert just proved is taken. */
+async function walletOwner(db: Pick<Db, "select">, chain: Chain, key: string): Promise<string> {
+  const [owner] = await db
+    .select({ userId: userWallets.userId })
+    .from(userWallets)
+    .where(and(eq(userWallets.chain, chain), eq(userWallets.key, key)));
+  if (!owner) throw new Error("the wallet conflicted but is not there");
+  return owner.userId;
+}
+
 /** Checks the proof against the challenge it belongs to, and returns the key that signed. */
 async function keyOf(
   challenge: { chain: Chain; address: string; message: string },
@@ -164,13 +174,16 @@ export const authRoutes: FastifyPluginAsyncTypebox<{
         }
         const [user] = await tx.insert(users).values({}).returning();
         if (!user) throw new Error("the user was not created");
-        await tx.insert(userWallets).values({
-          userId: user.id,
-          chain: challenge.chain,
-          address: challenge.address,
-          key,
-        });
-        return user.id;
+        const [wallet] = await tx
+          .insert(userWallets)
+          .values({ userId: user.id, chain: challenge.chain, address: challenge.address, key })
+          .onConflictDoNothing({ target: [userWallets.chain, userWallets.key] })
+          .returning();
+        if (wallet) return user.id;
+        // Another verify of the same new key (two tabs, a double click) created it first.
+        // Postgres waited for it to commit, so it is visible now: its user is the user.
+        await tx.delete(users).where(eq(users.id, user.id));
+        return walletOwner(tx, challenge.chain, key);
       });
 
       const token = await createSession(db, userId);
@@ -192,17 +205,15 @@ export const authRoutes: FastifyPluginAsyncTypebox<{
       const challenge = await consumeChallenge(db, request.body.challengeId);
       const key = await keyOf(challenge, request.body.proof);
 
-      const [known] = await db
-        .select()
-        .from(userWallets)
-        .where(and(eq(userWallets.chain, challenge.chain), eq(userWallets.key, key)));
-      if (known && known.userId !== userId) {
+      // Insert first and look only on a conflict: of two links of one key at once, one
+      // inserts and the other finds its row, instead of both reading "free" and one failing.
+      const [inserted] = await db
+        .insert(userWallets)
+        .values({ userId, chain: challenge.chain, address: challenge.address, key })
+        .onConflictDoNothing({ target: [userWallets.chain, userWallets.key] })
+        .returning();
+      if (!inserted && (await walletOwner(db, challenge.chain, key)) !== userId) {
         throw apiError(409, "WALLET_TAKEN", "That wallet already belongs to another account.");
-      }
-      if (!known) {
-        await db
-          .insert(userWallets)
-          .values({ userId, chain: challenge.chain, address: challenge.address, key });
       }
       return sessionUser(db, userId);
     },

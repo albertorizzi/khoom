@@ -40,3 +40,6 @@ frontend/.env*.local
 
 # Next.js
 frontend/.next/
+
+# Codex skill links (see AGENTS.md, "Cardano knowledge")
+.agents/

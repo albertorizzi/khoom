@@ -6,7 +6,13 @@
 // The caller never trusts the proof alone: `verifyProof` checks it against the address the
 // user claims, so a valid signature by another key is refused.
 
-import { checkSignature, deserializeAddress } from "@meshsdk/core";
+import {
+  checkSignature,
+  deserializeAddress,
+  MeshWallet,
+  pubKeyAddress,
+  serializeAddressObj,
+} from "@meshsdk/core";
 import { getPublicKeyFromCoseKey } from "@meshsdk/core-cst";
 import { blake2b } from "@noble/hashes/blake2b";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -48,18 +54,39 @@ export class ProofError extends Error {
   }
 }
 
+/**
+ * What pays out of a Cardano address: a key, whose hash is how the chain and `smart_account`
+ * identify the signer, or a script, which can sign nothing. The backend validates invitations
+ * with it, so an invite and a proof read an address the same way.
+ */
+export type CardanoPaymentCredential =
+  | { kind: "key"; keyHash: string }
+  | { kind: "script" }
+  | { kind: "invalid" };
+
+export function cardanoPaymentCredential(address: string): CardanoPaymentCredential {
+  // A reward address (stake…) decodes too, but its key is a stake key: nothing pays from it.
+  if (!address.startsWith("addr")) return { kind: "invalid" };
+  let parts: ReturnType<typeof deserializeAddress>;
+  try {
+    parts = deserializeAddress(address);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (parts.pubKeyHash) return { kind: "key", keyHash: parts.pubKeyHash };
+  return parts.scriptHash ? { kind: "script" } : { kind: "invalid" };
+}
+
 /** The payment key hash of a Cardano address, or a `ProofError` when it has none. */
 function cardanoKeyHash(address: string): string {
-  let keyHash: string;
-  try {
-    keyHash = deserializeAddress(address).pubKeyHash;
-  } catch (cause) {
-    throw new ProofError("unsigned-address", `not a Cardano address: ${address}`);
-  }
-  if (!keyHash) {
-    throw new ProofError("unsigned-address", "that is a script address: it holds no key");
-  }
-  return keyHash;
+  const credential = cardanoPaymentCredential(address);
+  if (credential.kind === "key") return credential.keyHash;
+  throw new ProofError(
+    "unsigned-address",
+    credential.kind === "script"
+      ? "that is a script address: it holds no key"
+      : `not a Cardano address: ${address}`,
+  );
 }
 
 /** The blake2b-224 hash of the Ed25519 key in a CIP-30 COSE_Key: its key hash on chain. */
@@ -129,4 +156,23 @@ export async function verifyProof({
       void recoverBitcoinPublicKey;
       throw new ProofError("unsupported-chain", "signing in with a Bitcoin wallet is not available yet");
   }
+}
+
+/**
+ * Test helper: a Cardano wallet from a mnemonic, answering CIP-30 `signData` as a browser
+ * wallet does, so the backend can test sign-in and invitations without depending on Mesh.
+ * `enterpriseAddress` is another address of the same payment key.
+ */
+export async function cardanoTestWallet(words: string[]) {
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
+  await wallet.init();
+  const address = await wallet.getChangeAddress();
+  const { pubKeyHash } = deserializeAddress(address);
+  return {
+    address,
+    keyHash: pubKeyHash,
+    enterpriseAddress: serializeAddressObj(pubKeyAddress(pubKeyHash), 0),
+    /** `{ signature, key }`, COSE_Sign1 and COSE_Key, hex. */
+    signData: (message: string, as: string = address) => wallet.signData(message, as),
+  };
 }

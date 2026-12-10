@@ -3,7 +3,7 @@ import { deserializeAddress, MeshWallet, pubKeyAddress, serializeAddressObj } fr
 import { describe, expect, it } from "vitest";
 import { hexToBytes } from "../plutus/data.js";
 import { ethereumAddress, ethereumWalletSign, publicKeyFor } from "../smart-account/wallets.js";
-import { ProofError, verifyProof } from "./proof.js";
+import { cardanoPaymentCredential, ProofError, verifyProof } from "./proof.js";
 
 const MESSAGE = "khoom.local wants you to sign in.\n\nNonce: 7f3a9c\n";
 
@@ -139,7 +139,7 @@ describe("verifyProof, cardano", () => {
     await expect(
       verifyProof({
         message: MESSAGE,
-        address: "addr_test1wz0twha06r5kqnxm6qwqyd0qzg5cpjk7hgz2k5cdqvm0ldqq6rrgp",
+        address: "addr_test1wz097h06r5kqfndaq8qprtcpy22cpjmm5gz2k5cdqvm07mq4jm64h",
         proof: { chain: "cardano", signature, key },
       }),
     ).rejects.toMatchObject({ reason: "unsigned-address" });
@@ -155,5 +155,33 @@ describe("verifyProof, bitcoin", () => {
         proof: { chain: "bitcoin", signature: `${"A".repeat(87)}=` },
       }),
     ).rejects.toMatchObject({ reason: "unsupported-chain" });
+  });
+});
+
+describe("cardanoPaymentCredential", () => {
+  it("reads the payment key hash of a key address", async () => {
+    const wallet = await cardanoWallet();
+    const address = await wallet.getChangeAddress();
+    expect(cardanoPaymentCredential(address)).toEqual({
+      kind: "key",
+      keyHash: deserializeAddress(address).pubKeyHash,
+    });
+  });
+
+  it("tells a script address apart", () => {
+    expect(
+      cardanoPaymentCredential("addr_test1wz097h06r5kqfndaq8qprtcpy22cpjmm5gz2k5cdqvm07mq4jm64h"),
+    ).toEqual({ kind: "script" });
+  });
+
+  it("refuses a reward address, a bad checksum and text", async () => {
+    const [reward] = await (await cardanoWallet()).getRewardAddresses();
+    for (const address of [
+      reward as string,
+      "addr_test1wz0twha06r5kqnxm6qwqyd0qzg5cpjk7hgz2k5cdqvm0ldqq6rrgp",
+      "not an address",
+    ]) {
+      expect(cardanoPaymentCredential(address)).toEqual({ kind: "invalid" });
+    }
   });
 });

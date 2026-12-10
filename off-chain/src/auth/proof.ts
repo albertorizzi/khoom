@@ -7,6 +7,9 @@
 // user claims, so a valid signature by another key is refused.
 
 import { checkSignature, deserializeAddress } from "@meshsdk/core";
+import { getPublicKeyFromCoseKey } from "@meshsdk/core-cst";
+import { blake2b } from "@noble/hashes/blake2b";
+import { bytesToHex } from "@noble/hashes/utils";
 import {
   ethereumAddress,
   recoverBitcoinPublicKey,
@@ -59,6 +62,17 @@ function cardanoKeyHash(address: string): string {
   return keyHash;
 }
 
+/** The blake2b-224 hash of the Ed25519 key in a CIP-30 COSE_Key: its key hash on chain. */
+function coseKeyHash(coseKey: string): string {
+  let publicKey: Uint8Array;
+  try {
+    publicKey = getPublicKeyFromCoseKey(coseKey);
+  } catch (cause) {
+    throw new ProofError("invalid-signature", "the COSE key could not be read");
+  }
+  return bytesToHex(blake2b(publicKey, { dkLen: 28 }));
+}
+
 /**
  * Checks `proof` against `message` and `address`, and returns the key that signed, in the
  * form the chain is identified by and `smart_account` lists it: the payment key hash on
@@ -77,9 +91,16 @@ export async function verifyProof({
 }): Promise<{ key: string }> {
   switch (proof.chain) {
     case "cardano": {
-      // Mesh compares the COSE payload with the message and the COSE key with the address,
-      // so a signature of another message, or by another key, is refused here.
+      // The key that signed must be the payment key of the address, the one we return and
+      // `smart_account` lists. Mesh's own address check is not enough: on a base address it
+      // also accepts the stake key, and anyone can build a base address that pairs someone
+      // else's payment key hash with a stake key of their own. CIP-30 `signData` signs with
+      // the payment key for base, enterprise and pointer addresses, so no wallet is refused.
       const keyHash = cardanoKeyHash(address);
+      if (coseKeyHash(proof.key) !== keyHash) {
+        throw new ProofError("address-mismatch", "that signature is not by the payment key of the address");
+      }
+      // Mesh then checks that the COSE payload is the message and the signature is valid.
       const ok = await checkSignature(message, { key: proof.key, signature: proof.signature }, address).catch(
         () => false,
       );

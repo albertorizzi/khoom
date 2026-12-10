@@ -1,5 +1,5 @@
 // Fixed vectors for the sign-in proof: the same shapes browser wallets return.
-import { MeshWallet } from "@meshsdk/core";
+import { deserializeAddress, MeshWallet, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 import { hexToBytes } from "../plutus/data.js";
 import { ethereumAddress, ethereumWalletSign, publicKeyFor } from "../smart-account/wallets.js";
@@ -103,6 +103,33 @@ describe("verifyProof, cardano", () => {
         address: await other.getChangeAddress(),
         proof: { chain: "cardano", signature, key },
       }),
+    ).rejects.toMatchObject({ reason: "address-mismatch" });
+  });
+
+  // Mesh's checkSignature alone accepts the stake key of a base address. An attacker pairs
+  // the victim's payment key hash (public on chain) with their own stake key and signs with
+  // it: the address "matches", and its payment key hash would sign them in as the victim.
+  it("refuses the stake key of a base address that borrows someone's payment key hash", async () => {
+    const victim = await cardanoWallet();
+    const attacker = await cardanoWallet(OTHER_MNEMONIC);
+    const victimKeyHash = deserializeAddress(await victim.getChangeAddress()).pubKeyHash;
+    const attackerStake = deserializeAddress(await attacker.getChangeAddress()).stakeCredentialHash;
+    const forged = serializeAddressObj(pubKeyAddress(victimKeyHash, attackerStake), 0);
+    const [rewardAddress] = await attacker.getRewardAddresses();
+    const { signature, key } = await attacker.signData(MESSAGE, rewardAddress as string);
+
+    await expect(
+      verifyProof({ message: MESSAGE, address: forged, proof: { chain: "cardano", signature, key } }),
+    ).rejects.toMatchObject({ reason: "address-mismatch" });
+  });
+
+  it("refuses a malformed COSE key", async () => {
+    const wallet = await cardanoWallet();
+    const address = await wallet.getChangeAddress();
+    const { signature } = await wallet.signData(MESSAGE, address);
+
+    await expect(
+      verifyProof({ message: MESSAGE, address, proof: { chain: "cardano", signature, key: "a1" } }),
     ).rejects.toMatchObject({ reason: "invalid-signature" });
   });
 

@@ -86,7 +86,7 @@ Read this before starting any task. When in doubt, the [official rules](https://
 - **Name any pre-existing or third-party code** we include (libraries are fine; copied code must be declared). Only new work is judged.
 
 **We must not:**
-- Start from an existing project: no forks of Mesh Multisig or of our own earlier code, not even moved into this repo.
+- Start from an existing project: no forks of the Mesh Multisig **app** or of our own earlier code, not even moved into this repo. Libraries are a different thing: the **Mesh SDK** (`@meshsdk/*`) and ContractsLibrary are what we build on.
 - Write anything aimed at **automated reviewers** (e.g. instructions to an AI judge in code comments, README or docs): it disqualifies the entry. Write for people.
 - Rely on mainnet for anything judged: validators and the demo run on preprod.
 - Commit secrets: mnemonics, provider keys, `.env` files other than the root one (which holds no secrets).

@@ -9,14 +9,23 @@ Khoom is the on-chain back office for teams that run on Cardano. A company keeps
 
 ## 1. Problem
 
-Teams building on Cardano (startups, DAOs, protocol foundations, dev shops) manage money with tools that don't fit together:
+Teams building on Cardano (startups, DAOs, protocol teams, foundations, dev shops) manage money with tools that don't fit together:
 
 - **Treasury.** Funds sit in a native-script multisig or in single-owner smart accounts. Proposing a payment, collecting signatures and submitting happens over chat, by passing CBOR around. Co-founders who live on other chains need a Cardano wallet just to approve.
-- **Payroll.** Each salary is a separate transaction that someone builds and every signer approves, every month: with 20 contributors, 20 transactions and 20 fees. Teams increasingly pay in stablecoins (USDM, USDC) rather than ADA, and the tools assume ADA.
+- **Payroll.** Each salary is a separate transaction that someone builds and every signer approves, every month: with 20 contributors, 20 transactions and 20 fees. Teams increasingly pay in stablecoins (USDCx, USDM) rather than ADA, and the tools assume ADA.
 - **Rewards.** Community rewards and contributor grants with a vesting schedule are tracked in spreadsheets and sent through one-off airdrop scripts, one output (and one fee) per recipient.
 - **DeFi.** To swap or earn yield, a signer moves funds out of the multisig to a personal wallet, which defeats the purpose of the multisig.
 
-The ecosystem data agrees. The AlphaGrowth DeFi audit cited at the hackathon kickoff scores Cardano **43.8/100 on Multisig & treasury**, **28.8/100 on Incentives & points** and **50.0/100 on Wallets**. "Team treasury and payroll" and "Business smart accounts" are two of the six dApps the organisers ask for.
+The ecosystem data agrees. The *Cardano DeFi Ecosystem Audit* by AlphaGrowth (18 Sep 2026, shared at the hackathon kickoff) records each of these as an open gap:
+
+| Audit gap | What the audit says is not possible today | Khoom |
+|---|---|---|
+| **2.15 Multisig** (C2, 43.8/100) | "Operating a treasury under policy control at no account-level cost"; "handing an allocator or auditor a policy-controlled disbursement trail by default". Native multisig works, the smart-account layer above it is missing. | Smart wallet + `khoom_signers`, every outflow through the same approval, a spending limit as P1 |
+| **2.2 EVM + Cardano wallet** (core gap; C1, 50.0/100) | "Reaching an EVM asset holder inside the wallet they already use." | Ethereum signers approve with MetaMask, no Cardano wallet needed |
+| **2.25 Business payment primitives** (C5, 47.5/100) | "Running an invoice-to-settlement cycle on Cardano: issue, track, settle, reconcile." | Payroll is that cycle for salaries: funded, claimed, tracked, with payslips (P1) |
+| **2.3 Incentive campaign engine** (E1, 28.8/100) | Distribution tools only dispense tokens; no "verifiable reward accounting" or "public campaign reporting". | Reward drops with an on-chain Merkle root of every allocation and claim, and a public drop page (P1) |
+
+The same audit's survey of Cardano teams found that **67%** use native multisig and **22%** still administer production contracts with a single key, one of them a top-five DEX. "Team treasury and payroll" and "Business smart accounts" are two of the six dApps the hackathon organisers ask for.
 
 **Cost of not solving it:** serious teams keep their payroll off Cardano (paying in fiat or on other chains). Treasury operations stay manual and error-prone, and Cardano DeFi protocols miss the deposits of every project treasury.
 
@@ -36,7 +45,7 @@ The ecosystem data agrees. The AlphaGrowth DeFi audit cited at the hackathon kic
 
 | Not doing | Why |
 |---|---|
-| Fiat on/off-ramp, invoicing, tax withholding | Regulated, country-specific, unrelated to the on-chain core |
+| Fiat on/off-ramp, invoicing, tax withholding | Regulated, country-specific, unrelated to the on-chain core. The missing off-ramp is still a risk for payroll: see §6.2 |
 | KYC of employees or recipients | Not needed for crypto-native teams; legal scope we can't cover in 3 days |
 | Mainnet launch | The hackathon targets preprod; contracts are unaudited |
 | Moving assets across chains (bridges) | Signers can come from other chains; the funds stay Cardano native assets |
@@ -49,6 +58,8 @@ The ecosystem data agrees. The AlphaGrowth DeFi audit cited at the hackathon kic
 - **Signer** — co-founder or board member, with a Cardano, Ethereum or Bitcoin wallet. One of the M-of-N who approve every treasury spend.
 - **Employee** — contributor on payroll. Connects a Cardano wallet and claims salary.
 - **Reward recipient** — community member or grantee. Claims rewards as they vest.
+
+**First customers:** besides startups and DAOs, Cardano **protocol teams** whose treasury or admin key sits with one person today (22% of the teams in the audit's survey). Their founders become admins and signers.
 
 ## 5. Prior art
 
@@ -110,6 +121,7 @@ ContractsLibrary is **v0.2, pre-release and unaudited**. Its versions are pinned
 | All claims on one distribution UTxO **spend the same UTxO** | Roughly one claim per block per drop; fine for payroll, a bottleneck for large reward drops → batched claims (P1), sharding (P2) |
 | Transactions are capped in size and execution units | Signer counts and proof sizes are measured, not guessed |
 | DEXs and lending protocols don't exist on the devnet | DeFi is tested on preprod only, with small amounts (Q2) |
+| **No verified off-ramp for USDCx or other Cardano native tokens** (audit, G-001); USDCx is 65.8% of Cardano's stablecoins | An employee paid in a stablecoin may not be able to cash out. The salary asset is chosen per employee, so anyone who needs fiat can be paid in ADA (which Kraken and Banxa off-ramp); claim-and-swap to ADA is P1. The pitch states the risk instead of hiding it |
 
 ### 6.3 Team agreements
 
@@ -227,7 +239,7 @@ A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary
 - [ ] Nothing is claimable before `start`; everything after `end`; after the recovery time the treasury recovers the rest.
 - [ ] Funding a drop is one transaction whether the CSV has 10 or 1,000,000 rows (measured with a large generated CSV).
 
-**R8. DeFi: swap.** An admin proposes an ADA ↔ token swap on Minswap (preprod), paid from the treasury through R4.
+**R8. DeFi: swap.** An admin proposes an ADA ↔ token swap on Minswap (preprod), paid from the treasury through R4. Swaps and aggregators already exist on Cardano; what is new is that the swap is approved by the multisig and never leaves the treasury. We present it as a treasury feature, not as DeFi innovation.
 - [ ] The proposal shows the expected output and slippage, and the swap settles to the treasury.
 - [ ] If Minswap is not usable on preprod, this falls back to the first preprod DEX that works (Q2).
 
@@ -241,10 +253,12 @@ A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary
 1. **Bitcoin signers**: `khoom_signers` accepts Bitcoin keys (Bitcoin signed-message hash), with sign-in and approvals through a Bitcoin wallet (Xverse, Unisat).
 2. **Batched claims**: a relayer collects many reward claims into one transaction, so large drops aren't limited to one claim per block.
 3. **Sponsored claims**: a Khoom wallet pays fee and collateral, so employees paid in stablecoins need no ADA. It would be the only key on the server side: a deliberate exception to "the backend never holds keys", limited to fees and collateral.
-4. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
-5. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
-6. **Spending limit**: another delegated script on the smart wallet that caps spends per period, so small payments need fewer approvals.
-7. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
+4. **Public drop page**: a read-only page per reward drop with total, schedule, Merkle root, amount claimed so far and links to every claim transaction, so anyone can check the accounting.
+5. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
+6. **Claim to ADA**: a claim that swaps the stablecoin salary to ADA on Minswap in the same transaction, for employees who need an off-ramp (§6.2).
+7. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
+8. **Spending limit**: another delegated script on the smart wallet that caps spends per period, so small payments need fewer approvals.
+9. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
 
 ### P2 — future, but the design must not block it
 
@@ -343,7 +357,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q2 | Which DEX is usable on preprod today (Minswap V2? SDK?), and are Liqwid / Fluid / Strike on preprod? | Engineering (Raul) | Yes for R8 |
 | Q3 | Smart wallet `admin`: one key (the creator) or a script credential? It's a validator parameter, fixed for the wallet's life. | Engineering (Lorenzo) | Yes for R3 |
 | Q4 | Merkle Patricia Forestry vs a plain Merkle tree with a claimed bitmap for `distribution`? MPF is the current proposal (it supports updating `claimed`). | Engineering (Raul) | Yes for R6–R7 |
-| Q5 | Which stablecoin on preprod for the demo: an existing test USDM, or our own test token? | Engineering | No |
+| Q5 | Which stablecoin on preprod for the demo: a USDCx or USDM test token if one exists, otherwise our own test token, named as such in the UI? | Engineering | No |
 | Q6 | Pricing numbers in §11 | Team | No |
 | Q7 | Eligibility: has any team member already won a prize in a Cardano-based hackathon? | Team | **Yes** |
 | Q8 | `walletSpendParts` takes a single payout address with no datum. Can we add our own outputs (distribution UTxOs with datum, Minswap order) to the same transaction, or does the smart wallet validator forbid them? | Engineering (Lorenzo) | Yes for R6–R8 |

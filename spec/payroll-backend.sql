@@ -4,18 +4,37 @@
 -- UPDATE or DELETE: the payroll tries are rebuilt from them.
 
 -- ------------------------------------------------------------ team registry
+-- organizations, users and the chain enum are the sign-in and organization
+-- tables of PRD §10.1, already in backend/src/db/schema.ts.
 
 CREATE TABLE members (
-  id           BIGSERIAL PRIMARY KEY,
-  name         TEXT NOT NULL,
-  role         TEXT,
-  -- cardano | bitcoin | ethereum | secp256k1 | schnorr | ed25519
-  signer_type  TEXT NOT NULL,
-  -- key hash (cardano, 28 bytes) or public key (33 / 32 bytes), hex
-  signer_key   TEXT NOT NULL UNIQUE,
-  -- Cardano address where the member gets paid, bech32
+  -- UUID like every table of the backend that the API exposes by id
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  -- the registry is per organization: one person can sign for several (PRD R2)
+  organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  -- the user who created the organization or accepted the invitation
+  user_id        UUID REFERENCES users(id) ON DELETE SET NULL,
+  display_name   TEXT NOT NULL,
+  -- independent roles: an admin who does not sign is valid (PRD §10.1)
+  is_admin       BOOLEAN NOT NULL DEFAULT false,
+  is_signer      BOOLEAN NOT NULL DEFAULT false,
+  is_employee    BOOLEAN NOT NULL DEFAULT false,
+  -- signers: cardano | ethereum (| bitcoin, P1); the key is the payment key hash
+  -- (cardano, 28 bytes) or the compressed public key (33 bytes), hex, proved by
+  -- the signature that accepted the invitation
+  signer_type    chain,
+  signer_key     TEXT,
+  -- employees: Cardano address where payroll pays them, bech32, and the salary
+  -- per period in the smallest unit of `salary_unit` (lovelace or policy+name)
   payout_address TEXT,
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+  salary_unit    TEXT,
+  salary_quantity NUMERIC,
+  twitter        TEXT,
+  discord        TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (organization_id, user_id),
+  -- one key signs once per organization
+  UNIQUE (organization_id, signer_type, signer_key)
 );
 
 -- ----------------------------------------------- treasuries / smart accounts
@@ -39,7 +58,7 @@ CREATE TABLE accounts (
 
 CREATE TABLE account_members (
   account_id   BIGINT NOT NULL REFERENCES accounts(id),
-  member_id    BIGINT NOT NULL REFERENCES members(id),
+  member_id    UUID NOT NULL REFERENCES members(id),
   -- position in the current settings' `signers` (smart account)
   signer_index INT,
   PRIMARY KEY (account_id, member_id)
@@ -83,7 +102,7 @@ CREATE TABLE payroll_leaves (
   beneficiary   TEXT NOT NULL,         -- cbor(Address) hex = the trie key
   beneficiary_bech32 TEXT NOT NULL,
   amount        NUMERIC(30, 0) NOT NULL CHECK (amount > 0),
-  member_id     BIGINT REFERENCES members(id),
+  member_id     UUID REFERENCES members(id),
   PRIMARY KEY (payroll_id, beneficiary)
 );
 

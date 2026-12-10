@@ -1,18 +1,27 @@
 // Postgres schema. The API shapes live in @khoom/model; this is storage only.
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
 export const chain = pgEnum("chain", ["cardano", "ethereum", "bitcoin"]);
+export const invitationStatus = pgEnum("invitation_status", [
+  "pending",
+  "accepted",
+  "declined",
+  "revoked",
+]);
 export const pendingTxStatus = pgEnum("pending_tx_status", [
   "collecting",
   "ready",
@@ -97,9 +106,11 @@ export const organizations = pgTable("organizations", {
 });
 
 /**
- * Someone in an organization. The three roles are independent flags: an admin who does not
- * sign, or an outside signer who does not run the app, are both valid (PRD §10.1).
- * `user_id` is null until the invitation is accepted.
+ * Someone in an organization: its creator, or a user who accepted an invitation. The three
+ * roles are independent flags: an admin who does not sign, or an outside signer who does not
+ * run the app, are both valid (PRD §10.1). This is the team registry of
+ * `spec/payroll-backend.sql`, scoped to an organization: `signer_type` and `signer_key` are
+ * what `smart_account` lists, `payout_address` is where payroll pays.
  */
 export const members = pgTable(
   "members",
@@ -113,12 +124,61 @@ export const members = pgTable(
     isAdmin: boolean("is_admin").notNull().default(false),
     isSigner: boolean("is_signer").notNull().default(false),
     isEmployee: boolean("is_employee").notNull().default(false),
-    address: text("address").notNull(),
-    paymentKeyHash: text("payment_key_hash").notNull(),
+    /** Set for signers: the payment key hash on Cardano, the public key on Ethereum. */
+    signerType: chain("signer_type"),
+    signerKey: text("signer_key"),
+    /** Set for employees: a Cardano address with a payment key. */
+    payoutAddress: text("payout_address"),
+    salaryUnit: text("salary_unit"),
+    salaryQuantity: numeric("salary_quantity"),
     twitter: text("twitter"),
     discord: text("discord"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique("members_org_user").on(t.organizationId, t.userId)],
+  (t) => [
+    unique("members_org_user").on(t.organizationId, t.userId),
+    // One key signs once per treasury.
+    unique("members_org_signer").on(t.organizationId, t.signerType, t.signerKey),
+  ],
+);
+
+/**
+ * An admin's invitation of a wallet. `match_key` is what an invitee's wallet must have: the
+ * payment key hash of a Cardano address (so any address of the same key matches), the
+ * lowercase address on Ethereum. Accepting turns it into a `members` row; a signer's
+ * acceptance signature is kept.
+ */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    chain: chain("chain").notNull(),
+    address: text("address").notNull(),
+    matchKey: text("match_key").notNull(),
+    isSigner: boolean("is_signer").notNull(),
+    isEmployee: boolean("is_employee").notNull(),
+    displayName: text("display_name").notNull(),
+    twitter: text("twitter"),
+    discord: text("discord"),
+    salaryUnit: text("salary_unit"),
+    salaryQuantity: numeric("salary_quantity"),
+    status: invitationStatus("status").notNull().default("pending"),
+    invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    acceptanceSignature: jsonb("acceptance_signature"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (t) => [
+    // One open invitation per wallet and organization.
+    uniqueIndex("invitations_pending_wallet")
+      .on(t.organizationId, t.chain, t.matchKey)
+      .where(sql`${t.status} = 'pending'`),
+    index("invitations_wallet_idx").on(t.chain, t.matchKey),
+  ],
 );
 
 // -------------------------------------------------------------- transactions

@@ -51,7 +51,7 @@ Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), to 
 
 | Table | Content | Mutable |
 | --- | --- | --- |
-| `members` | team registry: name, role, signer type and key | yes (off chain only) |
+| `members` | team registry, per organization: name, roles (admin, signer, employee), signer type and key, payout address and salary | yes (off chain only) |
 | `accounts` | smart accounts (and native-script treasuries): kind, parameters (seed), script hash, address, current settings | settings only: a settings change keeps the account and its address |
 | `payrolls` | one row per payroll period: id, terms, owner, creator stake, status | status only |
 | `payroll_leaves` | the leaves at creation: beneficiary (CBOR hex + bech32), amount | **no** |

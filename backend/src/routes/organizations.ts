@@ -1,0 +1,206 @@
+// Organizations, their members, and the invitations their admins send (PRD R2). Creating an
+// organization is off-chain: a row, whose creator becomes its first admin.
+import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import {
+  CreateInvitation,
+  CreateOrganization,
+  Invitation,
+  Member,
+  type Network,
+  OrganizationSummary,
+  Uuid,
+} from "@khoom/model";
+import { and, desc, eq } from "drizzle-orm";
+import { Type } from "typebox";
+import { invitationMatchKey } from "../auth/address.ts";
+import { invitations, members, organizations } from "../db/schema.ts";
+import { apiError } from "../errors.ts";
+import { requireMembership } from "../organizations/access.ts";
+import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
+import { sessionUserId } from "../plugins/session.ts";
+
+const OrganizationParams = Type.Object({ id: Uuid });
+const InvitationParams = Type.Object({ id: Uuid, invitationId: Uuid });
+
+/** A salary goes with the employee role, and is more than nothing. */
+function checkSalary(body: CreateInvitation): void {
+  if (body.roles.isEmployee && !body.salary) {
+    throw apiError(400, "SALARY_REQUIRED", "Give the employee a salary and its currency.");
+  }
+  if (!body.roles.isEmployee && body.salary) {
+    throw apiError(400, "SALARY_NOT_EMPLOYEE", "Only an employee has a salary.");
+  }
+  if (body.salary && BigInt(body.salary.quantity) === 0n) {
+    throw apiError(400, "SALARY_ZERO", "A salary must be more than zero.");
+  }
+}
+
+export const organizationRoutes: FastifyPluginAsyncTypebox<{
+  network: Network;
+  /** Named in the acceptance text, as in the sign-in message. */
+  domain: string;
+}> = async (app, opts) => {
+  const db = app.db;
+  app.addHook("preHandler", app.requireSession);
+
+  app.post(
+    "/api/organizations",
+    { schema: { body: CreateOrganization, response: { 200: OrganizationSummary } } },
+    async (request) => {
+      const userId = sessionUserId(request);
+      return db.transaction(async (tx) => {
+        const [organization] = await tx
+          .insert(organizations)
+          .values({ name: request.body.name, createdBy: userId })
+          .returning();
+        if (!organization) throw new Error("the organization was not created");
+        const [member] = await tx
+          .insert(members)
+          .values({
+            organizationId: organization.id,
+            userId,
+            displayName: request.body.displayName,
+            isAdmin: true,
+          })
+          .returning();
+        if (!member) throw new Error("the admin was not created");
+        return toSummary(organization, member);
+      });
+    },
+  );
+
+  app.get(
+    "/api/organizations",
+    { schema: { response: { 200: Type.Array(OrganizationSummary) } } },
+    async (request) => {
+      const rows = await db
+        .select({ organization: organizations, member: members })
+        .from(members)
+        .innerJoin(organizations, eq(organizations.id, members.organizationId))
+        .where(eq(members.userId, sessionUserId(request)))
+        .orderBy(organizations.createdAt);
+      return rows.map((r) => toSummary(r.organization, r.member));
+    },
+  );
+
+  app.get(
+    "/api/organizations/:id",
+    { schema: { params: OrganizationParams, response: { 200: OrganizationSummary } } },
+    async (request) => {
+      const { organization, member } = await requireMembership(
+        db,
+        request.params.id,
+        sessionUserId(request),
+      );
+      return toSummary(organization, member);
+    },
+  );
+
+  app.get(
+    "/api/organizations/:id/members",
+    { schema: { params: OrganizationParams, response: { 200: Type.Array(Member) } } },
+    async (request) => {
+      const { member: me } = await requireMembership(db, request.params.id, sessionUserId(request));
+      const rows = await db
+        .select()
+        .from(members)
+        .where(eq(members.organizationId, request.params.id))
+        .orderBy(members.createdAt);
+      // Pay is for the admins and for the member it concerns.
+      return rows.map((row) => toMember(row, { showSalary: me.isAdmin || row.id === me.id }));
+    },
+  );
+
+  app.post(
+    "/api/organizations/:id/invitations",
+    {
+      schema: { params: OrganizationParams, body: CreateInvitation, response: { 200: Invitation } },
+    },
+    async (request) => {
+      const userId = sessionUserId(request);
+      const { organization } = await requireMembership(db, request.params.id, userId, {
+        admin: true,
+      });
+      const { body } = request;
+      const matchKey = invitationMatchKey(body.chain, body.address, body.roles, opts.network);
+      checkSalary(body);
+
+      const [row] = await db
+        .insert(invitations)
+        .values({
+          organizationId: organization.id,
+          chain: body.chain,
+          address: body.address,
+          matchKey,
+          isSigner: body.roles.isSigner,
+          isEmployee: body.roles.isEmployee,
+          displayName: body.displayName,
+          twitter: body.twitter ?? null,
+          discord: body.discord ?? null,
+          salaryUnit: body.salary?.unit ?? null,
+          salaryQuantity: body.salary?.quantity ?? null,
+          invitedBy: userId,
+        })
+        // The partial unique index allows one pending invitation per wallet.
+        .onConflictDoNothing()
+        .returning();
+      if (!row) {
+        throw apiError(
+          409,
+          "ALREADY_INVITED",
+          "That wallet already has a pending invitation here. Revoke it to send another.",
+        );
+      }
+      return toInvitation(row, organization.name, opts.domain);
+    },
+  );
+
+  app.get(
+    "/api/organizations/:id/invitations",
+    { schema: { params: OrganizationParams, response: { 200: Type.Array(Invitation) } } },
+    async (request) => {
+      const { organization } = await requireMembership(
+        db,
+        request.params.id,
+        sessionUserId(request),
+        { admin: true },
+      );
+      const rows = await db
+        .select()
+        .from(invitations)
+        .where(eq(invitations.organizationId, organization.id))
+        .orderBy(desc(invitations.createdAt));
+      return rows.map((row) => toInvitation(row, organization.name, opts.domain));
+    },
+  );
+
+  app.post(
+    "/api/organizations/:id/invitations/:invitationId/revoke",
+    { schema: { params: InvitationParams, response: { 200: Invitation } } },
+    async (request) => {
+      const userId = sessionUserId(request);
+      const { organization } = await requireMembership(db, request.params.id, userId, {
+        admin: true,
+      });
+      const [row] = await db
+        .update(invitations)
+        .set({ status: "revoked", decidedBy: userId, decidedAt: new Date() })
+        .where(
+          and(
+            eq(invitations.id, request.params.invitationId),
+            eq(invitations.organizationId, organization.id),
+            eq(invitations.status, "pending"),
+          ),
+        )
+        .returning();
+      if (!row) {
+        throw apiError(
+          409,
+          "INVITATION_CLOSED",
+          "That invitation is unknown, or was already accepted, declined or revoked.",
+        );
+      }
+      return toInvitation(row, organization.name, opts.domain);
+    },
+  );
+};

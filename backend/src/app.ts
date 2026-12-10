@@ -8,6 +8,8 @@ import { registerErrorHandler } from "./errors.ts";
 import { registerSession } from "./plugins/session.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { invitationRoutes } from "./routes/invitations.ts";
+import { organizationRoutes } from "./routes/organizations.ts";
 
 export type AppOptions = {
   env: Pick<Env, "CORS_ORIGINS" | "CARDANO_NETWORK">;
@@ -47,5 +49,7 @@ export async function buildApp({ env, db }: AppOptions) {
 
   await app.register(healthRoutes, { network: env.CARDANO_NETWORK });
   await app.register(authRoutes, { network: env.CARDANO_NETWORK, domain, secureCookie });
+  await app.register(organizationRoutes, { network: env.CARDANO_NETWORK, domain });
+  await app.register(invitationRoutes, { domain });
   return app;
 }

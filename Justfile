@@ -64,6 +64,10 @@ backend: _install
 db:
     docker compose up -d postgres
 
+# Hashes and addresses (blueprint/addresses.json), after a build.
+addresses: build-on-chain
+    @just -f off-chain/Justfile addresses
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'

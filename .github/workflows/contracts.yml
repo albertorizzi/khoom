@@ -1,0 +1,97 @@
+# Contracts: check formatting, check that the build is reproducible, and
+# publish the blueprint with the script hashes and addresses. Tests (unit and
+# devnet end-to-end) run in ci.yml.
+#
+# Artifacts of each run (Actions tab > run > "contracts"):
+#   plutus.json     CIP-57 blueprint (compiled code + hashes)
+#   addresses.json  hashes, addresses of the contracts without parameters,
+#                   and of the parameterised ones with example parameters
+#
+# The run summary shows the hashes.
+name: Contracts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: contracts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Aiken
+        run: |
+          npm install -g @aiken-lang/aikup
+          aikup install v1.1.24
+          echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
+
+      - name: Format
+        working-directory: on-chain
+        run: aiken fmt --check lib/khoom validators/smart_account validators/rules validators/payroll
+
+      - name: Build the blueprint
+        working-directory: on-chain
+        run: |
+          aiken build
+          mkdir -p ../blueprint
+          cp plutus.json ../blueprint/plutus.json
+
+      - name: Reproducible build
+        working-directory: on-chain
+        run: |
+          first=$(sha256sum plutus.json | cut -d' ' -f1)
+          rm -rf build plutus.json
+          aiken build
+          second=$(sha256sum plutus.json | cut -d' ' -f1)
+          echo "first=$first second=$second"
+          test "$first" = "$second"
+
+      - name: Install dependencies
+        run: npm ci --no-fund --no-audit
+
+      - name: Addresses
+        working-directory: off-chain
+        run: |
+          npm run --silent bundle-blueprint
+          npm run --silent addresses
+
+      - name: Summary
+        run: |
+          {
+            echo "## Contracts"
+            echo
+            echo "| Validator | Hash | Size (bytes) |"
+            echo "| --- | --- | ---: |"
+            jq -r '.validators[] | select(.title | endswith(".else") | not) | "| `\(.title)` | `\(.hash)` | \(.sizeBytes) |"' blueprint/addresses.json
+            echo
+            echo "| Address (testnet) | |"
+            echo "| --- | --- |"
+            jq -r '"| payroll, no stake | `\(.payroll.addresses.noStake.testnet)` |"' blueprint/addresses.json
+            jq -r '"| smart account (dummy seed), self-staking | `\(.smartAccount.example.addresses.selfStaking.testnet)` |"' blueprint/addresses.json
+            jq -r '"| settings NFT policy (dummy seed) | `\(.smartAccount.example.settingsNft.policyId)` |"' blueprint/addresses.json
+            jq -r '.spendRules | to_entries[] | "| rule `\(.key)` reward address | `\(.value.rewardAddress.testnet)` |"' blueprint/addresses.json
+            jq -r '"| native-script treasury 2-of-3 (example params) | `\(.treasury.example.addresses.selfStaking.testnet)` |"' blueprint/addresses.json
+            echo
+            echo "blueprint sha256: \`$(jq -r .blueprint.sha256 blueprint/addresses.json)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contracts
+          path: |
+            blueprint/plutus.json
+            blueprint/addresses.json
+          if-no-files-found: error

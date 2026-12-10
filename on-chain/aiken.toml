@@ -20,7 +20,14 @@ source = "github"
 # the off-chain package ships the Settings validator this code reads.
 [[dependencies]]
 name = "input-output-hk/contracts-library-aiken"
-version = "v0.1.0"
+version = "v0.2.0"
+source = "github"
+
+# Merkle Patricia Forestry: payroll roots and proofs (off chain:
+# @aiken-lang/merkle-patricia-forestry).
+[[dependencies]]
+name = "aiken-lang/merkle-patricia-forestry"
+version = "v2.1.0"
 source = "github"
 
 [config]

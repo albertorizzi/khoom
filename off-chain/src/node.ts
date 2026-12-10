@@ -106,13 +106,72 @@ export function loadEnv(
   };
 }
 
+// Redeemer tags as the Yaci evaluator names them (Ogmios v5 style), mapped
+// to Mesh's. Mesh 2.0.1's YaciProvider.evaluateTx does not know "withdraw"
+// (withdraw-zero scripts such as the smart account) and rejects the whole
+// evaluation, so the devnet provider parses the result itself.
+const EVALUATION_TAGS: Record<string, "SPEND" | "MINT" | "CERT" | "REWARD" | "VOTE" | "PROPOSE"> = {
+  spend: "SPEND",
+  mint: "MINT",
+  certificate: "CERT",
+  publish: "CERT",
+  cert: "CERT",
+  withdraw: "REWARD",
+  withdrawal: "REWARD",
+  reward: "REWARD",
+  vote: "VOTE",
+  propose: "PROPOSE",
+};
+
+/** Parses a Yaci / Ogmios v5 evaluation result; throws on script errors. */
+export function parseEvaluation(data: unknown) {
+  const evaluation = (data as { result?: { EvaluationResult?: unknown } } | null)?.result?.EvaluationResult;
+  if (!evaluation || typeof evaluation !== "object" || Array.isArray(evaluation)) {
+    throw new Error(`script evaluation failed: ${JSON.stringify(data)}`);
+  }
+  return Object.entries(evaluation as Record<string, { memory?: unknown; steps?: unknown }>).map(([key, units]) => {
+    const match = /^([a-z]+):(\d+)$/.exec(key);
+    const tag = match ? EVALUATION_TAGS[match[1]!] : undefined;
+    const { memory, steps } = units ?? {};
+    if (!match || !tag || !Number.isSafeInteger(memory) || !Number.isSafeInteger(steps)) {
+      throw new Error(`unexpected evaluation result: ${JSON.stringify(data)}`);
+    }
+    return { tag, index: Number(match[2]), budget: { mem: memory as number, steps: steps as number } };
+  });
+}
+
+/** YaciProvider with an evaluator that understands every redeemer tag. */
+export class DevnetProvider extends YaciProvider {
+  private readonly baseUrl: string;
+
+  constructor(url: string, adminUrl?: string) {
+    if (adminUrl) super(url, adminUrl);
+    else super(url);
+    this.baseUrl = url.endsWith("/") ? url : `${url}/`;
+  }
+
+  override async evaluateTx(txHex: string): Promise<ReturnType<typeof parseEvaluation>> {
+    const response = await fetch(`${this.baseUrl}utils/txs/evaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/cbor" },
+      body: txHex,
+    });
+    const text = await response.text();
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`script evaluation failed (HTTP ${response.status}): ${text}`);
+    }
+    return parseEvaluation(data);
+  }
+}
+
 /** Construct the chain provider described by the resolved environment. */
 export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     // Two-arg form wires up the faucet/topup admin API when available.
-    return config.adminUrl
-      ? new YaciProvider(config.url, config.adminUrl)
-      : new YaciProvider(config.url);
+    return new DevnetProvider(config.url, config.adminUrl);
   }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);

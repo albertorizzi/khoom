@@ -1,7 +1,7 @@
 {
   "name": "@khoom/off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for khoom — importable as a library",
+  "description": "Khoom off-chain: smart account, spend rules, payroll, native-script treasury, GiftCard + contracts-library Settings bindings. Importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -31,11 +31,17 @@
     "prestart": "npm run bundle-blueprint",
     "start": "tsx src/cli.ts",
     "pretest": "npm run bundle-blueprint",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "vectors": "tsx scripts/gen-vectors.ts",
+    "treasury": "tsx src/treasury-cli.ts",
+    "addresses": "tsx scripts/addresses.ts"
   },
   "dependencies": {
+    "@aiken-lang/merkle-patricia-forestry": "^1.3.1",
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
+    "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^1.8.2",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {

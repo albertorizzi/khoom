@@ -29,13 +29,13 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 Everything that talks to the backend lives in `network/`; components only use the hooks of
 `hooks/api/`. One API domain (e.g. `health`) has **one file per layer**, with the same name:
 
-| File | Holds | Example |
-| --- | --- | --- |
-| `network/api/<domain>.ts` | The HTTP calls, typed with `@khoom/model` | `healthApi.get(signal)` |
-| `network/client.ts` | One line per domain | `client.health.get()` |
-| `network/queries/<domain>.ts` | Key **and** function of each query (`queryOptions`) | `queries.health.get()` |
-| `network/queries/index.ts` | One line per domain | `queries.health` |
-| `hooks/api/use-<domain>-api.ts` | One hook per call: `useQuery` / `useMutation` | `useHealth()` |
+| File                            | Holds                                               | Example                 |
+| ------------------------------- | --------------------------------------------------- | ----------------------- |
+| `network/api/<domain>.ts`       | The HTTP calls, typed with `@khoom/model`           | `healthApi.get(signal)` |
+| `network/client.ts`             | One line per domain                                 | `client.health.get()`   |
+| `network/queries/<domain>.ts`   | Key **and** function of each query (`queryOptions`) | `queries.health.get()`  |
+| `network/queries/index.ts`      | One line per domain                                 | `queries.health`        |
+| `hooks/api/use-<domain>-api.ts` | One hook per call: `useQuery` / `useMutation`       | `useHealth()`           |
 
 Adding an endpoint never touches `network/http.ts` (fetch with timeout and cancellation) or
 `network/errors.ts` (`ApiRequestError`).

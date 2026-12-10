@@ -1,0 +1,21 @@
+{
+  "name": "@khoom/model",
+  "version": "0.0.0",
+  "private": true,
+  "description": "API model shared by frontend and backend: TypeBox schemas and their TypeScript types",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "typebox": "^1.4.8"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

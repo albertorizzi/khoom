@@ -236,10 +236,19 @@ export class ProtocolSettings {
   private readonly input: SettingsInput;
   private readonly deployment: SettingsDeployment;
   private readonly builder: TxBuilder;
+  private readonly proposeTtlMs: number;
 
-  constructor(input: SettingsInput & { deployment: SettingsDeployment }) {
+  /**
+   * `proposeTtlMs` (default `PROPOSE_TTL_MS`) is how long a propose stays
+   * valid, and so how long `apply` has to wait. A local devnet forges a block
+   * every second or two, so its tests can use a much shorter window.
+   */
+  constructor(
+    input: SettingsInput & { deployment: SettingsDeployment; proposeTtlMs?: number },
+  ) {
     this.input = input;
     this.deployment = input.deployment;
+    this.proposeTtlMs = input.proposeTtlMs ?? PROPOSE_TTL_MS;
     this.ref = settingsRefFor(input.deployment, networkConfig(input.network).networkId);
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
   }
@@ -275,7 +284,7 @@ export class ProtocolSettings {
     const timing = {
       validFrom,
       applyDelay: this.deployment.applyDelay,
-      ttlMs: PROPOSE_TTL_MS,
+      ttlMs: this.proposeTtlMs,
     };
     const parts = proposeParts({
       ...timing,

@@ -16,8 +16,10 @@
 # (no npm output at all when deps are already up to date).
 #`--no-fund --no-audit --loglevel=error` trims npm's noise when it does run.
 # Delete node_modules (or `just clean`) to force a fresh install.
+# Khoom: off-chain is an npm workspace of the repo root, so dependencies are
+# installed (and hoisted) at the root.
 _install:
-    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+    @if [ ! -d ../node_modules ] || [ package.json -nt ../node_modules ] || [ ../package.json -nt ../node_modules ]; then (cd .. && npm install --no-fund --no-audit --loglevel=error); fi
 
 # Build the importable library into dist/ (JS + type declarations).
 build: _install
@@ -57,4 +59,4 @@ redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
 clean:
-    @rm -rf node_modules dist
+    @rm -rf node_modules dist src/blueprint.generated.ts

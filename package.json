@@ -1,0 +1,17 @@
+{
+  "name": "khoom",
+  "private": true,
+  "description": "Treasury, payroll and rewards for teams on Cardano",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "off-chain",
+    "model",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

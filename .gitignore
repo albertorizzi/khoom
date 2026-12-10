@@ -23,3 +23,20 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Built by `just build` from on-chain/ (commit the deployed blueprint under
+# deployments/ instead, so branches don't conflict on every validator change)
+on-chain/plutus.json
+blueprint/plutus.json
+
+# Devnet runtime files
+devnet/.yaci-devnet.log
+devnet/logs/
+devnet/yaci-cli.history
+
+# Per-package env files (the root .env is committed, see above)
+backend/.env
+frontend/.env*.local
+
+# Next.js
+frontend/.next/

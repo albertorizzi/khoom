@@ -98,18 +98,33 @@ All of P0 must work on preprod for the demo. **P0 scope is deliberately thin in 
 - [ ] Given a connected wallet, when the user signs the login challenge, then the backend returns a session and the UI shows the organizations the key belongs to.
 - [ ] A signature for another address, or an expired challenge, is rejected.
 
-**R2. Organization and members.** An admin creates an organization and adds members with display name, role (`signer` / `employee`), address and optional Twitter/Discord.
-- [ ] The payment key hash is derived from the address; invalid or mainnet addresses on preprod are rejected.
+**R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin. Members join by **wallet invitation**:
 
-**R3. Treasury creation.** Khoom creates a Settings instance (signers + threshold) and a smart wallet bound to it, then shows the treasury address and balance.
-- [ ] Given 3 signers and threshold 2, when the creation transaction confirms, then the treasury address is shown and funds sent to it appear in the balance.
-- [ ] Threshold must satisfy `0 < threshold ≤ distinct signers`.
+1. The admin invites a wallet address with a role (`signer` or `employee`), a display name, optional Twitter/Discord and, for employees, the monthly salary. The invite is keyed by the address's **payment key hash**, so it matches any address of the same key.
+2. Khoom gives a share link (`/invite/<id>`) the admin sends over chat; we don't collect emails.
+3. The invitee connects that wallet and signs in (R1); their pending invites are shown and they accept or decline. **Signers accept by signing the invite text (CIP-8)**: that proves they control the key before it goes into the M-of-N, so a typo in an address can never lock the treasury.
+4. Only accepted members count: signers in the treasury (R3), employees in payroll (R5). Reward recipients (R6) need no invite: they connect and claim.
 
-**R4. Proposals and co-signing.** Any treasury spend (payment, payroll funding, reward locking, swap) becomes a *pending transaction*. The backend stores the unsigned CBOR and collects each signer's witness (CIP-30 `signTx` with partial signing). It submits automatically when the threshold is met.
+- [ ] Invalid addresses, addresses of the wrong network, and script addresses for signers are rejected (smart-wallet members must be key hashes).
+- [ ] An invite for key A cannot be accepted by key B; an accepted or declined invite cannot be reused.
+- [ ] Once the treasury exists, adding or removing a signer creates a Settings-update proposal that needs M current signers (R4); the member is active only after it confirms.
+
+**R3. Treasury creation.** When enough signers have accepted, the admin chooses the threshold and Khoom creates a Settings instance (accepted signers + threshold) and a smart wallet bound to it (`walletMintParts`), then shows the treasury address and balance.
+- [ ] Given 3 accepted signers and threshold 2, when the creation transaction confirms, then the treasury address is shown.
+- [ ] Threshold must satisfy `0 < threshold ≤ accepted signers`.
+- [ ] Funding goes through a **deposit** (`walletDepositParts`), never a plain send: only the NFT-bearing UTxO is the wallet, so ADA sent straight to the address would not be part of it. The UI offers a "Fund treasury" action instead of just showing the address.
+
+**R4. Proposals and co-signing.** Any treasury spend (payment, payroll funding, reward locking, swap, Settings update) becomes a *pending transaction*:
+
+1. The proposer's browser builds the full unsigned transaction with `@khoom/off-chain` (ContractsLibrary `walletSpendParts` + Mesh `TxBuilder`, required signers set to the M-of-N), signs its own part (`wallet.signTx(tx, true)`: partial signing, returns only the witness) and posts CBOR + witness to the backend. The proposer's wallet pays the fee and the collateral.
+2. Each signer sees the proposal, checks the summary, signs with `signTx(tx, true)` and posts the witness. The transaction body never changes after it is proposed: every witness signs that exact body hash.
+3. The backend verifies each witness (key in the required signers, valid signature over the body hash) and, at the M-th, merges them (`addVKeyWitnessSetToTransaction` from `@meshsdk/core-cst`) and submits.
+
 - [ ] Signers see pending transactions with a human-readable summary (outputs, amounts, purpose).
 - [ ] When the M-th witness arrives, the transaction is assembled, submitted, and marked `submitted`, then `confirmed`.
 - [ ] If an input is spent elsewhere or the validity interval passes, the transaction becomes `expired` and accepts no more signatures.
-- [ ] A witness from a key that isn't a signer is rejected.
+- [ ] A witness from a key that isn't a signer, or over another body, is rejected.
+- [ ] **One active spend at a time:** the treasury is a single UTxO, so every spend consumes it. Khoom blocks a new proposal while one is collecting signatures (otherwise the first one confirmed expires all the others). Several payouts that belong together go in one transaction.
 
 **R5. Payroll month (validator `payroll`).** Funding a month locks the total amount in one UTxO whose datum holds a Merkle Patricia Forestry root of `(employee key hash → amount)`, the start time of the period and a recovery deadline. A claim proves the employee's leaf, pays them, and continues the UTxO with that leaf deleted from the trie.
 - [ ] An employee can claim exactly their amount, once, after the period starts and before the deadline, and must sign the claim.
@@ -157,6 +172,7 @@ devnet/    Yaci DevKit, end-to-end tests
 ```
 
 - Transactions are built by `@khoom/off-chain`, the same code in the browser and on the server.
+- Libraries per job: ContractsLibrary `@contracts-library/meshjs` for smart wallet, Settings and vesting transactions (`wallet*Parts`, `settings*`, `vesting*`); Mesh for everything around them: `TxBuilder` (inputs, fee, collateral, `requiredSignerHash`), CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8 sign-in and invite acceptance, `addVKeyWitnessSetToTransaction` to merge witnesses. We don't use Mesh's own multisig app: it is built on native scripts, while the hackathon asks for ContractsLibrary.
 - The backend never holds keys. It stores unsigned transactions and witnesses, tracks claims, and submits once the threshold is met.
 - Chain access goes through a Blockfrost-compatible provider (Demeter on preprod, Yaci locally).
 
@@ -193,6 +209,8 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q5 | Payroll in ADA only, or any native token (stablecoin)? The proposal is any token; the demo uses ADA plus one test token. | Team | No |
 | Q6 | Pricing numbers in §9 | Team | No |
 | Q7 | Eligibility: has any team member already won a prize in a Cardano-based hackathon? | Team | **Yes** |
+| Q8 | `walletSpendParts` takes a single payout address with no datum. Can we add our own outputs (payroll UTxO with datum, Minswap order) to the same transaction, or does the smart wallet validator forbid them? | Engineering (Lorenzo) | Yes for R5–R7 |
+| Q9 | Hardware wallets (Ledger via Eternl/Lace) have limited CIP-8 `signData` support. Fallback for signers who can't sign a message: accept by signing a zero-value transaction? | Engineering | No |
 
 ## 12. Timeline
 

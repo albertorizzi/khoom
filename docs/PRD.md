@@ -245,7 +245,7 @@ A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary
 
 **R9. Hackathon delivery.**
 - [ ] `just build` and `just test` pass, devnet end-to-end tests included; CI runs them on every PR.
-- [ ] `just frontend` runs the dApp against preprod using only values from `.env.example`. Since the backend builds every transaction, that one command also applies migrations to an embedded database (PGlite) and runs the backend: no Docker needed (Q11).
+- [ ] `just frontend` runs the dApp against preprod using only values from `.env.example`. Since the backend builds every transaction, that one command also applies migrations to an embedded database (PGlite) and runs the backend: no Docker needed (decided 10 Dec, see §10.1).
 - [ ] README: team, overview, preprod script addresses and policy IDs.
 
 ### P1 — if time allows, in this order
@@ -388,7 +388,6 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q8 | `walletSpendParts` takes a single payout address with no datum. Can we add our own outputs (distribution UTxOs with datum, Minswap order) to the same transaction, or does the smart wallet validator forbid them? And where does a swap's output go: Minswap's batcher pays the order's receiver later, so tokens sent to the treasury address land outside the wallet UTxO (like any plain send). Options: a `sweep` transaction that deposits them back, or a receiver that deposits on arrival. | Engineering (Lorenzo) | Yes for R6–R8 |
 | Q9 | Hardware wallets (Ledger via Eternl/Lace) have limited CIP-8 `signData` support. Fallback for signers who can't sign a message: accept by signing a zero-value transaction? | Engineering | No |
 | Q10 | Exact encoding of the intent message that Ethereum signers sign and `khoom_signers` rebuilds (which fields, order, hashing). | Engineering (Raul) | Yes for R4–R5 |
-| Q11 | ~~How does `just frontend` start the backend and its database?~~ **Decided (10 Dec):** PGlite, an embedded Postgres in Node, so judges need nothing beyond Node and `just`. See §10.1. | Engineering (Alberto) | Closed |
 
 ## 14. Timeline
 

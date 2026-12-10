@@ -1,9 +1,9 @@
 # Khoom — Product Requirements Document
 
-> **Status:** Draft v0.2 · **Date:** 10 Dec 2026 · **Event:** Cardano DevX Hackathon 2026 (submission 13 Dec, 18:00 UTC)
+> **Status:** Draft v0.3 · **Date:** 10 Dec 2026 · **Event:** Cardano DevX Hackathon 2026 (submission 13 Dec, 18:00 UTC)
 > **Team:** Alberto Rizzi · Raul Rosa · Lorenzo Marcolli
 
-Khoom is the on-chain back office for teams that run on Cardano. A company keeps its treasury, in ADA or stablecoins, in a multisig smart wallet whose signers can use Cardano, Ethereum or Bitcoin wallets. From that one place it pays salaries, distributes community rewards and puts idle funds to work in DeFi. Every move needs the agreed number of signers.
+Khoom is the on-chain back office for teams that run on Cardano. A company keeps its treasury, in ADA or stablecoins, in a multisig smart account whose signers can use Cardano, Ethereum or Bitcoin wallets. From that one place it pays salaries, distributes community rewards and puts idle funds to work in DeFi. Every move needs the agreed number of signers.
 
 ---
 
@@ -20,7 +20,7 @@ The ecosystem data agrees. The *Cardano DeFi Ecosystem Audit* by AlphaGrowth (18
 
 | Audit gap | What the audit says is not possible today | Khoom |
 |---|---|---|
-| **2.15 Multisig** (C2, 43.8/100) | "Operating a treasury under policy control at no account-level cost"; "handing an allocator or auditor a policy-controlled disbursement trail by default". Native multisig works, the smart-account layer above it is missing. | Smart wallet + `khoom_signers`, every outflow through the same approval, a spending limit as P1 |
+| **2.15 Multisig** (C2, 43.8/100) | "Operating a treasury under policy control at no account-level cost"; "handing an allocator or auditor a policy-controlled disbursement trail by default". Native multisig works, the smart-account layer above it is missing. | `smart_account`: every outflow through the same approval, with spend rules such as a spending limit |
 | **2.2 EVM + Cardano wallet** (core gap; C1, 50.0/100) | "Reaching an EVM asset holder inside the wallet they already use." | Ethereum signers approve with MetaMask, no Cardano wallet needed |
 | **2.25 Business payment primitives** (C5, 47.5/100) | "Running an invoice-to-settlement cycle on Cardano: issue, track, settle, reconcile." | Payroll is that cycle for salaries: funded, claimed, tracked, with payslips (P1) |
 | **2.3 Incentive campaign engine** (E1, 28.8/100) | Distribution tools only dispense tokens; no "verifiable reward accounting" or "public campaign reporting". | Reward drops with an on-chain Merkle root of every allocation and claim, and a public drop page (P1) |
@@ -36,7 +36,7 @@ The same audit's survey of Cardano teams found that **67%** use native multisig 
 | G1 | A team can run its treasury from a multisig without passing CBOR around | One spend goes proposal → M signatures → submitted, all inside Khoom, on preprod |
 | G2 | Signers approve with the wallet they already have | A treasury spend is approved by a Cardano wallet and an Ethereum wallet (MetaMask) together |
 | G3 | Paying all salaries costs the company **one transaction**, whatever the team size | Funding payroll (one or more months) is a single transaction; each employee claims their own |
-| G4 | Rewarding any number of recipients, from ten to millions, costs **one transaction** | A reward drop from a CSV is one UTxO; recipients claim their vested part themselves |
+| G4 | Rewarding any number of recipients, from ten to millions, costs **one transaction** | A reward drop from a CSV is one UTxO per unlock date; recipients claim their part themselves |
 | G5 | Everything works in ADA and in stablecoins | Payroll and rewards are demonstrated with a stablecoin test token as well as ADA |
 | G6 | Treasury funds can be used in DeFi without leaving the multisig | One swap on Minswap (preprod) is approved by the signers and paid from the treasury |
 | G7 | Khoom shows a credible way to earn money | Fee per payroll run, collected on-chain in the funding transaction (§11) |
@@ -72,11 +72,11 @@ The same audit's survey of Cardano teams found that **67%** use native multisig 
 | Open-source payroll prototypes (e.g. cardanoapi/cardano-payroll) | Pay employees in ADA. | One transaction per payment from a single wallet; no multisig treasury. |
 
 **On other chains**, the pieces are mature and used together. That is the experience we want to bring to Cardano:
-- **Safe** (EVM): the reference multisig treasury, extended by modules (the counterpart of the smart wallet's delegated scripts).
+- **Safe** (EVM): the reference multisig treasury, extended by modules (the counterpart of the smart account's spend rules).
 - **Sablier / Superfluid** (EVM): vesting and streamed payments.
 - **Request Finance** (EVM): crypto payroll and invoicing on top of a Safe.
 
-**Khoom's difference:** one place for treasury, payroll, rewards and DeFi, where every outflow goes through the same M-of-N approval, and the signers can come from Cardano, Ethereum or Bitcoin. Payroll and rewards cost one transaction whatever the number of people, in ADA or stablecoins. It is built on ContractsLibrary, IOG's standard contracts (pre-release, on track for audit), extended with our own scripts instead of replacing it.
+**Khoom's difference:** one place for treasury, payroll, rewards and DeFi, where every outflow goes through the same M-of-N approval, and the signers can come from Cardano, Ethereum or Bitcoin. Payroll and rewards cost one transaction whatever the number of people, in ADA or stablecoins. It follows the smart-wallet design of ContractsLibrary, IOG's standard contracts (pre-release, on track for audit), and imports its checks.
 
 **What we take from prior art:** ideas, not code. Mesh Multisig already solved the co-signing UX, signer verification by message signing and CSV import; we design our flows knowing them.
 
@@ -92,7 +92,7 @@ Read this before starting any task. When in doubt, the [official rules](https://
 - Use **cardano-init and ContractsLibrary correctly**: this is one of the five judging criteria (with technical execution, innovation, completion and security).
 - Keep `just build` and `just test` **passing, devnet end-to-end tests included**, and write tests for every validator we write.
 - Deploy our validators on **preprod** and list script addresses and policy IDs in the README.
-- Make the frontend run against preprod with **one documented command** (`just frontend`), configured only through `.env.example` files with an externally supplied provider key.
+- Make the frontend run against preprod with **one documented command** (`just frontend`), configured only through `.env.example` files with an externally supplied provider key. The key is a Demeter one: Demeter serves a Blockfrost-compatible API and is the replacement Blockfrost names, since Blockfrost takes no new accounts from 1 Dec 2026 and closes preprod on 30 Dec 2026.
 - Keep the README with the **team** and an overview.
 - Deliver a **pitch** that shows how Khoom makes money (who pays, how it earns, why now), as a PDF in the repo by **15 Dec, 18:00 UTC** if we are not shortlisted.
 - Submit the **final commit SHA by 13 Dec, 18:00 UTC**. Only that commit is judged; later changes are ignored, except the pitch PDF.
@@ -112,13 +112,13 @@ ContractsLibrary is **v0.2, pre-release and unaudited**. Its versions are pinned
 
 | Limit | Consequence for Khoom |
 |---|---|
-| The smart wallet's base floor needs at least one **Cardano key** signature (`0 < threshold`) | Every organization has at least one Cardano signer; the floor is "any 1 of the Cardano signers", and the real M-of-N across chains is enforced by our `khoom_signers` script |
-| The wallet `admin` is a **validator parameter**, fixed for the wallet's life | Choose it carefully at creation (Q3) |
-| The treasury is **one UTxO** (the one holding the wallet NFT) | One spend at a time; funding goes through `walletDepositParts`, never a plain send |
-| `walletSpendParts` pays **one address, without datum** | Payroll, reward and swap outputs need extra outputs: to be confirmed (Q8) |
-| Ethereum/Bitcoin signatures travel in a **redeemer**, and redeemers are covered by the body's `script_data_hash` | Two-phase signing: collect the other-chain signatures first, then build the final transaction, then collect the Cardano witnesses (R4) |
+| Every `smart_account` action needs at least one **Cardano key** signing the body | Every organization has at least one Cardano signer, who sees the whole transaction (fees, change, extra outputs) |
+| The account's only parameter is a **seed UTxO** spent at creation | One address per account, fixed for its life; signers, threshold and spend rules change through the settings NFT without moving funds |
+| Approvals sign the **exact UTxOs and outputs** (`spendDigest`) | A pending spend reserves its UTxOs; if one is spent elsewhere, or the settings change, its approvals are void (R4) |
+| Approved outputs may carry **datums** | Payroll UTxOs and DEX orders are ordinary approved outputs of a treasury spend |
+| External signatures travel in the `Execute` **redeemer**, and redeemers are covered by the body's `script_data_hash` | Two-phase signing: collect the external signatures first, then build the final transaction, then collect the Cardano witnesses (R4) |
 | Every output must carry **min-ADA** (≈1–2 ADA), and fees and collateral are paid in ADA | A stablecoin-only treasury still keeps a small ADA buffer; the proposer's wallet pays fees and collateral |
-| All claims on one distribution UTxO **spend the same UTxO** | Roughly one claim per block per drop; fine for payroll, a bottleneck for large reward drops → batched claims (P1), sharding (P2) |
+| All claims on one payroll UTxO **spend the same UTxO** | Roughly one claim per block per period; fine for payroll; large reward drops are split into shards (`shard`) |
 | Transactions are capped in size and execution units | Signer counts and proof sizes are measured, not guessed |
 | DEXs and lending protocols don't exist on the devnet | DeFi is tested on preprod only, with small amounts (Q2) |
 | **No verified off-ramp for USDCx or other Cardano native tokens** (audit, G-001); USDCx is 65.8% of Cardano's stablecoins | An employee paid in a stablecoin may not be able to cash out. The salary asset is chosen per employee, so anyone who needs fiat can be paid in ADA (which Kraken and Banxa off-ramp); claim-and-swap to ADA is P1. The pitch states the risk instead of hiding it |
@@ -138,15 +138,14 @@ The project was generated with `cardano-init --contracts-library` (Aiken + MeshJ
 
 | Khoom feature | From ContractsLibrary | Our own code (new) |
 |---|---|---|
-| Treasury | **Smart wallet**: wallet NFT, base floor, delegated withdraw-0 scripts that must approve every spend | — |
-| Cross-chain M-of-N | Smart-wallet withdrawal helpers (`smart_wallet/withdrawal`: `own_withdrawal_data`, …) | **`khoom_signers`** withdraw-0 script, plugged into the wallet's `spenders`: M-of-N over Cardano key hashes, Ethereum and Bitcoin secp256k1 keys |
-| Base floor config | **Settings** (the smart wallet reads its floor members and threshold from it, updatable without a redeploy) | Admin UI |
-| Payroll and rewards | **Linear vesting** maths: `vesting/linear.vested_quantity(total, start, end, now)` | **`distribution`** validator: one UTxO per drop, Merkle Patricia Forestry root of `recipient → (total, claimed)`, schedule from the datum |
-| DeFi | — | Minswap order built as a treasury spend |
+| Treasury | **Smart wallet design**: a settings NFT minted once from a seed UTxO, spend rules as withdraw-0 scripts with their configuration (`spenders` map); its checks `keys_unique`, `withdrawals_invoked`, `withdrawals_stay_registered` | **`smart_account`**: M-of-N over Cardano, Bitcoin, Ethereum, secp256k1, Schnorr and Ed25519 keys in the settings; funds in any UTxOs at the address; settings changes that move no funds. A fork of the design, recorded in Q11 |
+| Spend rules | `withdraw_zero.accept_registration` | `unlock_after`, `spend_limit` |
+| Payroll and rewards | — | **`payroll`** validator: one UTxO per period, Merkle Patricia Forestry root of `beneficiary address → amount`, claims from `claim_after` |
+| DeFi | — | Minswap order as an approved output of a treasury spend |
 
 Every validator we write has its own unit tests (`aiken check`) and devnet end-to-end tests (`just test`). Validators are deployed on **preprod**; script addresses and policy IDs are listed in the README.
 
-**One validator for payroll and rewards.** A salary is a vesting schedule that unlocks all at once on payday (`start = end`); a reward is a linear schedule (`start < end`). Both are a list of `recipient → amount` committed as one Merkle root, so `distribution` serves both and the cost of funding never depends on how many people are paid.
+**One validator for payroll and rewards.** A month of salaries is a list of `beneficiary → amount` claimable from payday; a reward drop is the same list with its own claim date, and vesting is a series of them, one UTxO per unlock date (`monthlySchedule`). Each is committed as one Merkle root, so `payroll` serves both and the cost of funding never depends on how many people are paid.
 
 ## 8. User stories
 
@@ -164,12 +163,12 @@ Every validator we write has its own unit tests (`aiken check`) and devnet end-t
 9. As an admin, I want to prepay several months in that same transaction, so that payroll keeps running when I forget, and I pay a lower Khoom fee.
 10. As an employee, I want to connect my wallet and claim my salary on payday, so that I get paid without anyone else acting.
 11. As an employee, I want to see what I have claimed and what is still claimable, so that I can check I was paid correctly.
-12. As an admin, I want to take back the salaries nobody claimed after a deadline, so that funds are never stuck.
+12. As an admin, I want to take back the salaries nobody claimed, so that funds are never stuck.
 
 **Rewards (Admin, Recipient)**
 13. As an admin, I want to upload a CSV of addresses and amounts, of any size, with a vesting period, so that I can reward a whole community snapshot in one transaction.
-14. As a reward recipient, I want to see my rewards and claim the part that has vested, as often as I like, so that I receive them over time as promised.
-15. As an admin, I want to recover rewards nobody claimed after the recovery date.
+14. As a reward recipient, I want to see my rewards and claim each part as it unlocks, so that I receive them over time as promised.
+15. As an admin, I want to recover rewards nobody claimed.
 
 **DeFi (Admin, Signer)**
 16. As an admin, I want to propose a swap (e.g. ADA → stablecoin) from the treasury, so that we can manage our exposure without moving funds to a personal wallet.
@@ -185,7 +184,7 @@ All of P0 must work on preprod for the demo. **P0 scope is deliberately thin in 
 
 1. `POST /api/auth/challenge {chain, address}`: the backend stores a challenge (domain, nonce, expiry 5 minutes) and returns the message to sign.
 2. The wallet signs it: CIP-30 `signData` (CIP-8) for Cardano wallets (Eternl, Lace), `personal_sign` (EIP-191) for Ethereum wallets (MetaMask).
-3. `POST /api/auth/verify {challengeId, signature}`: the backend checks the signature (Cardano: Mesh `checkSignature`; Ethereum: viem `verifyMessage`, plus `recoverPublicKey` to store the secp256k1 public key `khoom_signers` needs), marks the challenge used, and creates the user and the wallet if they are new.
+3. `POST /api/auth/verify {challengeId, signature}`: the backend checks the signature (Cardano: Mesh `checkSignature`; Ethereum: viem `verifyMessage`, plus `recoverPublicKey` to store the secp256k1 public key the smart account needs), marks the challenge used, and creates the user and the wallet if they are new.
 4. The session is a random token in an `httpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
 
 A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary) by signing in with the second wallet while logged in.
@@ -196,7 +195,7 @@ A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary
 
 **R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin. Members join by **wallet invitation**:
 
-1. The admin invites a wallet address with a role (`signer` or `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum address.
+1. The admin invites a wallet address with a role (`signer` or `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum or Bitcoin address.
 2. Khoom gives a share link (`/invite/<id>`) the admin sends over chat; we don't collect emails.
 3. The invitee connects that wallet and signs in (R1); their pending invites are shown and they accept or decline. **Signers accept by signing the invite text** (CIP-8 or `personal_sign`): that proves they control the key before it goes into the M-of-N, so a typo can never lock the treasury. For Ethereum signers, the public key needed on-chain is recovered from that signature.
 4. Only accepted members count: signers in the treasury (R3), employees in payroll (R6). Reward recipients (R7) need no invite: they connect and claim.
@@ -205,126 +204,147 @@ A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary
 - [ ] An invite for key A cannot be accepted by key B; an accepted or declined invite cannot be reused.
 - [ ] Once the treasury exists, adding or removing a signer is a treasury proposal that needs M current signers (R4); the member is active only after it confirms.
 
-**R3. Treasury creation.** When enough signers have accepted (at least one with a Cardano wallet), the admin chooses the threshold M. Khoom creates, in one transaction, a Settings instance holding the base floor (the Cardano signers, threshold 1) and a smart wallet (`walletMintParts`) whose `spenders` map registers `khoom_signers` with all signers and M. It then shows the treasury address and balance.
+**R3. Treasury creation.** When enough signers have accepted (at least one with a Cardano wallet), the admin chooses the threshold M. The treasury is a **`smart_account`** ([spec](../spec/smart-account.md)), whatever the signers' chains: an all-Cardano treasury is simply one whose signers are all Cardano keys. Khoom creates it in one transaction (`smartAccountCreate`): it spends a seed UTxO of the admin's wallet and mints the settings NFT, whose datum holds the signers (Cardano key hashes, Bitcoin and Ethereum public keys), M and the spend rules (none by default). The account's stake credential is registered too, because every spend uses a withdrawal from it. Khoom then shows the treasury address and balance.
 - [ ] Given 3 accepted signers (2 Cardano, 1 Ethereum) and M = 2, when the creation transaction confirms, then the treasury address is shown.
-- [ ] M must satisfy `0 < M ≤ accepted signers`, and at least one signer is a Cardano wallet.
-- [ ] Funding goes through a **deposit** (`walletDepositParts`), never a plain send: only the NFT-bearing UTxO is the wallet, so assets sent straight to the address would not be part of it. The UI offers a "Fund treasury" action instead of just showing the address.
+- [ ] M must satisfy `1 ≤ M ≤ accepted signers`, no key appears twice, and at least one signer is a Cardano wallet.
+- [ ] Funding is a **plain payment** to the treasury address, from any wallet and in any number of UTxOs: every UTxO at the address is part of the treasury. The UI offers a "Fund treasury" action next to the address.
 
-**R4. Proposals and co-signing.** Any treasury spend (payment, payroll funding, reward drop, swap, signer change) becomes a *pending transaction*, signed in two phases:
+**R4. Proposals and co-signing.** Any treasury spend (payment, payroll funding, reward drop, swap) and any settings change (signers, threshold, spend rules) becomes a *pending transaction*, signed in two phases. **The backend builds every transaction and submits it; the frontend only connects the wallet and signs** (§10).
 
-1. **Intent.** The proposer describes the spend (outputs, amounts, validity window). `@khoom/off-chain` derives the **intent message** that `khoom_signers` will rebuild on-chain from the transaction (spent wallet UTxO, outputs, validity), and the backend stores it.
-2. **Other-chain approvals.** Ethereum signers sign the intent message with `personal_sign`; the backend checks each signature and stores it.
-3. **Final transaction.** When the approvals plus the Cardano signers expected to sign reach M, the proposer's browser builds the final unsigned transaction (`walletSpendParts` + Mesh `TxBuilder`, with the other-chain signatures in the `khoom_signers` redeemer and the Cardano signers as required signers), signs its own part (`wallet.signTx(tx, true)`) and posts it. The proposer's wallet pays the fee and the collateral.
-4. **Cardano witnesses.** The other Cardano signers sign that exact transaction with `signTx(tx, true)`. The backend verifies each witness, merges them (`addVKeyWitnessSetToTransaction` from `@meshsdk/core-cst`) and submits.
+1. **Intent.** The proposer describes the spend (outputs, amounts) through the API. The backend picks the treasury UTxOs to spend, computes `spendDigest(h, utxos, outputs)` with `@khoom/off-chain` and stores it. Those UTxOs are now reserved.
+2. **External approvals.** Ethereum and Bitcoin signers sign the digest (`hex(digest)`, 64 uppercase hex characters) with `personal_sign` or the Bitcoin wallet's `signMessage`; the backend checks each signature, normalises it and stores it.
+3. **Final transaction.** When the external approvals plus the Cardano signers expected to sign reach M, the proposer asks the backend for the final transaction, sending its wallet's change address, UTxOs and collateral (CIP-30 `getChangeAddress`, `getUtxos`, `getCollateral`). The backend builds it with `smartAccountExecute` (the settings UTxO as a reference input, the `Execute` withdrawal carrying the external signatures, a withdrawal for each spend rule, the Cardano signers as required signers), stores it and returns the unsigned CBOR. The proposer's wallet pays the fee and the collateral.
+4. **Cardano witnesses.** Each Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness, merges them (`addVKeyWitnessSetToTransaction` from `@meshsdk/core-cst`) and, at the threshold, submits.
+
+A settings change follows the same flow over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the **current** settings; it moves no funds.
 
 - [ ] Signers see pending transactions with a human-readable summary (outputs, amounts, purpose).
 - [ ] With M = 2 and signers {Cardano A, Ethereum B}, a spend approved by B (phase 2) and A (phases 3–4) is submitted and confirmed.
-- [ ] Fewer than M valid approvals, an approval over a different intent, or a key that isn't a signer: the transaction is rejected by `khoom_signers` and refused by the backend before submission.
-- [ ] If an input is spent elsewhere or the validity window passes, the transaction becomes `expired` and accepts no more signatures.
-- [ ] **One active spend at a time:** the treasury is a single UTxO, so every spend consumes it. Khoom blocks a new proposal while one is collecting signatures. Several payouts that belong together go in one transaction.
+- [ ] Fewer than M valid approvals, no Cardano signature, an approval over a different digest, or a key that isn't a signer: the transaction is rejected by `smart_account` and refused by the backend before submission.
+- [ ] If a reserved UTxO is spent elsewhere, or a settings change confirms, the pending transaction becomes `expired` and accepts no more signatures.
+- [ ] **Spends in parallel:** several spends can be pending at once when they spend different UTxOs; a proposal that needs a UTxO reserved by another is refused. One spend can consume as many treasury UTxOs as it needs.
 
-**R5. `khoom_signers` script.** A withdraw-0 script registered in the smart wallet's `spenders`. Its data holds the signer set (Cardano key hashes, Ethereum secp256k1 public keys) and M. It approves a spend when at least M distinct signers approved: Cardano keys through the transaction's required signers, Ethereum keys through ECDSA secp256k1 signatures (`verify_ecdsa_secp256k1_signature` on the EIP-191 hash of the intent message) in its redeemer.
-- [ ] M distinct valid approvals pass; M − 1 fail; the same signer counted twice fails; a signature over another intent fails.
-- [ ] Changing the signer set or M goes through the smart wallet's `UpdatePermissions` and needs M approvals.
-- [ ] Unit tests for every case above, and a devnet end-to-end test of a spend approved by a Cardano and an Ethereum key.
+**R5. `smart_account` validator** ([spec](../spec/smart-account.md)). Parameterised by a seed UTxO; signers, M and spend rules live in the datum of a settings NFT at the account address. A spend is approved when at least M distinct signers of the current settings approved and at least one of them is a Cardano key in the transaction's required signers; external keys approve through signatures over `spendDigest` in the `Execute` redeemer (Bitcoin BIP-137, Ethereum EIP-191, secp256k1, Schnorr, Ed25519). Every spend runs the account's spend rules.
+- [ ] M distinct valid approvals pass; M − 1 fail; the same signer counted twice fails; a signature over another digest or another account fails; a spend with no Cardano signer fails.
+- [ ] A settings change needs M approvals of the current settings, keeps the NFT at the address and moves no funds.
+- [ ] Unit tests for every case above, and a devnet end-to-end test of a spend approved by Cardano, Bitcoin and Ethereum keys (done in #6).
 
-**R6. Payroll (validator `distribution`, unlock on payday).** One treasury transaction funds **all salaries**: for each month it creates one `distribution` UTxO holding the month's total, whose datum has the MPF root of `employee key hash → (amount, claimed = 0)`, the payday (`start = end`) and a recovery deadline. Several months can be funded in the same transaction.
-- [ ] An employee claims exactly their amount on or after payday, must sign the claim, and can claim only once (`claimed` reaches the amount).
-- [ ] A wrong amount, a wrong proof, a claim before payday or a missing signature fails.
-- [ ] After the deadline, only the treasury can take back the remainder.
+**R6. Payroll (validator `payroll`, claimable from payday).** One treasury transaction funds **all salaries**: for each month it creates one `payroll` UTxO ([spec](../spec/payroll.md)) holding the month's total, whose datum has the MPF root of `employee address → amount`, `claim_after` = payday and the treasury as `owner`. Several months can be funded in the same transaction (`monthlySchedule`).
+- [ ] An employee claims exactly their amount, to their own address, on or after payday, and only once (the leaf is deleted). The employee's wallet pays the fee: Khoom runs no relayer.
+- [ ] A wrong amount, a wrong proof, a payout to another address or a claim before payday fails.
+- [ ] The treasury (M-of-N) can take back what is unclaimed at any time.
 - [ ] Payroll works with ADA and with a stablecoin test token; funding 12 months for 20 employees is one transaction.
 
-**R7. Rewards (validator `distribution`, linear vesting).** From a CSV (`address,amount`) of any size, Khoom computes the MPF root off-chain and locks the whole drop in **one** `distribution` UTxO with a linear schedule (`start < end`) and a recovery time. The backend keeps the trie and serves each recipient their proof.
-- [ ] A recipient claims `vested_quantity(total, start, end, now) − claimed`, as many times as they like; the leaf's `claimed` is updated.
-- [ ] Nothing is claimable before `start`; everything after `end`; after the recovery time the treasury recovers the rest.
+**R7. Rewards (validator `payroll`, one UTxO per unlock date).** From a CSV (`address,amount`) of any size, Khoom computes the MPF root off-chain and locks the whole drop in **one** `payroll` UTxO with its claim date, or in a few shards (`shard`) for very large drops. Vesting is a series of drops, one per unlock date. The backend keeps the trie and builds each recipient's claim.
+- [ ] A recipient claims their amount of each unlocked drop, once; nothing is claimable before `claim_after`.
+- [ ] The treasury can recover what is unclaimed.
 - [ ] Funding a drop is one transaction whether the CSV has 10 or 1,000,000 rows (measured with a large generated CSV).
 
 **R8. DeFi: swap.** An admin proposes an ADA ↔ token swap on Minswap (preprod), paid from the treasury through R4. Swaps and aggregators already exist on Cardano; what is new is that the swap is approved by the multisig and never leaves the treasury. We present it as a treasury feature, not as DeFi innovation.
-- [ ] The proposal shows the expected output and slippage, and the swap settles to the treasury.
+- [ ] The proposal shows the expected output and slippage. The order is an approved output carrying Minswap's datum, and its result is paid to the treasury address, where it is part of the treasury with no further step.
 - [ ] If Minswap is not usable on preprod, this falls back to the first preprod DEX that works (Q2).
 
 **R9. Hackathon delivery.**
 - [ ] `just build` and `just test` pass, devnet end-to-end tests included; CI runs them on every PR.
-- [ ] `just frontend` runs the dApp against preprod using only values from `.env.example`.
+- [ ] `just frontend` runs the dApp against preprod using only values from `.env.example`. Since the backend builds every transaction, that one command also applies migrations to an embedded database (PGlite) and runs the backend: no Docker needed (decided 10 Dec, see §10.1).
 - [ ] README: team, overview, preprod script addresses and policy IDs.
 
 ### P1 — if time allows, in this order
 
-1. **Bitcoin signers**: `khoom_signers` accepts Bitcoin keys (Bitcoin signed-message hash), with sign-in and approvals through a Bitcoin wallet (Xverse, Unisat).
-2. **Batched claims**: a relayer collects many reward claims into one transaction, so large drops aren't limited to one claim per block.
-3. **Sponsored claims**: a Khoom wallet pays fee and collateral, so employees paid in stablecoins need no ADA. It would be the only key on the server side: a deliberate exception to "the backend never holds keys", limited to fees and collateral.
-4. **Public drop page**: a read-only page per reward drop with total, schedule, Merkle root, amount claimed so far and links to every claim transaction, so anyone can check the accounting.
-5. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
-6. **Claim to ADA**: a claim that swaps the stablecoin salary to ADA on Minswap in the same transaction, for employees who need an off-ramp (§6.2).
-7. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
-8. **Spending limit**: another delegated script on the smart wallet that caps spends per period, so small payments need fewer approvals.
-9. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
+1. **Bitcoin signers in the app**: sign-in and approvals through a Bitcoin wallet (Xverse, Unisat). `smart_account` already accepts Bitcoin keys.
+2. **Public drop page**: a read-only page per reward drop with total, schedule, Merkle root, amount claimed so far and links to every claim transaction, so anyone can check the accounting.
+3. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
+4. **Claim to ADA**: a claim that swaps the stablecoin salary to ADA on Minswap in the same transaction, for employees who need an off-ramp (§6.2).
+5. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
+6. **Spend rules in the app**: set `spend_limit` or `unlock_after` on the treasury from the UI. The rules exist on-chain (#6); a per-period cap would be a new rule.
+7. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
 
 ### P2 — future, but the design must not block it
 
 - **Yield on prepaid payroll**: lend the months not yet due through a term-lending protocol, with the payout guaranteed at maturity.
-- **Distribution sharding**: split a drop into k UTxOs to remove claim contention for very large communities.
-- **More signer types**: passkeys (secp256r1) and Solana keys (ed25519) in `khoom_signers`.
+- **Relayed and sponsored claims**: not planned (decided 10 Dec: each beneficiary claims and pays the fee). `payroll` allows them, so the design doesn't block them.
+- **More signer types**: passkeys (secp256r1) in `smart_account` (Ed25519 keys, e.g. Solana, are already accepted).
 - **Transactions proposed by agents**: an MCP server that drafts transactions into the pending queue for humans to sign.
 
 ## 10. Architecture
 
 ```
 frontend/  Next.js, Cardano + Ethereum wallets  ──┐
-backend/   Fastify + Postgres                    ─┼─► @khoom/model    (API schemas, TypeBox)
+backend/   Fastify + PGlite/Postgres             ─┼─► @khoom/model    (API schemas, TypeBox)
                                                   └─► @khoom/off-chain (MeshJS tx builders)
-on-chain/  Aiken: khoom_signers, distribution (+ ContractsLibrary smart wallet, Settings, vesting maths)
+on-chain/  Aiken: smart_account, spend rules, payroll (+ ContractsLibrary smart-wallet checks)
 devnet/    Yaci DevKit, end-to-end tests
 ```
 
-- Transactions are built by `@khoom/off-chain`, the same code in the browser and on the server.
+- **Transactions are built and submitted by the backend only**, with `@khoom/off-chain`. The frontend sends what the user wants plus its wallet's address, UTxOs and collateral, receives unsigned CBOR, signs it with CIP-30 `signTx(cbor, true)` and returns the witness set. Submitting from the server means every transaction, its signers and its submitter are recorded.
 - Libraries per job:
-  - **ContractsLibrary**: `@contracts-library/meshjs` for smart wallet and Settings transactions (`wallet*Parts`, Settings parts); `contracts-library-aiken` imported by our validators (withdrawal helpers, `vested_quantity`).
+  - **ContractsLibrary**: `contracts-library-aiken` imported by our validators (smart-wallet checks, withdraw-zero registration); `@contracts-library/meshjs` for the gift card's Settings until the gift card is removed.
   - **Mesh SDK**: `TxBuilder` (inputs, fee, collateral, `requiredSignerHash`), CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8, `addVKeyWitnessSetToTransaction` to merge witnesses.
-  - **Merkle Patricia Forestry** (`aiken-lang/merkle-patricia-forestry` on-chain, its JS package off-chain) for distribution roots and proofs.
-  - **Ethereum**: an EIP-1193 provider (MetaMask) for `personal_sign`; **viem** to verify signatures and recover the public key.
-- The backend never holds keys. It stores intents, other-chain signatures, unsigned transactions and witnesses, keeps distribution tries and serves proofs, and submits once the threshold is met.
+  - **Merkle Patricia Forestry** (`aiken-lang/merkle-patricia-forestry` on-chain, its JS package off-chain) for payroll roots and proofs.
+  - **Ethereum and Bitcoin**: an EIP-1193 provider (MetaMask) for `personal_sign`, a Bitcoin wallet for `signMessage`; `@khoom/off-chain` (`@noble/curves`) verifies and normalises approvals; **viem** verifies sign-in (R1).
+- The backend never holds keys. It builds transactions, stores digests, external signatures, unsigned transactions and witnesses, keeps payroll tries and builds claims, and submits once the threshold is met.
 - Chain access goes through a Blockfrost-compatible provider (Demeter on preprod, Yaci locally).
 
 ### 10.1 Data model
 
-Postgres via Drizzle (`backend/src/db/schema.ts`). The chain is the source of truth for funds and signer sets; the database is what the app needs to drive flows, and a cache that can be rebuilt from the chain.
+**PostgreSQL** via Drizzle (`backend/src/db/schema.ts`). By default it runs as **PGlite**, Postgres compiled to WebAssembly inside the backend process: in development, tests, CI and `just frontend`, with data in `backend/.data/` (gitignored) or in memory for tests. Setting `DATABASE_URL` switches to a regular Postgres server with the same schema and migrations. **The team's shared staging and the public demo use a Postgres on our Coolify server** (decided 10 Dec), so the three of us can test multisig flows on preprod against one backend; its connection string lives only in the deployed backend's environment and in our local `backend/.env`, never in git. Judges never need it: `just frontend` runs on PGlite. PGlite allows one process at a time, which is enough for one backend. Postgres was chosen over a document store because the data is relational and the payroll history must be append-only, which the database enforces with triggers. Amounts are `numeric` (no floating point); free-form data (intents, settings) is `jsonb`.
+
+The chain is the source of truth for funds and signer sets; the database is what the app needs to drive flows, plus the payroll history, which the chain alone cannot give back (it keeps only the current root).
+
+**Smart account and payroll: [`spec/payroll-backend.sql`](../spec/payroll-backend.sql)** (decided 10 Dec), ported to Drizzle as it is. [`spec/payroll-backend.md`](../spec/payroll-backend.md) says what each table holds and what the backend checks.
 
 ```
-users                 id, created_at
-user_wallets          user_id, chain (cardano | evm | btc), key (Cardano pkh | secp256k1 pubkey), address
-auth_challenges       id, chain, address, nonce, message, expires_at, used_at
-sessions              id, user_id, token_hash, expires_at
-
-organizations         id, name, created_by
-memberships           org_id, user_id, display_name, twitter, discord,
-                      is_admin    (manages the app: members, proposals)
-                      is_signer   (in the on-chain M-of-N)
-                      is_employee + salary_amount, salary_asset, payout_address (Cardano only)
-invitations           org_id, chain, key, roles, salary fields, status, acceptance_signature
-
-treasuries            org_id, wallet_nft, address, settings_ref, khoom_signers_hash, threshold_m, current_utxo
-proposals             org_id, kind (payment | payroll | reward_drop | swap | signers_change),
-                      intent (json), intent_hash, tx_cbor, tx_hash, status, valid_until
-approvals             proposal_id, user_id, kind (evm_sig | btc_sig | cardano_witness), signature
-
-distributions         org_id, kind (payroll | reward), asset, total, start, end, recovery_at,
-                      root_initial, root_current, utxo_current, funding_proposal_id
-distribution_entries  distribution_id, recipient_pkh, membership_id (null for reward recipients), amount, claimed
-claims                entry_id, amount, tx_hash, root_before, root_after, status (submitted | confirmed | failed)
+members                 team registry: name, role, signer_type, signer_key, payout_address
+accounts                smart accounts: seed, mirrored settings, script hash, address
+account_members         member ↔ account, with the signer index in the current settings
+approvals               external signatures for a pending spend: digest, intent, signer index
+payrolls                one row per payroll UTxO: owner, asset, claim_after, roots, live UTxO
+payroll_leaves          APPEND-ONLY: the leaves at creation
+payroll_events          APPEND-ONLY: created, claimed, reclaimed
+payroll_removed_leaves  APPEND-ONLY: every leaf removed by a claim
 ```
+
+**Transactions**, a log of every transaction the backend builds and submits (decided 10 Dec, Q13), next to that schema:
+
+```
+transactions            id, org_id, account_id, kind (account_create | spend | settings_change | payroll_funding |
+                        reward_funding | swap | claim | reclaim), status (awaiting_signatures | submitted |
+                        confirmed | failed | expired), digest, intent (jsonb: utxos + outputs),
+                        unsigned_cbor, tx_hash, proposed_by, submitted_by,
+                        created_at, submitted_at, confirmed_at, error
+transaction_signatures  transaction_id, user_id, member_id, kind (external | cardano_witness), signature, created_at
+reserved_utxos          utxo (primary key), transaction_id
+```
+
+`approvals` stays the working set of external signatures for a pending digest, with a `transaction_id`; `transaction_signatures` keeps every signature, external and Cardano, after submission too. `payroll_events` rows of transactions the backend submitted point to them through `tx_hash`; claims submitted elsewhere have no row in `transactions`.
+
+**Sign-in and organizations**, which that schema does not cover (R1, R2):
+
+```
+users                   id, created_at
+user_wallets            user_id, chain (cardano | bitcoin | ethereum | …), key, address
+auth_challenges         id, chain, address, nonce, message, expires_at, used_at
+sessions                id, user_id, token_hash, expires_at
+organizations           id, name, created_by
+invitations             org_id, chain, key, roles, salary fields, status, acceptance_signature
+```
+
+`members` and `accounts` get an `org_id`, and a member links to the user who accepted the invitation (`user_id`), with `is_admin`, `is_signer`, `is_employee` and the salary fields.
 
 - **No "projects"**: an organization is the only grouping.
 - **Admin ≠ signer.** They usually coincide, but an admin who doesn't sign, or an outside signer who doesn't run the app, are both valid.
-- **Payroll snapshots.** A payroll run copies each selected employee's key and amount into `distribution_entries`; later salary changes don't touch funded months.
+- **The signer set is a snapshot.** `accounts.settings` mirrors the settings NFT datum and changes only after an approved settings change confirms; `is_signer` is what the admin wants. A mismatch is shown as "pending signer change".
+- **Payroll snapshots.** A payroll run copies each selected employee's address and amount into `payroll_leaves`; later salary changes don't touch funded months.
+- **One table for every transaction.** A treasury spend collects M signatures; a claim has one. Status, signers, proposer, submitter and timestamps live in `transactions` and `transaction_signatures`, so the history of everything Khoom put on chain is in one place.
+- **Reserved UTxOs, enforced by the database.** A pending spend inserts its UTxOs into `reserved_utxos`, whose primary key refuses a second reservation of the same UTxO (R4). The rows go when the transaction is submitted, expires or fails.
 
-**Claims and the Merkle state.** On-chain there is only the root. To build a proof, the backend needs every leaf with its current `claimed`, so the database keeps them. Rules:
+**Claims and the Merkle state.** On-chain there is only the root. To build a proof, the backend needs every leaf still in the trie, so it keeps the append-only log ([spec/payroll-backend.md](../spec/payroll-backend.md) §2–4). Rules:
 
-1. **Claims are built by the backend** (`@khoom/off-chain`), signed in the employee's wallet, and submitted by the backend.
-2. **Submitted is not confirmed.** A claim is stored as `submitted` with its `root_after`. Before building the next proof, the backend compares `root_current` with the root in the on-chain datum of `utxo_current`: if they match, pending claims become `confirmed`; if not, they become `failed` and the state is recomputed. No chain listener is needed for the demo.
-3. **One claim in flight per distribution.** Two claims spending the same UTxO can't both succeed, so the backend locks a distribution while a claim is in flight; the next one waits a few seconds or gets "retry".
-4. **Rebuildable.** Every claim transaction carries its leaf in the redeemer, so the whole state can be replayed from the chain if the database is lost.
-5. **Employees need ADA**, even when paid in a stablecoin: about 0.3–0.5 ADA in fees and about 5 ADA as collateral, from their own wallet. Onboarding says so. Sponsored claims are P1.
+1. **Claims are built by the backend** (`payrollClaim`), signed in the beneficiary's wallet, and submitted by the backend. The beneficiary's wallet pays the fee and the collateral: Khoom runs no relayer (decided 10 Dec).
+2. **Submitted is not confirmed.** A claim is appended to `payroll_events` only once it is on chain. The backend follows the live payroll UTxOs, so it also sees claims submitted elsewhere.
+3. **One claim in flight per payroll UTxO.** Two claims spending the same UTxO can't both succeed, so the next one waits a few seconds or gets "retry". Large drops are split into shards.
+4. **Rebuildable.** Every claim carries its leaves in the redeemer, so the history can be replayed from the chain if the database is lost; the owner can also reclaim and recreate a period.
+5. **Beneficiaries need ADA**, even when paid in a stablecoin: about 0.3–0.5 ADA in fees, about 5 ADA as collateral, and the min-ADA of a token payout output, from their own wallet. Onboarding says so.
 
 ## 11. Business model
 
@@ -336,7 +356,7 @@ claims                entry_id, amount, tx_hash, root_before, root_after, status
 - Reward drops: a flat fee per drop, whatever its size (hypothesis: USD 20).
 - Later: a share of the yield on prepaid payroll (P2) and fees on DeFi routing.
 
-The fee output is added by our transaction builder; it is not enforced on-chain. Enforcing it in `distribution` is possible but would make Khoom's contracts unusable without Khoom, which goes against the spirit of reusable contracts.
+The fee output is added by our transaction builder; it is not enforced on-chain. Enforcing it in `payroll` is possible but would make Khoom's contracts unusable without Khoom, which goes against the spirit of reusable contracts.
 
 ## 12. Success metrics
 
@@ -355,16 +375,17 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 |---|---|---|---|
 | Q1 | Frontend ownership: Lorenzo Marcolli (confirmed 10 Dec). | Lorenzo | Resolved |
 | Q2 | Which DEX is usable on preprod today (Minswap V2? SDK?), and are Liqwid / Fluid / Strike on preprod? | Engineering (Raul) | Yes for R8 |
-| Q3 | Smart wallet `admin`: one key (the creator) or a script credential? It's a validator parameter, fixed for the wallet's life. | Engineering (Lorenzo) | Yes for R3 |
-| Q4 | Merkle Patricia Forestry vs a plain Merkle tree with a claimed bitmap for `distribution`? MPF is the current proposal (it supports updating `claimed`). | Engineering (Raul) | Yes for R6–R7 |
+| Q3 | ~~Smart wallet `admin`: one key (the creator) or a script credential?~~ **Moot (10 Dec):** `smart_account` has no admin; its only parameter is a seed UTxO (Q11). | Engineering (Lorenzo) | Closed |
+| Q4 | ~~Merkle Patricia Forestry vs a plain Merkle tree?~~ **Decided (10 Dec):** MPF, in `payroll` (Q12). | Engineering (Raul) | Closed |
 | Q5 | Which stablecoin on preprod for the demo: a USDCx or USDM test token if one exists, otherwise our own test token, named as such in the UI? | Engineering | No |
 | Q6 | Pricing numbers in §11 | Team | No |
 | Q7 | Eligibility: has any team member already won a prize in a Cardano-based hackathon? | Team | **Yes** |
-| Q8 | `walletSpendParts` takes a single payout address with no datum. Can we add our own outputs (distribution UTxOs with datum, Minswap order) to the same transaction, or does the smart wallet validator forbid them? | Engineering (Lorenzo) | Yes for R6–R8 |
+| Q8 | ~~Can a treasury spend add our own outputs (payroll UTxOs with datum, Minswap order), and where does a swap's output land?~~ **Answered (10 Dec):** `smart_account` approves any outputs, datums included, and every UTxO at its address is part of the treasury, so a swap's output needs no further step (Q11). | Engineering (Lorenzo) | Closed |
 | Q9 | Hardware wallets (Ledger via Eternl/Lace) have limited CIP-8 `signData` support. Fallback for signers who can't sign a message: accept by signing a zero-value transaction? | Engineering | No |
-| Q10 | Exact encoding of the intent message that Ethereum signers sign and `khoom_signers` rebuilds (which fields, order, hashing). | Engineering (Raul) | Yes for R4–R5 |
-| Q11 | Treasury: the library smart wallet + `khoom_signers`, or `smart_account` ([spec](../spec/smart-account.md)), which follows the smart wallet's settings-NFT design but keeps funds in any UTxOs at its address (no single-UTxO bottleneck, deposits are plain payments, outputs with datums for DeFi; answers Q8 and Q10)? It is a fork of the smart wallet's design, so it needs an entry here (AGENTS.md rule 5). | Team | Yes for R3–R5 |
-| Q12 | Payroll: `payroll` ([spec](../spec/payroll.md), MPF root, batch claims by a relayer, owner reclaims at any time) vs `distribution` as in R6–R7 (employee key hash, employee signs, recovery after a deadline, linear vesting). Which rules do we keep? | Team | Yes for R6–R7 |
+| Q10 | ~~Exact encoding of the intent message that external signers sign.~~ **Answered (10 Dec):** `spendDigest`, specified in [spec/smart-account.md](../spec/smart-account.md) and tested against the same vectors on- and off-chain. | Engineering (Raul) | Closed |
+| Q11 | ~~Treasury: the library smart wallet + `khoom_signers`, or `smart_account`?~~ **Decided (10 Dec): `smart_account`** ([spec](../spec/smart-account.md)). It follows the smart wallet's settings-NFT design but keeps funds in any UTxOs at its address: one spend can consume many UTxOs, deposits are plain payments, approved outputs can carry datums for DeFi. This entry records the fork of the smart wallet's design (AGENTS.md rule 5). | Team | Closed |
+| Q12 | ~~Payroll: `payroll` or `distribution`?~~ **Decided (10 Dec): `payroll`** ([spec](../spec/payroll.md)) for salaries and rewards, with the backend schema of [spec/payroll-backend.sql](../spec/payroll-backend.sql). No relayer: each beneficiary claims and pays the fee. Vesting is one UTxO per unlock date. | Team | Closed |
+| Q13 | ~~Do we add a `transactions` table that logs every transaction the backend builds and submits?~~ **Decided (10 Dec): yes**, with `transaction_signatures` and `reserved_utxos`, next to the schema of `spec/payroll-backend.sql` (§10.1). | Engineering (Alberto, Raul) | Closed |
 
 ## 14. Timeline
 
@@ -372,8 +393,8 @@ All times UTC. Feature freeze leaves the last 6 hours for deployment, the README
 
 | When | Milestone |
 |---|---|
-| 10 Dec, evening | PRD agreed; specs of `khoom_signers`, `distribution` and the co-signing flow in `spec/`; kickoff form sent (by 23:59) |
-| 11 Dec | `khoom_signers` and `distribution` + tests; off-chain builders for treasury, payroll, rewards; backend: auth, organizations, invitations, pending transactions |
+| 10 Dec, evening | PRD agreed; specs of `smart_account`, `payroll` and the co-signing flow in `spec/` (done in #6); kickoff form sent (by 23:59) |
+| 11 Dec | Off-chain builder for the swap; backend: auth, organizations, invitations, pending transactions |
 | 12 Dec | Frontend flows for R1–R7 (Cardano + Ethereum wallets); swap (R8); first preprod deployment |
 | 13 Dec, 12:00 | **Feature freeze** |
 | 13 Dec, 12:00–18:00 | Preprod deployment, addresses in the README, final checks, submit the commit SHA |
@@ -381,4 +402,4 @@ All times UTC. Feature freeze leaves the last 6 hours for deployment, the README
 
 **Ownership:** Raul: on-chain (`khoom_signers`, `distribution`, ContractsLibrary integration). Lorenzo: frontend and off-chain builders. Alberto: backend, infrastructure, CI.
 
-**Cut order if we fall behind:** R8 down to a single hard-coded pair; Ethereum signers (R5) down to Cardano-only signers, keeping the script; R4 auto-submit replaced by a manual "submit" button.
+**Cut order if we fall behind:** R8 down to a single hard-coded pair; external signers (R4) down to Cardano-only signers, keeping the contract; R4 auto-submit replaced by a manual "submit" button.

@@ -42,5 +42,8 @@ frontend/.env*.local
 # Next.js
 frontend/.next/
 
+# Backend embedded database (PGlite)
+backend/.data/
+
 # Codex skill links (see AGENTS.md, "Cardano knowledge")
 .agents/

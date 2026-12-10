@@ -51,18 +51,39 @@ typecheck-frontend: _install
     @echo '{{BOLD + CYAN}}▶ frontend · type-checking{{NORMAL}}'
     @npm run --silent typecheck -w frontend
 
-# Run the dApp against the network in .env (preprod). Needs frontend/.env.local
-# (copy frontend/.env.example).
-frontend: build-on-chain build-off-chain
+# Run the dApp against preprod with one command: the API on :4000, on its
+# embedded database (PGlite, no Docker), and the web app on :3000. Its only
+# input is a Demeter preprod key (https://demeter.run), either in backend/.env,
+# created from backend/.env.example on the first run, or inline:
+#   DEMETER_API_KEY=<key> just frontend
+frontend: _env _install build-on-chain build-off-chain
+    #!/usr/bin/env bash
+    set -euo pipefail
+    npm run dev -w backend &
+    api=$!
+    trap 'kill "$api" 2>/dev/null || true' EXIT
     npm run dev -w frontend
 
-# Run the API. Needs backend/.env (copy backend/.env.example) and Postgres (`just db`).
+# Run the API alone. Needs backend/.env (copy backend/.env.example).
 backend: _install
     npm run dev -w backend
 
-# Start a local Postgres for the backend (Docker).
+# Optional Postgres server in Docker, for when PGlite is not enough: set DATABASE_URL
+# in backend/.env to use it. Waits until it accepts connections.
 db:
-    docker compose up -d postgres
+    docker compose up -d --wait postgres
+
+# Create the per-package env files from their examples, then require a provider key.
+_env:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -f backend/.env ] || cp backend/.env.example backend/.env
+    [ -f frontend/.env.local ] || cp frontend/.env.example frontend/.env.local
+    if [ -z "${DEMETER_API_KEY:-}" ] && ! grep -Eq '^DEMETER_API_KEY=[^[:space:]]+' backend/.env; then
+      echo "Missing provider key: set DEMETER_API_KEY (a Demeter preprod key, https://demeter.run)" >&2
+      echo "in backend/.env, or run: DEMETER_API_KEY=<key> just frontend" >&2
+      exit 1
+    fi
 
 # Hashes and addresses (blueprint/addresses.json), after a build.
 addresses: build-on-chain

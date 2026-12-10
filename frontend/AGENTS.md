@@ -15,3 +15,54 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Project conventions
+
+- Keep `app/` limited to pages, layouts and Next.js file conventions.
+- Put providers in `components/providers/`, one file per provider, composed in `index.tsx`.
+- Add shadcn components only when needed through the CLI; keep shared primitives in `components/ui/`.
+- Use Manrope from `next/font/google` and the theme tokens in `app/globals.css`.
+- Run `npm run check` from the root for shared Biome checks and Next.js ESLint.
+
+## Calling the API
+
+Everything that talks to the backend lives in `network/`; components only use the hooks of
+`hooks/api/`. One API domain (e.g. `health`) has **one file per layer**, with the same name:
+
+| File                            | Holds                                               | Example                 |
+| ------------------------------- | --------------------------------------------------- | ----------------------- |
+| `network/api/<domain>.ts`       | The HTTP calls, typed with `@khoom/model`           | `healthApi.get(signal)` |
+| `network/client.ts`             | One line per domain                                 | `client.health.get()`   |
+| `network/queries/<domain>.ts`   | Key **and** function of each query (`queryOptions`) | `queries.health.get()`  |
+| `network/queries/index.ts`      | One line per domain                                 | `queries.health`        |
+| `hooks/api/use-<domain>-api.ts` | One hook per call: `useQuery` / `useMutation`       | `useHealth()`           |
+
+Adding an endpoint never touches `network/http.ts` (fetch with timeout and cancellation) or
+`network/errors.ts` (`ApiRequestError`).
+
+1. **The contract first.** Request and response schemas live in `@khoom/model`; the API validates
+   against them. If one is missing, it is added there, not here.
+2. **`network/api/<domain>.ts`:** an object of arrow functions, the base path in a constant. Reads
+   take `signal`.
+3. **`network/queries/<domain>.ts`:** the root key outside the object (inside it TypeScript loses
+   its type), then one function per query. The key starts from the root and holds every parameter
+   that changes the answer.
+4. **`hooks/api/use-<domain>-api.ts`:** thin hooks. A mutation invalidates the root of the domains
+   it changes (`queries.health.all`), not single keys.
+
+### Rules
+
+- **No `fetch` and no hand-written `queryKey` outside `network/`**, and no response types written
+  by hand: they come from `@khoom/model`.
+- **Errors:** the network layer throws only `ApiRequestError` (`statusCode`, `code`, `message`);
+  `statusCode` is 0 when no answer arrived. The sentence shown comes from `errorMessage()` in
+  `lib/errors.ts`.
+- **Global behaviour** is set once in `components/providers/query-provider.tsx`: `staleTime` 30 s,
+  no refetch on focus, a failed mutation or background refetch raises a toast. A call whose
+  component shows the error itself opts out with `meta: { silent: true }`; on a query's first load
+  the page shows it anyway (`isError`, `error`).
+- **Retry:** queries once, and only when nothing answered or the API is temporarily down
+  (`error.transient`). Mutations never retry on their own: a treasury spend or a signature sent
+  twice is not harmless.
+- **Wallet state is not server state:** it stays in `lib/wallets/` and its context, out of the
+  query cache. On-chain reads through a Mesh provider may use `queryOptions` under their own root.

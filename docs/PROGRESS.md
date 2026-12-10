@@ -1,0 +1,217 @@
+# Khoom — Progress and milestones
+
+> **Date:** 10 Dec 2026 · **Freeze:** 13 Dec, 12:00 UTC · **Submission:** 13 Dec, 18:00 UTC
+> Companion to [`docs/PRD.md`](PRD.md): the PRD says *what* and *why*, this file says *in which order* and *who*.
+
+## How to use this file
+
+- **Milestones (M0–M8) are ordered.** A milestone starts when the ones it depends on are done. Inside a milestone, tasks run in parallel across lanes.
+- **Lanes:** `ON` on-chain (Raul) · `OFF` off-chain builders (Lorenzo) · `BE` backend (Alberto) · `FE` frontend (Lorenzo) · `OPS` infra, CI, docs (Alberto).
+- **Every task is a macro task**, deliberately coarse: expand it into a branch + PR when you pick it up, and link the PR next to it.
+- **Definition of done** for a task: code + tests, `just build` and `just test` green, PRD requirement's acceptance criteria met, spec updated in the same PR when a validator or a transaction changed.
+- **Status marks:** `[x]` done · `[~]` in progress · `[ ]` not started · `[-]` dropped (say why).
+- Keep this file current in the same PR that moves a task. Don't add new scope here: new ideas go to PRD P1/P2.
+
+**Critical path:** M1 (auth) → M2 (org + invites) → M3 (treasury creation) → M4 (co-signing) → M5 (payroll) → M7 (demo). M6 (rewards) and M8 (swap) hang off M4/M5 and are the first things to cut.
+
+---
+
+## Status at a glance
+
+| Milestone | Theme | Depends on | State |
+|---|---|---|---|
+| M0 | Foundations: validators, builders, app shells | — | `[~]` mostly done |
+| M1 | Wallet sign-in (R1) | M0 | `[~]` |
+| M2 | Organizations, members, invitations (R2) | M1 | `[ ]` |
+| M3 | Treasury creation (R3, R5) | M2 | `[ ]` |
+| M4 | Proposals and co-signing (R4) | M3 | `[ ]` |
+| M5 | Payroll (R6) | M4 | `[ ]` |
+| M6 | Rewards and vesting (R7) | M5 | `[ ]` |
+| M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
+| M8 | DeFi swap (R8) | M4 | `[ ]` |
+
+---
+
+## M0 — Foundations (done / finishing)
+
+Everything the feature milestones build on. No user-visible flow here.
+
+| # | Lane | Task | State |
+|---|---|---|---|
+| M0.1 | ON | `smart_account` validator + unit tests, all signer types | `[x]` |
+| M0.2 | ON | Spend rules `unlock_after`, `spend_limit` + tests | `[x]` |
+| M0.3 | ON | `payroll` validator (claim, reclaim, MPF proofs) + tests | `[x]` |
+| M0.4 | OFF | Builders: `smartAccountCreate` / `Execute` / `UpdateSettings`, `spendDigest`, signature helpers | `[x]` |
+| M0.5 | OFF | Builders: `payrollCreate` / `payrollClaim` / `payrollReclaim`, `buildTrie`, `monthlySchedule`, `shard` | `[x]` |
+| M0.6 | OFF/ON | Shared encodings pinned by `vectors.ts` → `test_vectors.ak` | `[x]` |
+| M0.7 | BE | Fastify app skeleton, `buildApp()`, error shape, PGlite + Drizzle, health route | `[x]` |
+| M0.8 | FE | App shell: route groups `(public)/(auth)/(private)`, shadcn primitives, API client, multichain wallet connection | `[x]` |
+| M0.9 | OPS | CI: `just build` + `just test` on every PR, docs-only PRs skip | `[x]` |
+| M0.10 | ON/OFF | **Remove the gift card** after the devnet e2e moved to our flows | `[ ]` |
+| M0.11 | BE | Port [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) to Drizzle in full (`members`, `accounts`, `account_members`, `approvals`, `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves`) + `transactions`, `transaction_signatures`, `reserved_utxos`, append-only triggers, first migration | `[ ]` |
+| M0.12 | BE/OFF | Provider wiring: Demeter on preprod, Yaci locally, one provider object reused (`createProvider`) | `[ ]` |
+
+> M0.11 blocks M1–M6: the current schema has only `organizations`, `members`, `pending_transactions`, `signatures`. Do it first, in one PR, as a plain port of the spec — no redesign.
+
+---
+
+## M1 — Wallet sign-in (R1)
+
+Nothing else can be scoped to a user until this exists.
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M1.1 | BE | `users`, `user_wallets`, `auth_challenges`, `sessions` tables + migration | M0.11 | `[ ]` |
+| M1.2 | BE | `POST /api/auth/challenge`: domain + nonce + 5 min expiry, per chain | M1.1 | `[ ]` |
+| M1.3 | BE | `POST /api/auth/verify`: Cardano CIP-8 (Mesh `checkSignature`), Ethereum EIP-191 (viem `verifyMessage` + `recoverPublicKey` stored for the account), single-use challenge, user + wallet upsert | M1.2 | `[ ]` |
+| M1.4 | BE | Session cookie (`httpOnly`, `SameSite=Lax`), SHA-256 hash in the DB, `GET /api/auth/me`, `POST /api/auth/logout`, `requireSession` decorator | M1.3 | `[ ]` |
+| M1.5 | BE | Linking a second wallet to the logged-in user | M1.4 | `[ ]` |
+| M1.6 | MODEL | `@khoom/model`: auth schemas (challenge, verify, session, wallet) | M1.2 | `[ ]` |
+| M1.7 | FE | `(auth)/login`: wallet picker → `signData` / `personal_sign` → verify → redirect | M1.6 | `[ ]` |
+| M1.8 | FE | Session context, protected `(private)` layout, wallet switcher + logout in the header | M1.7 | `[ ]` |
+| M1.9 | BE | Tests: wrong key, expired, replayed challenge, wrong network | M1.4 | `[ ]` |
+
+**Done when:** a Cardano wallet and MetaMask can both sign in on the same account, and the private area is unreachable without a session.
+
+---
+
+## M2 — Organizations, members, invitations (R2)
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M2.1 | BE | `organizations`, `invitations`; `members` gains `org_id`, `user_id`, `is_admin`, `is_signer`, `is_employee`, salary fields | M1.1 | `[ ]` |
+| M2.2 | BE | `POST /api/organizations` (creator becomes admin), `GET /api/organizations`, `GET /api/organizations/:id` | M2.1 | `[ ]` |
+| M2.3 | BE | Invitations: create (role, display name, salary + currency for employees), list, revoke. Cardano invites keyed by payment key hash; address and network validation; script addresses refused for signers | M2.2 | `[ ]` |
+| M2.4 | BE | Accept / decline `/api/invitations/:id`. **Signers accept by signing the invite text** (CIP-8 / `personal_sign`); Ethereum public key recovered and stored | M2.3 | `[ ]` |
+| M2.5 | MODEL | Organization, member, invitation schemas (replace the current draft in `model/src/organizations.ts`) | M2.1 | `[ ]` |
+| M2.6 | FE | Create organization, organization switcher | M2.5 | `[ ]` |
+| M2.7 | FE | Members page: invite form, pending invites, share link, roles | M2.6 | `[ ]` |
+| M2.8 | FE | `/invite/<id>`: sign in with the invited wallet, show the invite, accept by signing | M2.7 | `[ ]` |
+| M2.9 | BE | Tests: invite for key A refused for key B, reuse of an accepted/declined invite, wrong network | M2.4 | `[ ]` |
+
+**Done when:** three people, one of them on MetaMask, are accepted signers of the same organization, each having proved their key.
+
+---
+
+## M3 — Treasury creation (R3, R5)
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M3.1 | BE | `accounts`, `account_members`; settings mirror (signers, M, rules) | M0.11 | `[ ]` |
+| M3.2 | BE | `POST /api/organizations/:id/account`: validate M and the signer set (≥ 1 Cardano key, no duplicates), build `smartAccountCreate` from the admin's seed UTxO, return unsigned CBOR | M3.1, M2.4 | `[ ]` |
+| M3.3 | BE | Submit + confirm: store script hash, address, settings, stake registration; `GET /api/accounts/:id` with balance | M3.2 | `[ ]` |
+| M3.4 | FE | Treasury creation wizard: pick signers, choose M, sign, wait for confirmation | M3.2 | `[ ]` |
+| M3.5 | FE | Treasury page: address, balance by asset, "Fund treasury" (plain payment), UTxO list | M3.3 | `[ ]` |
+| M3.6 | ON/OFF | Devnet e2e: create an account, fund it, spend it with Cardano + Ethereum + Bitcoin approvals | M0.10 | `[ ]` |
+
+**Done when:** the treasury address is on screen, funded from a plain wallet payment, and the e2e test proves a spend passes with mixed-chain approvals.
+
+---
+
+## M4 — Proposals and co-signing (R4)
+
+The heart of the product; every later outflow reuses it. Build it once, generically, with the intent kept opaque (`jsonb`) so payroll, rewards and swaps are just different intents.
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M4.1 | BE | `transactions`, `transaction_signatures`, `reserved_utxos` + the reservation rule (primary key refuses a double reservation) | M0.11 | `[ ]` |
+| M4.2 | BE | **Phase 1 — intent:** `POST /api/accounts/:id/transactions` for `spend` and `settings_change`; coin selection over the account's UTxOs, `spendDigest`, reservation | M4.1, M3.3 | `[ ]` |
+| M4.3 | BE | **Phase 2 — external approvals:** `POST /api/transactions/:id/approvals`; verify, normalise and store Ethereum / Bitcoin signatures over the digest | M4.2 | `[ ]` |
+| M4.4 | BE | **Phase 3 — final transaction:** `POST /api/transactions/:id/build` with the proposer's change address, UTxOs and collateral → `smartAccountExecute`, store and return unsigned CBOR | M4.3 | `[ ]` |
+| M4.5 | BE | **Phase 4 — Cardano witnesses:** `POST /api/transactions/:id/witnesses`, verify, merge (`addVKeyWitnessSetToTransaction`), submit at the threshold, follow to `confirmed` | M4.4 | `[ ]` |
+| M4.6 | BE | Expiry: a reserved UTxO spent elsewhere or a confirmed settings change voids the approvals → `expired`; chain watcher that keeps `transactions` and reservations honest | M4.5 | `[ ]` |
+| M4.7 | BE | Settings change over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the current settings | M4.5 | `[ ]` |
+| M4.8 | MODEL | Transaction, intent, approval and witness schemas (expand `model/src/transactions.ts`) | M4.2 | `[ ]` |
+| M4.9 | FE | Pending transactions list with a human-readable summary per intent kind | M4.8 | `[ ]` |
+| M4.10 | FE | Signer flow: external signature (phase 2), `signTx(cbor, true)` + witness upload (phase 4), progress `k / M`, expired state | M4.9 | `[ ]` |
+| M4.11 | FE | Propose a plain payment from the treasury (the simplest intent, used to exercise the whole flow) | M4.10 | `[ ]` |
+| M4.12 | FE | Change signers / threshold from the UI, shown as "pending signer change" until confirmed | M4.7 | `[ ]` |
+| M4.13 | BE | Tests: fewer than M, no Cardano signature, digest mismatch, non-signer key, parallel spends on different UTxOs, refusal on a reserved UTxO | M4.6 | `[ ]` |
+
+**Done when:** with M = 2 and signers {Cardano, Ethereum}, a payment goes intent → external approval → build → witnesses → submitted → confirmed on preprod, entirely inside Khoom.
+
+---
+
+## M5 — Payroll (R6)
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M5.1 | BE | Employee registry on `members`: payout address, amount, currency; snapshot on each run | M2.1 | `[ ]` |
+| M5.2 | BE | `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves` wired to `PayrollStore` | M0.11 | `[ ]` |
+| M5.3 | BE | Payroll funding as an M4 intent (`payroll_funding`): one `payroll` output per month (`monthlySchedule`), MPF root per month, **plus the Khoom fee output** (§11) | M5.2, M4.2 | `[ ]` |
+| M5.4 | BE | Claim: `GET /api/me/claims` (claimable and claimed), `POST …/claim` builds `payrollClaim` with the proof; beneficiary signs and pays the fee; append `payroll_events` only once confirmed | M5.3 | `[ ]` |
+| M5.5 | BE | Reclaim unclaimed salaries as an M4 intent (`reclaim`) | M5.3 | `[ ]` |
+| M5.6 | BE | One claim in flight per payroll UTxO: queue / retry answer | M5.4 | `[ ]` |
+| M5.7 | FE | Payroll page: employee table, months to fund, totals and fee preview, propose the run | M5.3 | `[ ]` |
+| M5.8 | FE | Employee page: claimable salaries, claim button, history of claims | M5.4 | `[ ]` |
+| M5.9 | FE | Onboarding note: beneficiaries need ADA for fees, collateral and min-ADA | M5.8 | `[ ]` |
+| M5.10 | ON/OFF | e2e: fund 12 months for 20 employees in one transaction, in ADA and in a stablecoin test token; measure the cost | M5.3 | `[ ]` |
+
+**Done when:** one transaction funds every salary, an employee claims exactly their amount on payday and only once, and a wrong proof, a wrong address or an early claim all fail.
+
+---
+
+## M6 — Rewards and vesting (R7)
+
+Reuses `payroll` and M5 almost entirely; the new work is the CSV and the scale.
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M6.1 | BE | CSV upload (`address,amount`), validation, totals, trie build off-chain | M5.2 | `[ ]` |
+| M6.2 | BE | Drop funding as an M4 intent (`reward_funding`): one UTxO per unlock date, `shard` for very large drops | M6.1, M5.3 | `[ ]` |
+| M6.3 | BE | Recipient claims with no invitation: lookup by connected address across drops | M5.4 | `[ ]` |
+| M6.4 | FE | Drop wizard: CSV, schedule, review, propose | M6.2 | `[ ]` |
+| M6.5 | FE | Recipient page: my rewards, unlocked vs locked, claim | M6.3 | `[ ]` |
+| M6.6 | OFF | Measurement: one transaction for a 10-row and a 1,000,000-row CSV, numbers recorded | M6.2 | `[ ]` |
+
+---
+
+## M7 — Preprod deployment, demo, README (R9)
+
+Start M7.1–M7.3 as soon as M4 confirms a transaction on preprod; do not leave it to the last hours.
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M7.1 | OPS | Deploy the validators on preprod; script addresses and policy IDs collected | M3.6 | `[ ]` |
+| M7.2 | OPS | `just frontend` runs backend + dApp against preprod on PGlite, from `.env.example` values only, no Docker | M0.12 | `[ ]` |
+| M7.3 | OPS | Shared staging on Coolify (Postgres + backend) so the three of us co-sign against one backend | M0.12 | `[ ]` |
+| M7.4 | OPS | Stablecoin test token for the demo chosen and named as such in the UI (PRD Q5) | — | `[ ]` |
+| M7.5 | OPS | README: team, overview, addresses, policy IDs, demo transaction links | M7.1 | `[ ]` |
+| M7.6 | OPS | Cost and coverage numbers for §12 (funding, claim, approval per signer type) | M5.10, M6.6 | `[ ]` |
+| M7.7 | OPS | Demo script walked end to end on preprod by all three of us | M5.8 | `[ ]` |
+| M7.8 | OPS | Final checks, commit SHA submitted by 13 Dec 18:00; pitch PDF by 15 Dec 18:00 | M7.7 | `[ ]` |
+
+---
+
+## M8 — DeFi swap (R8)
+
+Last by priority, first to be cut. It needs nothing but M4.
+
+| # | Lane | Task | Depends on | State |
+|---|---|---|---|---|
+| M8.1 | OPS | Answer PRD Q2: which DEX works on preprod today | — | `[ ]` |
+| M8.2 | OFF | Minswap order as an approved output with its datum; expected output and slippage computed | M8.1 | `[ ]` |
+| M8.3 | BE | `swap` intent on top of M4; the order's result lands at the treasury address | M8.2, M4.2 | `[ ]` |
+| M8.4 | FE | Swap proposal screen: pair, amount, expected output, slippage | M8.3 | `[ ]` |
+
+---
+
+## Order of work per person (10–13 Dec)
+
+| When | Alberto (BE/OPS) | Raul (ON/OFF) | Lorenzo (FE/OFF) |
+|---|---|---|---|
+| 10 Dec, evening | M0.11 schema port | M0.10 gift card out, M3.6 e2e | M1.6 + M1.7 login |
+| 11 Dec | M1 auth, M2 organizations and invites | M8.1/M8.2 swap builder, M5.10 measurements | M1.8, M2.6–M2.8 |
+| 12 Dec | M3 account routes, M4 co-signing | M6.6 scale measurement, support M4.13 | M3.4–M3.5, M4.9–M4.11 |
+| 13 Dec, before 12:00 | M5 payroll routes, M6.2 | M7.1 deployment | M5.7–M5.8, M6.4–M6.5 |
+| 13 Dec, 12:00–18:00 | M7 everybody | | |
+
+## Cut order if we fall behind
+
+1. M8 down to a single hard-coded pair, then dropped entirely.
+2. M6 (rewards) down to one drop with one unlock date, no sharding in the UI.
+3. M4 external signers down to Cardano-only in the app, keeping the validator as it is.
+4. M4.5 auto-submit replaced by a manual "Submit" button.
+5. M4.12 settings change from the UI dropped (the validator and the API stay).
+
+Everything above the cut line — M0 to M5 and M7 — is the demo. If one of those is at risk, say so in the team channel the moment you see it, not at the freeze.

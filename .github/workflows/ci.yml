@@ -101,6 +101,14 @@ jobs:
         if: steps.scope.outputs.code == 'true'
         run: just build
 
+      - name: Check frontend and backend style
+        if: steps.scope.outputs.code == 'true'
+        run: npm run check
+
+      - name: Build frontend
+        if: steps.scope.outputs.code == 'true'
+        run: npm run build -w frontend
+
       - name: Test (unit + devnet end-to-end)
         if: steps.scope.outputs.code == 'true'
         run: just test

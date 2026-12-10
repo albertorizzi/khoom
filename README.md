@@ -13,7 +13,7 @@ Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Ge
 |---|---|
 | Alberto Rizzi | Backend, infrastructure |
 | Raul Rosa | On-chain (Aiken) |
-| Lorenzo Marcolli | Off-chain (MeshJS) |
+| Lorenzo Marcolli | Frontend, off-chain (MeshJS) |
 
 ## Deployed on preprod
 
@@ -72,6 +72,30 @@ The key can also live in `backend/.env`: the first run creates it, and `frontend
 **Chain provider.** Khoom reads preprod through [Demeter](https://demeter.run)'s Blockfrost-compatible API (free tier available). Blockfrost itself stopped taking new accounts on 1 Dec 2026 and closes preprod on 30 Dec 2026, and names Demeter as its replacement ([announcement](https://blog.blockfrost.io/blockfrost-is-shutting-down/)).
 
 ## Development
+
+### Frontend and backend tooling
+
+The frontend uses Next.js App Router, Tailwind CSS 4, shadcn/ui (Radix Luma,
+neutral palette), Lucide icons, Motion and TanStack Query. See
+[frontend/README.md](frontend/README.md) for providers, component commands and conventions.
+
+Biome is installed once at the root and checks **only `frontend/` and `backend/`**.
+It shares formatting, import organization and the recommended lint rules. Next.js
+ESLint checks remain enabled for React hooks and framework-specific rules.
+
+```bash
+npm run check             # Biome checks, then Next.js ESLint
+npm run check:fix         # Apply safe Biome fixes and organize imports
+npm run format            # Format frontend and backend
+npm run typecheck         # Typecheck all workspaces
+npm run build -w frontend # Production frontend build
+```
+
+CI runs the shared checks and the frontend production build alongside `just build`
+and `just test`. TypeScript's strict defaults stay in `tsconfig.base.json`; API
+schemas and types stay in `@khoom/model`. There is no separate configuration package.
+
+### Component tasks
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.
 

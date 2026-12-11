@@ -80,8 +80,10 @@ the creator's collateral and builds with the creator's wallet as payer.
 | Required signer | the creator's payment key hash (any other wallet key whose UTxOs the build spends must sign too) |
 | Change | back to the creator's change address |
 
-Whatever `M` is, the creation needs only the creator's witness: the
-transaction row has threshold 1. No second transaction activates anything.
+Whatever `M` is, the creation needs only the creator's wallet: its threshold
+is the number of keys the body waits for, usually one (the creator's key), more
+when the build spends UTxOs held by other keys of the same wallet, which one
+`signTx(cbor, true)` signs together. No second transaction activates anything.
 
 ### Who pays what
 
@@ -149,7 +151,7 @@ Schema: [`backend/src/db/schema.ts`](../backend/src/db/schema.ts), migration
 | --- | --- |
 | `accounts` | `organization_id`, `name`, `kind = 'smart_account'`, `parameters = { seed }`, `settings` (the ordered signers with `memberId`, `chain`, `key`; `threshold`; `spendRules`), `script_hash` (unique), `address` (unique), `stake`, `network`, `status`, `created_by` |
 | `account_members` | one per signer: `account_id`, `member_id`, `signer_index` (its place in `settings.signers`; unique per account) |
-| `transactions` | the creation: `kind = 'account_create'`, `status`, `intent = { seed, settings, lovelace }`, `unsigned_cbor`, `built_record` (the builder's record, with the witnesses collected so far), `required_signers` (every key the body waits for when built: the creator's key, plus any other wallet key whose UTxOs the build spends), `threshold = 1`, `tx_hash`, `proposed_by`, `submitted_by`, `submitted_at`, `confirmed_at`, `error` |
+| `transactions` | the creation: `kind = 'account_create'`, `status`, `intent = { seed, settings, lovelace }`, `unsigned_cbor`, `built_record` (the builder's record, with the witnesses collected so far), `required_signers` (every key the body waits for when built: the creator's key, plus any other wallet key whose UTxOs the build spends), `threshold` (the number of `required_signers`, usually 1), `tx_hash`, `proposed_by`, `submitted_by`, `submitted_at`, `confirmed_at`, `error` |
 | `transaction_signatures` | the creator's witness set: `kind = 'cardano_witness'`, `member_id`, `user_id`, `signature` |
 | `reserved_utxos` | not used by the creation (it spends the creator's UTxOs, not the treasury's); spends reserve the treasury UTxOs they consume |
 

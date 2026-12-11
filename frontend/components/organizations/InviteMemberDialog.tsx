@@ -24,9 +24,10 @@
 // Khoom sends nothing — the admin has to copy it.
 
 import type { CreateInvitation } from "@khoom/model";
-import { Check, Coins, Copy, Send, ShieldCheck, UserPlus, Wallet } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { Check, Copy, Send, UserPlus } from "lucide-react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -65,87 +66,6 @@ function toQuantity(value: string, decimals: number): string | null {
   return BigInt(digits) > 0n ? digits : null;
 }
 
-/**
- * A choice that is a surface, not a checkbox in a list. Inviting someone is three decisions —
- * which chain, what they are here, how much — and each is better answered by picking a thing
- * than by reading a label next to a box. The state is on the card: a ring when it is chosen,
- * a tick in the corner, the reason underneath when it cannot be.
- */
-function Choice({
-  selected,
-  disabled,
-  onSelect,
-  icon,
-  title,
-  description,
-  className,
-}: {
-  selected: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-  icon: ReactNode;
-  title: string;
-  description: string;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onSelect}
-      aria-pressed={selected}
-      className={cn(
-        "relative flex w-full items-start gap-3 rounded-2xl border p-3 text-left transition-all",
-        "outline-none focus-visible:ring-3 focus-visible:ring-ring/30",
-        selected
-          ? "border-primary bg-primary/5 ring-1 ring-primary"
-          : "border-border bg-card hover:border-border hover:bg-muted/40",
-        disabled && "cursor-not-allowed opacity-55 hover:bg-card",
-        className,
-      )}
-    >
-      <span
-        className={cn(
-          "grid size-8 shrink-0 place-items-center rounded-xl transition-colors",
-          selected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
-        )}
-      >
-        {icon}
-      </span>
-
-      <span className="min-w-0 flex-1 space-y-0.5 pr-5">
-        <span className="block text-sm font-medium">{title}</span>
-        <span className="block text-xs text-pretty text-muted-foreground">{description}</span>
-      </span>
-
-      <span
-        aria-hidden="true"
-        className={cn(
-          "absolute top-3 right-3 grid size-4 place-items-center rounded-full border transition-all",
-          selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card",
-        )}
-      >
-        {selected ? <Check className="size-2.5" strokeWidth={3.5} /> : null}
-      </span>
-    </button>
-  );
-}
-
-/** A labelled block of the form, so the three decisions read as three and not as six fields. */
-function Step({ index, title, children }: { index: number; title: string; children: ReactNode }) {
-  return (
-    <section className="space-y-2.5">
-      <h3 className="flex items-center gap-2 text-xs font-semibold">
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[0.625rem] font-semibold text-muted-foreground">
-          {index}
-        </span>
-        {title}
-      </h3>
-      <div className="space-y-2.5 pl-7">{children}</div>
-    </section>
-  );
-}
-
 export function InviteMemberDialog({
   organizationId,
   open,
@@ -160,6 +80,8 @@ export function InviteMemberDialog({
   const addressId = useId();
   const nameId = useId();
   const salaryId = useId();
+  const signerId = useId();
+  const employeeId = useId();
 
   const [chain, setChain] = useState<"cardano" | "ethereum">("cardano");
   const [address, setAddress] = useState("");
@@ -247,135 +169,149 @@ export function InviteMemberDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <Step index={1} title="Which wallet">
-              <div className="grid gap-2 sm:grid-cols-2">
+            <fieldset className="space-y-2">
+              <legend className="pb-1 text-xs font-medium text-muted-foreground">Chain</legend>
+              <div className="flex flex-wrap gap-2">
                 {CHAINS.map((option) => (
-                  <Choice
+                  <button
                     key={option.chain}
-                    selected={chain === option.chain}
+                    type="button"
                     disabled={!option.available}
-                    onSelect={() => {
+                    onClick={() => {
                       setChain(option.chain);
                       if (option.chain === "ethereum") setIsEmployee(false);
                     }}
-                    icon={<ChainGlyph chain={toWalletChain(option.chain)} className="size-4" />}
-                    title={option.label}
-                    description={
-                      option.chain === "cardano"
-                        ? "Can be a signer, an employee, or both."
-                        : "Approves with MetaMask — no Cardano wallet needed."
-                    }
-                  />
-                ))}
-              </div>
-              <p className="flex items-center gap-2 text-xs text-pretty text-muted-foreground">
-                <ChainGlyph chain="btc" className="size-3.5 shrink-0 opacity-50" />A Bitcoin key can
-                already approve a spend on chain, but accepting an invitation means signing in, and
-                Bitcoin sign-in is not open yet.
-              </p>
-
-              <div className="space-y-1.5 pt-1">
-                <Label htmlFor={addressId}>
-                  {chain === "cardano" ? "Cardano address" : "Ethereum address"}
-                </Label>
-                <Input
-                  id={addressId}
-                  value={address}
-                  onChange={(event) => setAddress(event.target.value)}
-                  placeholder={chain === "cardano" ? "addr_test1…" : "0x…"}
-                  spellCheck={false}
-                  autoComplete="off"
-                  className="font-mono text-xs"
-                  aria-invalid={invite.isError || undefined}
-                  required
-                />
-                <p className="text-xs text-pretty text-muted-foreground">
-                  {chain === "cardano"
-                    ? "Any address of the same payment key matches, so they can accept from another account of the same wallet."
-                    : "The address MetaMask signs with. Its public key is recovered when they accept."}
-                </p>
-              </div>
-            </Step>
-
-            <Step index={2} title="What they are here">
-              <div className="grid gap-2">
-                <Choice
-                  selected={isSigner}
-                  onSelect={() => setIsSigner(!isSigner)}
-                  icon={<ShieldCheck className="size-4" />}
-                  title="Signer"
-                  description="One of the treasury's M-of-N. They accept by signing the invitation with this wallet, which proves the key before it can lock anything."
-                />
-                <Choice
-                  selected={employee}
-                  disabled={!employeePossible}
-                  onSelect={() => setIsEmployee(!isEmployee)}
-                  icon={<Wallet className="size-4" />}
-                  title="Employee"
-                  description={
-                    employeePossible
-                      ? "On payroll, paid at this address. They claim their own salary from their own wallet."
-                      : "Payroll pays on Cardano, so invite an employee by a Cardano address."
-                  }
-                />
-              </div>
-              {!isSigner && !employee ? (
-                <p className="text-xs text-muted-foreground">Pick at least one.</p>
-              ) : null}
-
-              <div className="space-y-1.5 pt-1">
-                <Label htmlFor={nameId}>Display name</Label>
-                <Input
-                  id={nameId}
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder="Raul"
-                  maxLength={80}
-                  autoComplete="off"
-                  required
-                />
-                <p className="text-xs text-muted-foreground">
-                  How the team sees them. Khoom asks for no email.
-                </p>
-              </div>
-            </Step>
-
-            {employee ? (
-              <Step index={3} title="What they are paid">
-                <div className="space-y-1.5">
-                  <Label htmlFor={salaryId}>Salary per month</Label>
-                  {/* One control: the amount and its asset are one value, so they share a
-                      border instead of sitting as a field next to a chip. */}
-                  <div
                     className={cn(
-                      "flex items-stretch overflow-hidden rounded-3xl border border-border bg-input",
-                      "focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30",
-                      salary.length > 0 && quantity === null && "border-destructive",
+                      "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                      chain === option.chain
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card hover:bg-muted/50",
+                      !option.available && "cursor-not-allowed opacity-50",
                     )}
                   >
-                    <span className="grid place-items-center border-r border-border px-3 text-muted-foreground">
-                      <Coins aria-hidden="true" className="size-4" />
-                    </span>
-                    <Input
-                      id={salaryId}
-                      value={salary}
-                      onChange={(event) => setSalary(event.target.value)}
-                      placeholder="2500"
-                      inputMode="decimal"
-                      className="h-10 flex-1 rounded-none border-0 bg-transparent tabular-nums focus-visible:border-0 focus-visible:ring-0"
-                      required
-                    />
-                    <span className="grid shrink-0 place-items-center border-l border-border px-3.5 text-xs font-medium">
-                      {SALARY_ASSET.label}
-                    </span>
-                  </div>
-                  <p className="text-xs text-pretty text-muted-foreground">
-                    {salary.length > 0 && quantity === null
-                      ? "A salary is a positive amount, with at most six decimals."
-                      : "Stored to the last decimal, never as a floating-point number. Each month is funded with every other salary, in one transaction."}
-                  </p>
+                    <ChainGlyph chain={toWalletChain(option.chain)} className="size-3.5" />
+                    {option.label}
+                  </button>
+                ))}
+                <span className="inline-flex items-center gap-2 rounded-full border border-dashed border-border px-3 py-1.5 text-xs text-muted-foreground">
+                  <ChainGlyph chain="btc" className="size-3.5" />
+                  Bitcoin — not yet
+                </span>
+              </div>
+              <p className="text-xs text-pretty text-muted-foreground">
+                A Bitcoin key can already approve a spend on chain, but accepting an invitation
+                means signing in, and Bitcoin sign-in is not open yet.
+              </p>
+            </fieldset>
+
+            <div className="space-y-2">
+              <Label htmlFor={addressId}>
+                {chain === "cardano" ? "Cardano address" : "Ethereum address"}
+              </Label>
+              <Input
+                id={addressId}
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder={chain === "cardano" ? "addr_test1…" : "0x…"}
+                spellCheck={false}
+                autoComplete="off"
+                className="font-mono text-xs"
+                aria-invalid={invite.isError || undefined}
+                required
+              />
+              <p className="text-xs text-pretty text-muted-foreground">
+                {chain === "cardano"
+                  ? "Any address of the same payment key matches, so they can accept from another account of the same wallet."
+                  : "The address MetaMask signs with. Its public key is recovered when they accept."}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor={nameId}>Display name</Label>
+              <Input
+                id={nameId}
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                placeholder="Raul"
+                maxLength={80}
+                autoComplete="off"
+                required
+              />
+            </div>
+
+            <fieldset className="space-y-2">
+              <legend className="pb-1 text-xs font-medium text-muted-foreground">
+                What they are here (at least one)
+              </legend>
+
+              <label
+                htmlFor={signerId}
+                className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/40"
+              >
+                <Checkbox
+                  id={signerId}
+                  checked={isSigner}
+                  onCheckedChange={(value) => setIsSigner(value === true)}
+                  className="mt-0.5"
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block text-sm font-medium">Signer</span>
+                  <span className="block text-xs text-pretty text-muted-foreground">
+                    One of the treasury&apos;s M-of-N. They accept by signing the invitation with
+                    this wallet, which proves the key before it can lock anything.
+                  </span>
+                </span>
+              </label>
+
+              <label
+                htmlFor={employeeId}
+                className={cn(
+                  "flex items-start gap-2.5 rounded-2xl border border-border bg-card px-3 py-2.5 transition-colors",
+                  employeePossible ? "cursor-pointer hover:bg-muted/40" : "opacity-55",
+                )}
+              >
+                <Checkbox
+                  id={employeeId}
+                  checked={employee}
+                  disabled={!employeePossible}
+                  onCheckedChange={(value) => setIsEmployee(value === true)}
+                  className="mt-0.5"
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block text-sm font-medium">Employee</span>
+                  <span className="block text-xs text-pretty text-muted-foreground">
+                    {employeePossible
+                      ? "On payroll, paid at this address. They claim their own salary from their own wallet."
+                      : "Payroll pays on Cardano, so invite an employee by a Cardano address."}
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+
+            {employee ? (
+              <div className="space-y-2">
+                <Label htmlFor={salaryId}>Salary per month</Label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={salaryId}
+                    value={salary}
+                    onChange={(event) => setSalary(event.target.value)}
+                    placeholder="2500"
+                    inputMode="decimal"
+                    className="flex-1"
+                    aria-invalid={salary.length > 0 && quantity === null ? true : undefined}
+                    required
+                  />
+                  <span className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium">
+                    {SALARY_ASSET.label}
+                  </span>
                 </div>
-              </Step>
+                <p className="text-xs text-pretty text-muted-foreground">
+                  {salary.length > 0 && quantity === null
+                    ? "A salary is a positive amount, with at most six decimals."
+                    : "Stored to the last decimal, never as a floating-point number."}
+                </p>
+              </div>
             ) : null}
 
             {invite.isError ? (

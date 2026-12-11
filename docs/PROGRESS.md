@@ -1,6 +1,6 @@
 # Khoom — Progress and milestones
 
-> **Date:** 10 Dec 2026 · **Freeze:** 13 Dec, 12:00 UTC · **Submission:** 13 Dec, 18:00 UTC
+> **Date:** 11 Dec 2026 · **Freeze:** 13 Dec, 12:00 UTC · **Submission:** 13 Dec, 18:00 UTC
 > Companion to [`docs/PRD.md`](PRD.md): the PRD says *what* and *why*, this file says *in which order* and *who*.
 
 ## How to use this file
@@ -23,8 +23,8 @@
 | M0 | Foundations: validators, builders, app shells | — | `[~]` mostly done |
 | M1 | Wallet sign-in (R1) | M0 | `[~]` backend and dApp done, wallet switcher left |
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
-| M3 | Treasury creation (R3, R5) | M2 | `[ ]` |
-| M4 | Proposals and co-signing (R4) | M3 | `[ ]` |
+| M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
+| M4 | Proposals and co-signing (R4) | M3 | `[~]` tables and the witness pipeline (M4.1, M4.5) in |
 | M5 | Payroll (R6) | M4 | `[ ]` |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
@@ -49,8 +49,8 @@ Everything the feature milestones build on. No user-visible flow here.
 | M0.9 | OPS | CI: `just build` + `just test` on every PR, docs-only PRs skip | `[x]` |
 | M0.10 | ON/OFF | **Remove the gift card** after the devnet e2e moved to our flows | `[ ]` |
 | M0.11a | BE | **Database that runs:** PGlite when `DATABASE_URL` is empty (as `.env.example` and the `Justfile` already promised), migrations applied at start-up, in-memory PGlite per test file | `[x]` |
-| M0.11 | BE | Port [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) to Drizzle in full (`members`, `accounts`, `account_members`, `approvals`, `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves`) + `transactions`, `transaction_signatures`, `reserved_utxos`, append-only triggers, first migration | `[ ]` |
-| M0.12 | BE/OFF | Provider wiring: Demeter on preprod, Yaci locally, one provider object reused (`createProvider`) | `[ ]` |
+| M0.11 | BE | Port [`spec/payroll-backend.sql`](../spec/payroll-backend.sql) to Drizzle in full (`members`, `accounts`, `account_members`, `approvals`, `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves`) + `transactions`, `transaction_signatures`, `reserved_utxos`, append-only triggers, first migration | `[~]` `accounts`, `account_members`, `transactions`, `transaction_signatures`, `reserved_utxos` in (migration `0004`); payroll tables and triggers left |
+| M0.12 | BE/OFF | Provider wiring: Demeter on preprod, Yaci locally, one provider object reused (`createProvider`) | `[x]` `createChain` in `backend/src/chain/provider.ts`: one provider and one `TxBuilder` per process |
 
 > M0.11 blocks M3–M6. M1 and M2 no longer wait for it: the auth tables, `organizations`,
 > `invitations` and `members` in its final shape (per organization, with roles, signer key,
@@ -122,14 +122,20 @@ Nothing else can be scoped to a user until this exists.
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M3.1 | BE | `accounts`, `account_members`; settings mirror (signers, M, rules) | M0.11 | `[ ]` |
-| M3.2 | BE | `POST /api/organizations/:id/account`: validate M and the signer set (≥ 1 Cardano key, no duplicates), build `smartAccountCreate` from the admin's seed UTxO, return unsigned CBOR | M3.1, M2.4 | `[ ]` |
-| M3.3 | BE | Submit + confirm: store script hash, address, settings, stake registration; `GET /api/accounts/:id` with balance | M3.2 | `[ ]` |
-| M3.4 | FE | Treasury creation wizard: pick signers, choose M, sign, wait for confirmation | M3.2 | `[ ]` |
-| M3.5 | FE | Treasury page: address, balance by asset, "Fund treasury" (plain payment), UTxO list | M3.3 | `[ ]` |
-| M3.6 | ON/OFF | Devnet e2e: create an account, fund it, spend it with Cardano + Ethereum + Bitcoin approvals | M0.10 | `[ ]` |
+| M3.1 | BE | `accounts`, `account_members`; settings mirror (signers, M, rules) | M0.11 | `[x]` |
+| M3.2 | BE | `POST /api/organizations/:id/accounts` (and `…/accounts/preview`): validate M and the signer set (≥ 1 Cardano key, no duplicates), build `smartAccountCreate` from the admin's seed UTxO, return unsigned CBOR | M3.1, M2.4 | `[x]` |
+| M3.3 | BE | Submit + confirm: store script hash, address, settings, stake registration; `GET /api/accounts/:id` with balance | M3.2 | `[x]` balance at `GET /api/accounts/:id/balance` |
+| M3.4 | FE | Treasury creation wizard: pick signers, choose M, sign, wait for confirmation | M3.2 | `[x]` |
+| M3.5 | FE | Treasury page: address, balance by asset, "Fund treasury" (plain payment), UTxO list | M3.3 | `[x]` |
+| M3.6 | ON/OFF | Devnet e2e: create an account, fund it, spend it with Cardano + Ethereum + Bitcoin approvals | M0.10 | `[x]` `off-chain/test/devnet.integration.test.ts`; the creation through the API in `backend/test/devnet.integration.test.ts` |
 
 **Done when:** the treasury address is on screen, funded from a plain wallet payment, and the e2e test proves a spend passes with mixed-chain approvals.
+
+> How M3 was built, and the creation flow it settled (one transaction, one signature, the
+> backend builds and submits): [`TREASURY-PLAN.md`](TREASURY-PLAN.md), spec in
+> [`spec/treasury.md`](../spec/treasury.md). `just smoke-preprod submit` has created a 2-of-3
+> treasury on preprod with the team's test wallet and paid into it; the run with the three of us
+> (two Cardano wallets, one MetaMask) is what is left.
 
 ---
 
@@ -139,14 +145,14 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M4.1 | BE | `transactions`, `transaction_signatures`, `reserved_utxos` + the reservation rule (primary key refuses a double reservation) | M0.11 | `[ ]` |
+| M4.1 | BE | `transactions`, `transaction_signatures`, `reserved_utxos` + the reservation rule (primary key refuses a double reservation) | M0.11 | `[x]` nothing reserves yet: M4.2 does |
 | M4.2 | BE | **Phase 1 — intent:** `POST /api/accounts/:id/transactions` for `spend` and `settings_change`; coin selection over the account's UTxOs, `spendDigest`, reservation | M4.1, M3.3 | `[ ]` |
 | M4.3 | BE | **Phase 2 — external approvals:** `POST /api/transactions/:id/approvals`; verify, normalise and store Ethereum / Bitcoin signatures over the digest | M4.2 | `[ ]` |
 | M4.4 | BE | **Phase 3 — final transaction:** `POST /api/transactions/:id/build` with the proposer's change address, UTxOs and collateral → `smartAccountExecute`, store and return unsigned CBOR | M4.3 | `[ ]` |
-| M4.5 | BE | **Phase 4 — Cardano witnesses:** `POST /api/transactions/:id/witnesses`, verify, merge (`addVKeyWitnessSetToTransaction`), submit at the threshold, follow to `confirmed` | M4.4 | `[ ]` |
+| M4.5 | BE | **Phase 4 — Cardano witnesses:** `POST /api/transactions/:id/witnesses`, verify, merge (the builder's stored record: `restore` → `addWitnesses`), submit once no required key is missing, follow to `confirmed` on `GET /api/transactions/:id` (retryable submits resent) | M4.4 | `[x]` built generically, exercised by the treasury creation |
 | M4.6 | BE | Expiry: a reserved UTxO spent elsewhere or a confirmed settings change voids the approvals → `expired`; chain watcher that keeps `transactions` and reservations honest | M4.5 | `[ ]` |
 | M4.7 | BE | Settings change over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the current settings | M4.5 | `[ ]` |
-| M4.8 | MODEL | Transaction, intent, approval and witness schemas (expand `model/src/transactions.ts`) | M4.2 | `[ ]` |
+| M4.8 | MODEL | Transaction, intent, approval and witness schemas (expand `model/src/transactions.ts`) | M4.2 | `[~]` `WalletContext`, `UnsignedTransaction`, `AddWitness` in; intents and approvals left |
 | M4.9 | FE | Pending transactions list with a human-readable summary per intent kind | M4.8 | `[ ]` |
 | M4.10 | FE | Signer flow: external signature (phase 2), `signTx(cbor, true)` + witness upload (phase 4), progress `k / M`, expired state | M4.9 | `[ ]` |
 | M4.11 | FE | Propose a plain payment from the treasury (the simplest intent, used to exercise the whole flow) | M4.10 | `[ ]` |

@@ -216,7 +216,7 @@ Bitcoin sign-in, wallet linking and signer invitations are included now (decided
 1. **Intent.** The proposer describes the spend (outputs, amounts) through the API. The backend picks the treasury UTxOs to spend, computes `spendDigest(h, utxos, outputs)` with `@khoom/off-chain` and stores it. Those UTxOs are now reserved.
 2. **External approvals.** Ethereum and Bitcoin signers sign the digest (`hex(digest)`, 64 uppercase hex characters) with `personal_sign` or the Bitcoin wallet's `signMessage`; the backend checks each signature, normalises it and stores it.
 3. **Final transaction.** When the external approvals plus the Cardano signers expected to sign reach M, the proposer asks the backend for the final transaction, sending its wallet's change address, UTxOs and collateral (CIP-30 `getChangeAddress`, `getUtxos`, `getCollateral`). The backend builds it with `smartAccountExecute` (the settings UTxO as a reference input, the `Execute` withdrawal carrying the external signatures, a withdrawal for each spend rule, the Cardano signers as required signers), stores it and returns the unsigned CBOR. The proposer's wallet pays the fee and the collateral.
-4. **Cardano witnesses.** Each Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness, merges them (`addVKeyWitnessSetToTransaction` from `@meshsdk/core-cst`) and, at the threshold, submits.
+4. **Cardano witnesses.** Each Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness against the body, merges it into the stored transaction (Mesh's `BuiltTx.addWitnesses`) and, once no required key is missing, submits.
 
 A settings change follows the same flow over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the **current** settings; it moves no funds.
 
@@ -281,7 +281,7 @@ devnet/    Yaci DevKit, end-to-end tests
 - **Transactions are built and submitted by the backend only**, with `@khoom/off-chain`. The frontend sends what the user wants plus its wallet's address, UTxOs and collateral, receives unsigned CBOR, signs it with CIP-30 `signTx(cbor, true)` and returns the witness set. Submitting from the server means every transaction, its signers and its submitter are recorded.
 - Libraries per job:
   - **ContractsLibrary**: `contracts-library-aiken` imported by our validators (smart-wallet checks, withdraw-zero registration); `@contracts-library/meshjs` for the gift card's Settings until the gift card is removed.
-  - **Mesh SDK**: `TxBuilder` (inputs, fee, collateral, `requiredSignerHash`), CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8, `addVKeyWitnessSetToTransaction` to merge witnesses.
+  - **Mesh SDK**: `TxBuilder` building the parts our builders return (inputs, mints, certificates, collateral, required signers) for a payer's UTxOs; the built transaction's stored record, `restore` / `addWitnesses` / `submit`, to merge witnesses and submit; CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8.
   - **Merkle Patricia Forestry** (`aiken-lang/merkle-patricia-forestry` on-chain, its JS package off-chain) for payroll roots and proofs.
   - **Ethereum and Bitcoin**: an EIP-1193 provider (MetaMask) for `personal_sign`, a Bitcoin wallet for `signMessage`; `@khoom/off-chain` (`@noble/curves`) verifies and normalises both approvals and sign-in (R1), and recovers the public keys the account lists.
 - The backend never holds keys. It builds transactions, stores digests, external signatures, unsigned transactions and witnesses, keeps payroll tries and builds claims, and submits once the threshold is met.
@@ -404,6 +404,6 @@ All times UTC. Feature freeze leaves the last 6 hours for deployment, the README
 | 13 Dec, 12:00–18:00 | Preprod deployment, addresses in the README, final checks, submit the commit SHA |
 | 15 Dec, 18:00 | Pitch PDF in the repo (or recorded call if shortlisted) |
 
-**Ownership:** Raul: on-chain (`khoom_signers`, `distribution`, ContractsLibrary integration). Lorenzo: frontend and off-chain builders. Alberto: backend, infrastructure, CI.
+**Ownership:** Raul: on-chain (`smart_account`, `payroll`, ContractsLibrary integration). Lorenzo: frontend and off-chain builders. Alberto: backend, infrastructure, CI.
 
 **Cut order if we fall behind:** R8 down to a single hard-coded pair; external signers (R4) down to Cardano-only signers, keeping the contract; R4 auto-submit replaced by a manual "submit" button.

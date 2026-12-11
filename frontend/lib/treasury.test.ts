@@ -79,6 +79,24 @@ describe("assets", () => {
     expect(assetLabel("lovelace")).toBe("ADA");
     expect(assetLabel(`${"ab".repeat(28)}${Buffer.from("USDM").toString("hex")}`)).toBe("USDM");
     expect(assetLabel(`${"ab".repeat(28)}00ff`)).toBe("abababab…abab");
+  });
+
+  it("reads a token's name past its CIP-67 label", () => {
+    // tUSDM on preprod, as the Moneta faucet sends it: label 333 (fungible token), then "tUSDM".
+    expect(
+      assetLabel("e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c90014df10745553444d"),
+    ).toBe("tUSDM");
+    // USDM on mainnet.
+    expect(
+      assetLabel("c48cbb3d5e57ed56e276bc45f99ab39abe94e6cd7ac39fb402da47ad0014df105553444d"),
+    ).toBe("USDM");
+    // A reference NFT (label 100) and a user NFT (label 222).
+    expect(assetLabel(`${"ab".repeat(28)}000643b04b686f6f6d`)).toBe("Khoom");
+    expect(assetLabel(`${"ab".repeat(28)}000de1404b686f6f6d`)).toBe("Khoom");
+  });
+
+  it("keeps four bytes that only look like a label when the checksum is wrong", () => {
+    expect(assetLabel(`${"ab".repeat(28)}0014df004b686f6f6d`)).toBe("abababab…abab");
     expect(assetAmount({ unit: "lovelace", quantity: "12500000" })).toMatch(/12[.,]50 ADA/);
   });
 });

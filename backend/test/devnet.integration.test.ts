@@ -5,7 +5,9 @@
 // the treasury pays: Alice proposes an ADA payment to Bob approved by {Alice, Eve (Ethereum)},
 // Eve approves the digest with her Ethereum wallet, Alice prepares the final transaction with
 // her wallet and signs it, and the backend submits it and follows it to `confirmed`. A second
-// payment is approved by two Cardano signers, Alice and Bob.
+// payment is approved by two Cardano signers, Alice and Bob. Last, a treasury created with spend
+// rules (`unlock_after` in the past, `spend_limit`) refuses a payment over its limit and pays
+// one within it, its final transaction running both rule scripts.
 //
 // The chain is the real one the server would create from the environment, pointed at the
 // devnet. Runs only when INDEXER_URL and YACI_ADMIN_URL are set (`just test-integration` sets
@@ -22,9 +24,14 @@ import type {
   TreasuryAccount,
   UnsignedTransaction,
 } from "@khoom/model";
-import { cardanoTestWallet, ethereumWalletSign } from "@khoom/off-chain";
+import {
+  cardanoTestWallet,
+  ethereumWalletSign,
+  registerScriptStake,
+  ruleScript,
+} from "@khoom/off-chain";
 import type { DevnetProvider } from "@khoom/off-chain/node";
-import { MeshWallet, type UTxO } from "@meshsdk/core";
+import { collateral, MeshWallet, type UTxO } from "@meshsdk/core";
 import { deserializeTx, toTxUnspentOutput } from "@meshsdk/core-cst";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -402,5 +409,119 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
       (n) => n >= bobBefore + amount,
     );
     expect(bobAfter).toBe(bobBefore + amount);
+  });
+
+  /**
+   * Registers a rule's stake credential with Alice's wallet; already registered is fine: a
+   * persistent devnet keeps it, and every treasury shares it.
+   */
+  async function registerRule(name: "unlock_after" | "spend_limit") {
+    const ctx = await walletContext();
+    const built = await chain.builder.build(
+      [
+        ...registerScriptStake({ script: ruleScript(name, chain.networkId), redeemer: 0n }),
+        ...ctx.collateral.map((utxo) => collateral({ utxo })),
+      ],
+      { payer: { changeAddress: ctx.changeAddress, utxos: ctx.utxos } },
+    );
+    await built.addWitnesses(await aliceWallet.signTx(built.tx, true));
+    try {
+      await built.submit();
+    } catch (error) {
+      const text = `${(error as Error)?.message ?? ""} ${JSON.stringify(error)}`;
+      if (/StakeKeyRegistered|StakeCredentialRegistered|already registered/i.test(text)) return;
+      throw error;
+    }
+    await until(
+      `the ${name} registration`,
+      () => chain.confirm(built.txHash, alice.address),
+      (landed) => landed,
+    );
+  }
+
+  it("creates a treasury with spend rules, refuses a payment over the limit and pays within it", async () => {
+    await topup(alice.address, 60);
+    await until(
+      "Alice's new funds",
+      () => chain.utxosAt(alice.address),
+      (us) => lovelaceOf(us) >= 60n * ADA,
+    );
+    await registerRule("unlock_after");
+    await registerRule("spend_limit");
+
+    // 1. Created with both rules: unlocked a minute ago, at most 8 ADA out per transaction.
+    const unlockAt = new Date(Date.now() - 60_000).toISOString();
+    const spendRules = [
+      { kind: "unlock_after", unlockAt },
+      { kind: "spend_limit", lovelace: (8n * ADA).toString() },
+    ];
+    const choice = {
+      signerMemberIds: [ids.alice, ids.bob, ids.eve],
+      threshold: 2,
+      stake: "self",
+      spendRules,
+    };
+    const createRes = await send("POST", `/api/organizations/${org.id}/accounts`, {
+      ...choice,
+      name: "Locked",
+      wallet: await walletContext(),
+    });
+    expect(createRes.statusCode, createRes.body).toBe(200);
+    const { account: made, transaction } = createRes.json() as CreatedAccount;
+    expect(made.settings.spendRules.map((r) => r.kind)).toEqual(["unlock_after", "spend_limit"]);
+    const signed = await send("POST", `/api/transactions/${transaction.id}/witnesses`, {
+      witness: await aliceWallet.signTx(transaction.unsignedCbor, true),
+    });
+    expect(signed.statusCode, signed.body).toBe(200);
+    await until(
+      "the creation with rules to confirm",
+      async () =>
+        (await send("GET", `/api/transactions/${transaction.id}`)).json() as UnsignedTransaction,
+      (t) => t.status === "confirmed" || t.status === "failed",
+    );
+    account = made;
+    await topup(made.address, 25);
+    await until(
+      "the deposit to the treasury with rules",
+      () => chain.utxosAt(made.address),
+      (us) => us.length >= 2,
+    );
+
+    // 2. Over the limit: refused before anyone approves.
+    const over = await send("POST", `/api/accounts/${made.id}/transactions/preview`, {
+      kind: "spend",
+      request: { recipient: bob.address, unit: "lovelace", quantity: (10n * ADA).toString() },
+    });
+    expect(over.statusCode, over.body).toBe(422);
+    expect(over.json().code).toBe("SPEND_LIMIT_EXCEEDED");
+
+    // 3. Within it, approved by Alice and Bob: the final transaction withdraws zero from both
+    // rules, starts at the unlock time, and the chain accepts it.
+    const amount = 5n * ADA;
+    const before = await treasuryLovelace();
+    const proposal = await propose(amount, [ids.alice, ids.bob]);
+    const built = await prepare(proposal.id);
+    const body = deserializeTx(built.cbor).body();
+    const withdrawals = [...(body.withdrawals()?.keys() ?? [])].map(String);
+    expect(withdrawals).toEqual(
+      expect.arrayContaining([
+        ruleScript("unlock_after", chain.networkId).rewardAddress,
+        ruleScript("spend_limit", chain.networkId).rewardAddress,
+      ]),
+    );
+    expect(body.validityStartInterval()).toBeDefined();
+    const first = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
+      witness: await aliceWallet.signTx(built.cbor, true),
+    });
+    expect(first.statusCode, first.body).toBe(200);
+    const bobCookie = await link(ids.bob, () => signInCardano(app, bob), bob.keyHash);
+    const second = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/witnesses`,
+      { witness: await bobWallet.signTx(built.cbor, true) },
+      bobCookie,
+    );
+    expect(second.statusCode, second.body).toBe(200);
+    await confirmed(proposal.id, before - amount);
   });
 });

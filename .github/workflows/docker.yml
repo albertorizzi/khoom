@@ -1,0 +1,73 @@
+# Builds the deployment images (backend/Dockerfile, frontend/Dockerfile) so a
+# change that breaks them shows up in the pull request, not in the deployment.
+# Nothing is pushed: the server builds its own images from main.
+#
+# The CI workflow already builds the code itself (`just build`, `next build`).
+# What only this one checks is the packaging: the Dockerfiles, the dependencies
+# they install and the Next.js standalone output. So a pull request runs it
+# when one of those changes; every push to main runs it anyway.
+name: Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "backend/Dockerfile"
+      - "frontend/Dockerfile"
+      - ".dockerignore"
+      - "package-lock.json"
+      - "**/package.json"
+      - "frontend/next.config.ts"
+      - ".github/workflows/docker.yml"
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            build-args: ""
+          - name: frontend
+            build-args: NEXT_PUBLIC_API_URL=https://khoom-api.node2.wecoode.it
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build ${{ matrix.name }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.name }}/Dockerfile
+          build-args: ${{ matrix.build-args }}
+          push: false
+          load: true
+          tags: khoom-${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      # The image must start and answer on its port. The backend gets no chain
+      # key (chain routes answer 503) and uses its embedded database.
+      - name: Start ${{ matrix.name }}
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          if [ "$NAME" = backend ]; then port=4000; path=/api/health; else port=3000; path=/; fi
+          docker run -d --name app -p "$port:$port" "khoom-$NAME:ci"
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:$port$path" > /dev/null; then
+              echo "$NAME answers on :$port$path"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs app
+          exit 1

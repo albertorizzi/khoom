@@ -166,14 +166,42 @@ export function parseEvaluation(data: unknown) {
   });
 }
 
-/** YaciProvider with an evaluator that understands every redeemer tag. */
+/**
+ * How long a faucet top-up may take. Yaci answers once the transaction is in a block, a few
+ * seconds on a devnet; one that never gets there never answers.
+ */
+export const TOPUP_TIMEOUT_MS = 60_000;
+
+/**
+ * YaciProvider with an evaluator that understands every redeemer tag, and a faucet top-up
+ * that gives up instead of waiting forever.
+ */
 export class DevnetProvider extends YaciProvider {
   private readonly baseUrl: string;
+  private readonly adminBaseUrl: string | undefined;
+  private readonly topupTimeoutMs: number;
 
-  constructor(url: string, adminUrl?: string) {
-    if (adminUrl) super(url, adminUrl);
-    else super(url);
+  // No parameter properties here: tsc assigns them before a `super` call, which throws.
+  constructor(url: string, adminUrl?: string, topupTimeoutMs = TOPUP_TIMEOUT_MS) {
+    super(url, adminUrl);
     this.baseUrl = url.endsWith("/") ? url : `${url}/`;
+    this.adminBaseUrl = adminUrl && (adminUrl.endsWith("/") ? adminUrl : `${adminUrl}/`);
+    this.topupTimeoutMs = topupTimeoutMs;
+  }
+
+  // Mesh's own top-up has no timeout: a request the faucet never answers would hang its
+  // caller, past any retry, until the test's own timeout.
+  override async addressTopup(address: string, amount: string): Promise<void> {
+    if (!this.adminBaseUrl) throw new Error("faucet top-up needs the devnet's admin URL");
+    const response = await fetch(`${this.adminBaseUrl}local-cluster/api/addresses/topup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address, adaAmount: Number.parseInt(amount, 10) }),
+      signal: AbortSignal.timeout(this.topupTimeoutMs),
+    });
+    if (!response.ok) {
+      throw new Error(`faucet top-up failed (HTTP ${response.status}): ${await response.text()}`);
+    }
   }
 
   override async evaluateTx(txHex: string): Promise<ReturnType<typeof parseEvaluation>> {

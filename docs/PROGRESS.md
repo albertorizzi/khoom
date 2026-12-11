@@ -24,7 +24,7 @@
 | M1 | Wallet sign-in (R1) | M0 | `[~]` backend and dApp done, wallet switcher left |
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
-| M4 | Proposals and co-signing (R4) | M3 | `[~]` built and green on the devnet end to end; the preprod run (the "done when") and a browser pass remain |
+| M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
 | M5 | Payroll (R6) | M4 | `[ ]` |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
@@ -161,6 +161,13 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 | M4.13 | BE | Tests: fewer than M, no Cardano signature, digest mismatch, non-signer key, parallel spends on different UTxOs, refusal on a reserved UTxO | M4.6 | `[x]` `backend/test/proposals.test.ts` (26 cases) + devnet walk-through: payment with a Cardano and an Ethereum approval, and with two Cardano signers |
 
 **Done when:** with M = 2 and signers {Cardano, Ethereum}, a payment goes intent → external approval → build → witnesses → submitted → confirmed on preprod, entirely inside Khoom.
+
+> Met on 11 Dec 2026: `just smoke-preprod submit` creates a 2-of-3 treasury with the test wallet,
+> deposits 5 test ADA, then pays 2 back. The wallet proposes, "Eve" (the script's Ethereum test
+> key) approves the digest, the wallet prepares and signs the final transaction, and it confirms:
+> [`a920acb7…7f02`](https://preprod.cardanoscan.io/transaction/a920acb7d64fe4a5163229d99a79ef2330726b5dd8ee404ec1c940c940a07f02),
+> fee 0.52 test ADA paid by the wallet, nothing left reserved. The same throwaway caveats as M3
+> apply; the run with real team wallets through the dApp is what is left.
 
 > Proposed implementation, API contracts, Cardano preparation policy, treasury tabs and payment
 > flow: [`TRANSACTIONS-PLAN.md`](TRANSACTIONS-PLAN.md). It also describes how M5/M6/M8 reuse the

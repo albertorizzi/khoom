@@ -13,7 +13,10 @@
 // off-chain/.env.local (MNEMONIC, preprod test ADA only). The wallet signs in, creates an
 // organization with two more signers (a Cardano key and an Ethereum key, M = 2), creates the
 // treasury, signs the creation with `signTx(cbor, true)` as the dApp does, follows it to
-// confirmed, then pays 5 test ADA to the treasury and reads it in the balance. A wallet with a
+// confirmed, then pays 5 test ADA to the treasury and reads it in the balance. Then the treasury
+// pays 2 test ADA back to the wallet (PRD R4): the wallet proposes it with the Ethereum signer as
+// the second approver, that signer approves the digest, the wallet prepares the final
+// transaction, signs it, and it is followed to confirmed. A wallet with a
 // single UTxO is first split (a payment to itself), so the creation has a collateral apart
 // from its seed. Each transaction is sent once: a failure is reported, never retried.
 import type {
@@ -21,11 +24,13 @@ import type {
   AccountPreview,
   CreatedAccount,
   OrganizationSummary,
+  TransactionDetail,
+  TransactionPreview,
   TreasuryAccount,
   UnsignedTransaction,
   WalletContext,
 } from "@khoom/model";
-import { fromBech32, publicKeyFor } from "@khoom/off-chain";
+import { ethereumAddress, ethereumWalletSign, fromBech32, publicKeyFor } from "@khoom/off-chain";
 import { demeterUrl } from "@khoom/off-chain/node";
 import { MeshWallet, output, type UTxO } from "@meshsdk/core";
 import { deserializeTx, toTxUnspentOutput } from "@meshsdk/core-cst";
@@ -34,7 +39,7 @@ import { createAccount, previewAccount } from "../src/accounts/create.ts";
 import { buildApp } from "../src/app.ts";
 import { type Chain, createChain } from "../src/chain/provider.ts";
 import { createDb, type Db } from "../src/db/client.ts";
-import { members, organizations, users } from "../src/db/schema.ts";
+import { members, organizations, users, userWallets } from "../src/db/schema.ts";
 
 const ADA = 1_000_000n;
 const key = (process.env.DEMETER_API_KEY ?? "").trim();
@@ -143,7 +148,8 @@ const preprodChain = () =>
   });
 
 /** The Ethereum key of the third signer: a fixed test key, never a real one. */
-const ETH_SIGNER = publicKeyFor("ethereum", Uint8Array.from(Buffer.from("55".repeat(32), "hex")));
+const ETH_PRIVATE = Uint8Array.from(Buffer.from("55".repeat(32), "hex"));
+const ETH_SIGNER = publicKeyFor("ethereum", ETH_PRIVATE);
 /** The second Cardano signer: a key hash nobody holds. */
 const BOB_KEY = "b0".repeat(28);
 
@@ -354,8 +360,13 @@ async function submit() {
     chain,
   });
   let cookie = "";
-  const send = async <T>(method: "GET" | "POST", url: string, payload?: object) => {
-    const res = await app.inject({ method, url, payload, headers: cookie ? { cookie } : {} });
+  const send = async <T>(
+    method: "GET" | "POST",
+    url: string,
+    payload?: object,
+    as: string = cookie,
+  ) => {
+    const res = await app.inject({ method, url, payload, headers: as ? { cookie: as } : {} });
     if (res.statusCode !== 200) throw new Error(`${method} ${url}: ${res.statusCode} ${res.body}`);
     return { json: res.json() as T, cookies: res.cookies };
   };
@@ -437,6 +448,99 @@ async function submit() {
       `✓ the balance shows ${expected} lovelace in ${balance.utxoCount} UTxOs ` +
         `(${balance.utxos.filter((u) => u.holdsSettings).length} holding the settings NFT)`,
     );
+
+    // 6. A payment from the treasury back to the wallet, approved by the wallet and Eve.
+    const amount = 2n * ADA;
+    const request = { recipient: address, unit: "lovelace", quantity: amount.toString() };
+    const approvers = [me.id, eve.id];
+    const { json: reviewed } = await send<TransactionPreview>(
+      "POST",
+      `/api/accounts/${account.id}/transactions/preview`,
+      { kind: "spend", request, approverMemberIds: approvers },
+    );
+    const { json: proposal } = await send<TransactionDetail>(
+      "POST",
+      `/api/accounts/${account.id}/transactions`,
+      { kind: "spend", request, approverMemberIds: approvers, previewHash: reviewed.previewHash },
+    );
+    console.log(`Proposal ${proposal.id}: ${proposal.status}, digest ${proposal.digest}`);
+
+    // Eve signs in with her Ethereum key, is linked to her member row, and approves.
+    const { json: eveChallenge } = await send<{ challengeId: string; message: string }>(
+      "POST",
+      "/api/auth/challenge",
+      { chain: "ethereum", address: ethereumAddress(ETH_SIGNER) },
+      "",
+    );
+    const eveVerified = await send(
+      "POST",
+      "/api/auth/verify",
+      {
+        challengeId: eveChallenge.challengeId,
+        proof: {
+          chain: "ethereum",
+          signature: ethereumWalletSign(ETH_PRIVATE, eveChallenge.message),
+        },
+      },
+      "",
+    );
+    const eveSession = eveVerified.cookies.find((c) => c.name === "khoom_session");
+    if (!eveSession) throw new Error("no session cookie for Eve");
+    const [eveWallet] = await handle.db
+      .select()
+      .from(userWallets)
+      .where(eq(userWallets.key, ETH_SIGNER));
+    if (!eveWallet) throw new Error("Eve's wallet was not recorded");
+    await handle.db.update(members).set({ userId: eveWallet.userId }).where(eq(members.id, eve.id));
+    const { json: approved } = await send<TransactionDetail>(
+      "POST",
+      `/api/transactions/${proposal.id}/approvals`,
+      { signature: ethereumWalletSign(ETH_PRIVATE, proposal.approvalMessage ?? "") },
+      `khoom_session=${eveSession.value}`,
+    );
+    console.log(`✓ Eve approved: ${approved.phase}`);
+    if (approved.phase !== "ready_to_build") throw new Error("the proposal is not ready to build");
+
+    // The wallet prepares the final transaction with its UTxOs as they are now, and signs it.
+    await until(
+      "the wallet's change from the deposit",
+      () => chain.utxosAt(address),
+      (us) => us.length > 0,
+    );
+    const { json: prepared } = await send<TransactionDetail>(
+      "POST",
+      `/api/transactions/${proposal.id}/build`,
+      { wallet: walletContext(address, await chain.utxosAt(address)) },
+    );
+    if (!prepared.built) throw new Error("no built transaction");
+    console.log(
+      `Payment ${prepared.built.txHash}: fee ${prepared.built.fee} lovelace, valid until ${prepared.built.validUntil}`,
+    );
+    const paymentWitness = await wallet.signTx(prepared.built.cbor, true);
+    const { json: sent } = await send<TransactionDetail>(
+      "POST",
+      `/api/transactions/${proposal.id}/witnesses`,
+      { witness: paymentWitness },
+    );
+    console.log(`Payment sent: ${sent.status}`);
+    const paid = await until(
+      "the payment to confirm",
+      async () => (await send<TransactionDetail>("GET", `/api/transactions/${proposal.id}`)).json,
+      (t) => t.status === "confirmed" || t.status === "failed" || t.status === "expired",
+    );
+    if (paid.status !== "confirmed") {
+      throw new Error(`the payment is ${paid.status}: ${JSON.stringify(paid.error)}`);
+    }
+    console.log(`✓ the payment is confirmed: ${paid.txHash}`);
+    const after = await until(
+      "the payment in the balance",
+      async () => (await send<AccountBalance>("GET", `/api/accounts/${account.id}/balance`)).json,
+      (b) =>
+        BigInt(b.assets.find((a) => a.unit === "lovelace")?.quantity ?? "0") === expected - amount,
+    );
+    if (after.reservedAssets.length > 0)
+      throw new Error("funds are still reserved after the payment");
+    console.log(`✓ the treasury holds ${expected - amount} lovelace, nothing reserved`);
     console.log(`Treasury: ${account.address}`);
   } finally {
     await app.close();

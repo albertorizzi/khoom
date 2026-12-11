@@ -8,7 +8,7 @@
 // transactions. They are here already, with a sentence, so the page does not change shape
 // when spending arrives.
 
-import { ArrowDownToLine, Landmark, Loader2 } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, Landmark, Loader2 } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -22,7 +22,11 @@ import { SignersSection } from "@/components/treasury/detail/SignersSection";
 import { TransactionsSection } from "@/components/treasury/detail/TransactionsSection";
 import { UtxosSection } from "@/components/treasury/detail/UtxosSection";
 import { TreasuryAddress } from "@/components/treasury/TreasuryAddress";
-import { StatusBadge, ThresholdBadge } from "@/components/treasury/TreasuryBadges";
+import {
+  StatusBadge,
+  ThresholdBadge,
+  TreasuryMembershipBadge,
+} from "@/components/treasury/TreasuryBadges";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -87,10 +91,19 @@ function Detail() {
     <div className="flex flex-col gap-6">
       <PageHero
         title={account.name}
+        back={
+          <Button variant="ghost" size="sm" asChild>
+            <Link href={`/o/${organization.id}/treasury`}>
+              <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+              Treasuries
+            </Link>
+          </Button>
+        }
         description={`A multisig smart account. ${thresholdSentence(threshold, signers.length)}`}
         actions={
           <>
             <ThresholdBadge threshold={threshold} signers={signers.length} />
+            <TreasuryMembershipBadge account={account} />
             {active ? null : <StatusBadge status={account.status} />}
             {organization.roles.isAdmin ? <RenameTreasury account={account} /> : null}
             <Button onClick={() => setDepositing(true)} disabled={!active}>

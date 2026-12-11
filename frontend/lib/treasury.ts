@@ -2,7 +2,7 @@
 // create, what a threshold means in words, and how an asset reads. Pure, so they are tested
 // without a page.
 
-import type { Chain, Invitation, Member, TreasuryAccount } from "@khoom/model";
+import type { AccountCost, Chain, Invitation, Member, TreasuryAccount } from "@khoom/model";
 import { formatAmount } from "@/lib/format";
 
 /** A member who can be put in a treasury's signer list: a signer with a proved key. */
@@ -81,6 +81,10 @@ export function thresholdSentence(threshold: number, signers: number): string {
 /** Lovelace as ADA, with the digits a cost needs. */
 export const ada = (lovelace: string, fractionDigits = 2) =>
   formatAmount({ amount: lovelace, decimals: 6, symbol: "ADA" }, fractionDigits);
+
+/** The estimated wallet debit excludes collateral, which is not consumed on success. */
+export const estimatedCreationDebit = (cost: AccountCost) =>
+  (BigInt(cost.settingsOutput) + BigInt(cost.stakeDeposit) + BigInt(cost.estimatedFee)).toString();
 
 /**
  * An asset as a person reads it. ADA by name; a native token by its name when the hex decodes

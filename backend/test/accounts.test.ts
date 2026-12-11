@@ -48,7 +48,7 @@ beforeAll(async () => {
   bob = await cardanoTestWallet(MNEMONIC_B);
 });
 
-type Method = "GET" | "POST" | "PATCH";
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
 const send = (
   app: FastifyInstance,
   method: Method,
@@ -714,5 +714,82 @@ describe("treasury balance and name", () => {
     const outsider = await signInEthereum(s.app, OUTSIDER);
     const refused = await send(s.app, "PATCH", url, outsider, { name: "Mine" });
     expect(refused.statusCode).toBe(404);
+  });
+});
+
+describe("deleting an unsigned treasury draft", () => {
+  it("removes a draft and superseded unsigned creations, then allows its seed to be used again", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const first = await created(s);
+    const second = await created(s);
+    expect(second.account.id).toBe(first.account.id);
+    const res = await send(s.app, "DELETE", `/api/accounts/${first.account.id}`, s.aliceCookie);
+    expect(res.statusCode, res.body).toBe(204);
+    expect(res.body).toBe("");
+    expect(await s.db.select().from(accounts)).toHaveLength(0);
+    expect(await s.db.select().from(accountMembers)).toHaveLength(0);
+    expect(await s.db.select().from(transactions)).toHaveLength(0);
+    expect((s.chain as FakeChain).submitted).toHaveLength(0);
+    const list = await send(s.app, "GET", `/api/organizations/${s.org.id}/accounts`, s.aliceCookie);
+    expect(list.json()).toEqual([]);
+    const next = await created(s);
+    expect(next.account.id).not.toBe(first.account.id);
+    expect(next.account.address).toBe(first.account.address);
+  });
+
+  it("requires an admin, hides drafts from outsiders and requires a session", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account } = await created(s);
+    const url = `/api/accounts/${account.id}`;
+    expect((await send(s.app, "DELETE", url)).statusCode).toBe(401);
+    expect((await send(s.app, "DELETE", url, s.bobCookie)).statusCode).toBe(403);
+    const outsider = await signInEthereum(s.app, OUTSIDER);
+    expect((await send(s.app, "DELETE", url, outsider)).statusCode).toBe(404);
+    expect(await s.db.select().from(accounts)).toHaveLength(1);
+  });
+
+  it.each([false, true])(
+    "keeps a signed creation when submission is uncertain: %s",
+    async (uncertain) => {
+      const s = await setup();
+      await using _ = s.harness;
+      const { account, transaction, wallet } = await created(s);
+      const chain = s.chain as FakeChain;
+      chain.failSubmit.next = uncertain;
+      const signed = await send(
+        s.app,
+        "POST",
+        `/api/transactions/${transaction.id}/witnesses`,
+        s.aliceCookie,
+        {
+          witness: await wallet.signTx(transaction.unsignedCbor),
+        },
+      );
+      expect(signed.statusCode).toBe(uncertain ? 503 : 200);
+      const res = await send(s.app, "DELETE", `/api/accounts/${account.id}`, s.aliceCookie);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe("ACCOUNT_NOT_DELETABLE");
+      expect(await s.db.select().from(accounts)).toHaveLength(1);
+      expect(await s.db.select().from(transactions)).toHaveLength(1);
+      expect(await s.db.select().from(transactionSignatures)).toHaveLength(1);
+    },
+  );
+
+  it("keeps an active treasury and its transaction history", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account, transaction, wallet } = await created(s);
+    await send(s.app, "POST", `/api/transactions/${transaction.id}/witnesses`, s.aliceCookie, {
+      witness: await wallet.signTx(transaction.unsignedCbor),
+    });
+    (s.chain as FakeChain).confirmed.add(transaction.txHash as string);
+    const current = await send(s.app, "GET", `/api/accounts/${account.id}`, s.aliceCookie);
+    expect(current.json().status).toBe("active");
+    expect(
+      (await send(s.app, "DELETE", `/api/accounts/${account.id}`, s.aliceCookie)).statusCode,
+    ).toBe(409);
+    expect(await s.db.select().from(transactions)).toHaveLength(1);
   });
 });

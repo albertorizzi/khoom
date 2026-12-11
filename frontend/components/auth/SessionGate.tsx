@@ -9,6 +9,7 @@
 
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
+import { SessionWalletNotice } from "@/components/auth/SessionWalletNotice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { errorMessage } from "@/lib/errors";
@@ -53,5 +54,10 @@ export function SessionGate({
     );
   }
   if (isPending || !allowed) return <Loading />;
-  return children;
+  return (
+    <>
+      {needs === "in" && session ? <SessionWalletNotice session={session} /> : null}
+      {children}
+    </>
+  );
 }

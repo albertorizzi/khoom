@@ -23,6 +23,7 @@ import {
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import { ConnectCardanoWallet } from "@/components/treasury/ConnectCardanoWallet";
+import { DeleteDraftDialog } from "@/components/treasury/DeleteDraftDialog";
 import { TreasuryAddress } from "@/components/treasury/TreasuryAddress";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
@@ -292,6 +293,19 @@ export function CreationProgress({
                 <span className="sr-only">Reading the transaction…</span>
               </div>
             )}
+
+            {organization.roles.isAdmin &&
+            data.status === "creating" &&
+            !sending &&
+            ((status === "awaiting_signatures" && transaction.data?.collected === 0) ||
+              !transactionId) ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+                <p className="text-xs text-muted-foreground">
+                  Not ready? Keep this draft to sign later, or delete it.
+                </p>
+                <DeleteDraftDialog account={data} disabled={phase !== "idle"} />
+              </div>
+            ) : null}
 
             {txHash ? (
               <div className="flex flex-wrap items-center gap-2 px-3.5 py-3 text-xs">

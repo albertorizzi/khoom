@@ -73,3 +73,22 @@ export function useRenameAccount(accountId: string) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queries.accounts.all }),
   });
 }
+
+export function useDeleteAccountDraft(accountId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.accounts.deleteDraft(accountId),
+    meta: { silent: true },
+    onSuccess: async () => {
+      queryClient.removeQueries({
+        queryKey: queries.accounts.get(accountId).queryKey,
+        type: "inactive",
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queries.accounts.all, refetchType: "none" }),
+        queryClient.invalidateQueries({ queryKey: queries.organizations.all }),
+        queryClient.invalidateQueries({ queryKey: queries.transactions.all, refetchType: "none" }),
+      ]);
+    },
+  });
+}

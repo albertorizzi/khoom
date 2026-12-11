@@ -37,4 +37,6 @@ export const accountsApi = {
   /** Only the name: it is off-chain, so no approval is needed. */
   rename: (accountId: string, body: UpdateAccount) =>
     http.patch<TreasuryAccount>(`${ACCOUNTS}/${accountId}`, body),
+
+  deleteDraft: (accountId: string) => http.delete<void>(`${ACCOUNTS}/${accountId}`),
 };

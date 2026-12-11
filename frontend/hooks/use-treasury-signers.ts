@@ -36,5 +36,6 @@ export function useTreasurySigners(organization: OrganizationSummary) {
     isPending: members.isPending,
     error: members.error,
     session,
+    refresh: () => Promise.all([members.refetch(), invitations.refetch()]),
   };
 }

@@ -6,6 +6,7 @@
 //   GET   /api/accounts/:accountId                 → TreasuryAccount              (members)
 //   GET   /api/accounts/:accountId/balance         → AccountBalance               (members)
 //   PATCH /api/accounts/:accountId                 UpdateAccount → TreasuryAccount (admins)
+//   DELETE /api/accounts/:accountId                → 204, unsigned drafts only (admins)
 import { type Static, Type } from "typebox";
 import { Chain } from "./auth.ts";
 import {

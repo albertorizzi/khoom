@@ -168,6 +168,7 @@ Every transaction row except a `claim` belongs to an account
 | `GET /api/accounts/:accountId` | member | → `TreasuryAccount` (with `creationTransactionId`, so a page can resume a creation). While the treasury is `creating`, its creation transaction is followed first, as `GET /api/transactions/:id` does, so the answer can already be `active` or `failed` |
 | `GET /api/accounts/:accountId/balance` | member | → `AccountBalance { assets, utxoCount, utxos }` from the chain, cached 15 s |
 | `PATCH /api/accounts/:accountId` | admin | `{ name }` → `TreasuryAccount`. Off chain only |
+| `DELETE /api/accounts/:accountId` | admin | → `204`. Removes an unsigned creation draft, its unsigned transaction records and signer links. Refused with `409 ACCOUNT_NOT_DELETABLE` once any signature, submission attempt or on-chain activity is recorded. Transaction rows are locked against concurrent signing before removal. |
 | `GET /api/transactions/:id` | member | → `UnsignedTransaction`. Also how a transaction is followed (below) |
 | `POST /api/transactions/:id/witnesses` | a member whose Cardano key the body requires | `{ witness }` (what `signTx(cbor, true)` returns) → `UnsignedTransaction` |
 
@@ -186,6 +187,8 @@ Refusals, each with a message the dApp shows as is:
 | 403 | `NOT_A_MEMBER` | a route under `/api/organizations/:id/` called by someone who is not a member of it (whether or not it exists) |
 | 404 | `ACCOUNT_NOT_FOUND`, `TRANSACTION_NOT_FOUND` | `/api/accounts/*` and `/api/transactions/*`: unknown, or not in the caller's organizations |
 | 409 | `CREATION_IN_PROGRESS` | the same creation (same seed, so same address) is being stored by another request |
+| 409 | `ACCOUNT_NOT_DELETABLE` | deleting an active treasury, or a draft with a signature, submission attempt or a transaction other than an unsigned creation |
+| 409 | `ACCOUNT_BUSY` | a concurrent update or signature holds a draft's rows; deletion takes non-waiting locks to avoid blocking submission |
 | 422 | `WALLET_TOO_POOR` | under the total, or fewer than two UTxOs; the message states each amount |
 | 422 | `NO_SEED_UTXO` | no usable seed (only collateral, or every UTxO seeds a live creation) |
 | 403 | `WITNESS_NOT_A_SIGNER` | the caller's key is not required by this transaction |
@@ -206,6 +209,14 @@ Refusals, each with a message the dApp shows as is:
 
 The settings are copied from the creation's intent into `accounts.settings`
 on confirmation, never on submission.
+
+An admin can delete a `creating` treasury while all its creation transactions
+are unsigned (`awaiting_signatures` or superseded `expired` records), with no
+stored signatures, errors or submission timestamps. Nothing has been sent to
+the chain; deletion removes the draft and frees its seed for a new creation.
+Closing the wizard or rejecting the wallet prompt keeps the draft available
+to resume or delete. A signed creation is retained even when submission has
+an unknown outcome.
 
 ### Transaction (`transactions.status`)
 

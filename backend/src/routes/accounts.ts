@@ -15,7 +15,7 @@ import {
 } from "@khoom/model";
 import { SETTINGS_TOKEN_NAME } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { Type } from "typebox";
 import { createAccount, previewAccount } from "../accounts/create.ts";
 import {
@@ -24,7 +24,8 @@ import {
   toTreasuryAccount,
   toTreasuryAccounts,
 } from "../accounts/views.ts";
-import { accounts, transactions } from "../db/schema.ts";
+import { accounts, transactionSignatures, transactions } from "../db/schema.ts";
+import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
 import { sessionUserId } from "../plugins/session.ts";
 import { type Log, refreshTransaction } from "../transactions/service.ts";
@@ -209,6 +210,77 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         .where(eq(accounts.id, account.id))
         .returning();
       return toTreasuryAccount(db, renamed ?? account);
+    },
+  );
+
+  app.delete(
+    "/api/accounts/:accountId",
+    { schema: { params: AccountParams, response: { 204: Type.Null() } } },
+    async (request, reply) => {
+      const { account } = await requireAccount(
+        db,
+        request.params.accountId,
+        sessionUserId(request),
+        { admin: true },
+      );
+      try {
+        await db.transaction(async (tx) => {
+          const [current] = await tx
+            .select()
+            .from(accounts)
+            .where(eq(accounts.id, account.id))
+            .for("update", { noWait: true });
+          if (!current) throw apiError(404, "ACCOUNT_NOT_FOUND", "There is no such treasury.");
+          // The witness endpoint locks these same rows before storing a signature or submitting.
+          const drafts = await tx
+            .select()
+            .from(transactions)
+            .where(eq(transactions.accountId, account.id))
+            .orderBy(transactions.id)
+            .for("update", { noWait: true });
+          const ids = drafts.map((draft) => draft.id);
+          const signatures =
+            ids.length === 0
+              ? []
+              : await tx
+                  .select({ id: transactionSignatures.id })
+                  .from(transactionSignatures)
+                  .where(inArray(transactionSignatures.transactionId, ids))
+                  .limit(1);
+          if (
+            current.status !== "creating" ||
+            signatures.length > 0 ||
+            drafts.some(
+              (draft) =>
+                draft.kind !== "account_create" ||
+                !["awaiting_signatures", "expired"].includes(draft.status) ||
+                draft.error !== null ||
+                draft.submittedBy !== null ||
+                draft.submittedAt !== null ||
+                draft.confirmedAt !== null,
+            )
+          ) {
+            throw apiError(
+              409,
+              "ACCOUNT_NOT_DELETABLE",
+              "Only an unsigned treasury draft can be deleted. A signed or submitted creation must be kept.",
+            );
+          }
+          await tx.delete(transactions).where(eq(transactions.accountId, account.id));
+          await tx.delete(accounts).where(eq(accounts.id, account.id));
+        });
+      } catch (error) {
+        const pg = error as { code?: string; cause?: { code?: string } } | null;
+        if (pg?.code === "55P03" || pg?.cause?.code === "55P03") {
+          throw apiError(
+            409,
+            "ACCOUNT_BUSY",
+            "This treasury is being updated or signed. Refresh its creation status before trying again.",
+          );
+        }
+        throw error;
+      }
+      return reply.code(204).send(null);
     },
   );
 };

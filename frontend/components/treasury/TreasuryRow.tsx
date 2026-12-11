@@ -12,7 +12,7 @@ import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { shortAddress } from "@/lib/format";
 import { ada, assetAmount, creationHref, fundAssets } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
-import { StatusBadge, ThresholdBadge } from "./TreasuryBadges";
+import { StatusBadge, ThresholdBadge, TreasuryMembershipBadge } from "./TreasuryBadges";
 
 export function TreasuryRow({ account }: { account: TreasuryAccount }) {
   const active = account.status === "active";
@@ -42,6 +42,7 @@ export function TreasuryRow({ account }: { account: TreasuryAccount }) {
             signers={account.settings.signers.length}
           />
           {active ? null : <StatusBadge status={account.status} />}
+          <TreasuryMembershipBadge account={account} />
           {/* The slot M4 fills: "waiting for your signature" on a treasury with a spend this
               user has not approved yet. */}
         </span>

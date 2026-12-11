@@ -26,11 +26,13 @@ import {
   RotateCw,
   TriangleAlert,
   Type,
+  UserPlus,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { InviteMemberDialog } from "@/components/organizations/InviteMemberDialog";
 import { ConnectCardanoWallet } from "@/components/treasury/ConnectCardanoWallet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +57,7 @@ import {
   ada,
   CREATE_BLOCKER_SENTENCE,
   type EligibleSigner,
+  estimatedCreationDebit,
   majority,
   thresholdSentence,
 } from "@/lib/treasury";
@@ -68,7 +71,7 @@ const NAME_MAX = 80;
 
 export function CreateTreasuryWizard({ organization }: { organization: OrganizationSummary }) {
   const router = useRouter();
-  const { signers, me, pending, blocker, isPending, error, session } =
+  const { signers, me, pending, blocker, isPending, error, session, refresh } =
     useTreasurySigners(organization);
 
   const [step, setStep] = useState<WizardStep>(0);
@@ -112,6 +115,7 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
       signers={step >= 3 && preview.data ? preview.data.signers : step >= 1 ? chosen : []}
       threshold={step >= 2 ? threshold : null}
       cost={step >= 3 ? preview.data?.cost : undefined}
+      loading={step === 3 && (preview.isPending || preview.isIdle)}
     />
   );
 
@@ -199,6 +203,7 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
             })
           }
           pending={pending}
+          onRefresh={refresh}
           chosen={chosen}
           onBack={() => goTo(0)}
           onNext={() => goTo(2)}
@@ -214,6 +219,7 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
       ) : (
         <ReviewStep
           preview={preview}
+          signerCount={chosen.length}
           onRetry={() => preview.mutate(request)}
           onBack={() => goTo(2)}
           wallet={
@@ -341,6 +347,7 @@ function SignersStep({
   chosen,
   onBack,
   onNext,
+  onRefresh,
 }: {
   organizationId: string;
   signers: readonly EligibleSigner[];
@@ -350,8 +357,11 @@ function SignersStep({
   chosen: readonly EligibleSigner[];
   onBack: () => void;
   onNext: () => void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const hasCardano = chosen.some((one) => one.chain === "cardano");
+  const [inviting, setInviting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   return (
     <Section>
@@ -361,8 +371,9 @@ function SignersStep({
         count={`${chosen.length} chosen`}
         description="Everyone chosen here approves outflows with their own key. Members without a signing key are not listed."
         action={
-          <Button variant="ghost" size="sm" asChild>
-            <Link href={`/o/${organizationId}/members`}>Members</Link>
+          <Button variant="outline" size="sm" onClick={() => setInviting(true)}>
+            <UserPlus data-icon="inline-start" aria-hidden="true" />
+            Add member
           </Button>
         }
       />
@@ -420,6 +431,33 @@ function SignersStep({
           </SectionRow>
         ))}
 
+        {pending.length > 0 ? (
+          <SectionRow>
+            <span className="flex-1 text-xs text-muted-foreground">
+              Once they accept, refresh to choose them as signers.
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={refreshing}
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  await onRefresh();
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+            >
+              <RotateCw
+                data-icon="inline-start"
+                aria-hidden="true"
+                className={cn(refreshing && "animate-spin")}
+              />
+              Refresh
+            </Button>
+          </SectionRow>
+        ) : null}
         <div className="flex items-start gap-2 bg-muted/30 px-3.5 py-3 text-xs text-pretty text-muted-foreground">
           <KeyRound aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           <span>
@@ -446,6 +484,11 @@ function SignersStep({
           }
         />
       </SectionPanel>
+      <InviteMemberDialog
+        organizationId={organizationId}
+        open={inviting}
+        onOpenChange={setInviting}
+      />
     </Section>
   );
 }
@@ -551,6 +594,7 @@ function ThresholdStep({
 
 function ReviewStep({
   preview,
+  signerCount,
   onRetry,
   onBack,
   wallet,
@@ -560,6 +604,7 @@ function ReviewStep({
   onBuild,
 }: {
   preview: ReturnType<typeof useAccountPreview>;
+  signerCount: number;
   onRetry: () => void;
   onBack: () => void;
   wallet: ReactNode;
@@ -569,6 +614,7 @@ function ReviewStep({
   onBuild: () => void;
 }) {
   const data = preview.data;
+  const loading = preview.isPending || preview.isIdle;
 
   return (
     <div className="flex flex-col gap-4">
@@ -579,10 +625,17 @@ function ReviewStep({
           description="Signers in the order the chain will list them: an approval refers to a signer by this number."
         />
         <SectionPanel>
-          {preview.isPending || preview.isIdle ? (
-            <div className="space-y-3 p-4" aria-busy="true">
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-8 w-4/5" />
+          {loading ? (
+            <div className="divide-y divide-border/60" aria-busy="true">
+              {Array.from(
+                { length: signerCount + 2 },
+                (_, index) => `review-placeholder-${index}`,
+              ).map((id) => (
+                <SectionRow key={id}>
+                  <Skeleton className="size-6 shrink-0 rounded-full" />
+                  <Skeleton className="h-5 w-3/5" />
+                </SectionRow>
+              ))}
               <span className="sr-only">Working out the order and the cost…</span>
             </div>
           ) : preview.isError ? (
@@ -629,29 +682,41 @@ function ReviewStep({
         </SectionPanel>
       </Section>
 
-      {data ? (
+      {data || loading ? (
         <Section>
           <SectionHeader
             icon={Coins}
-            title="What your wallet pays"
-            description="One transaction, signed once, by your Cardano wallet."
+            title="Creation cost"
+            description="The estimated debit and the balance your wallet needs are different."
           />
           <SectionPanel>
-            <CostRow amount={ada(data.cost.estimatedFee)}>The network fee, estimated.</CostRow>
-            <CostRow amount={ada(data.cost.settingsOutput)}>
+            <CostRow amount={data ? ada(data.cost.estimatedFee) : undefined}>
+              The network fee, estimated.
+            </CostRow>
+            <CostRow amount={data ? ada(data.cost.settingsOutput) : undefined}>
               Stays locked with the settings NFT, which holds the signers and the threshold.
             </CostRow>
-            <CostRow amount={ada(data.cost.stakeDeposit)}>
+            <CostRow amount={data ? ada(data.cost.stakeDeposit) : undefined}>
               The stake deposit. Refundable: it comes back if the stake credential is ever
               deregistered.
             </CostRow>
-            <CostRow amount={ada(data.cost.collateral)}>
+            <CostRow amount={data ? ada(estimatedCreationDebit(data.cost)) : undefined} strong>
+              Estimated debit: settings + stake deposit + network fee. Your wallet shows the final
+              amounts before signing.
+            </CostRow>
+            <CostRow amount={data ? ada(data.cost.collateral) : undefined}>
               Collateral your wallet must show. It is not spent: it would only be taken if a script
               failed on chain.
             </CostRow>
-            <CostRow amount={ada(data.cost.total)} strong>
-              What your wallet must hold, in more than one UTxO.
+            <CostRow amount={data ? ada(data.cost.total) : undefined} strong>
+              Minimum wallet balance, including collateral. This is not a payment. Keep it in at
+              least two UTxOs.
             </CostRow>
+            <p className="px-3.5 py-3 text-xs text-pretty text-muted-foreground">
+              Your wallet may show a large input and a change output returning to you. Only their
+              difference leaves your wallet. Collateral inputs are separate and stay in your wallet
+              when the transaction succeeds.
+            </p>
           </SectionPanel>
         </Section>
       ) : null}
@@ -703,7 +768,7 @@ function CostRow({
   strong = false,
   children,
 }: {
-  amount: string;
+  amount?: string;
   strong?: boolean;
   children: ReactNode;
 }) {
@@ -718,7 +783,7 @@ function CostRow({
         {children}
       </span>
       <span className={cn("shrink-0 text-sm tabular-nums", strong && "font-semibold")}>
-        {amount}
+        {amount ?? <Skeleton className="h-5 w-20" />}
       </span>
     </SectionRow>
   );

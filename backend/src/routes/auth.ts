@@ -100,21 +100,21 @@ export const authRoutes: FastifyPluginAsyncTypebox<{
     "/api/auth/challenge",
     { schema: { body: ChallengeRequest, response: { 200: Challenge } } },
     async ({ body }) => {
-      checkSignInAddress(body.chain, body.address, opts.network);
+      const address = checkSignInAddress(body.chain, body.address, opts.network);
       const issuedAt = new Date();
       const expiresAt = new Date(issuedAt.getTime() + CHALLENGE_TTL_MS);
       const nonce = newNonce();
       const message = signInMessage({
         domain: opts.domain,
         chain: body.chain,
-        address: body.address,
+        address,
         nonce,
         issuedAt,
         expiresAt,
       });
       const [row] = await db
         .insert(authChallenges)
-        .values({ chain: body.chain, address: body.address, nonce, message, expiresAt })
+        .values({ chain: body.chain, address, nonce, message, expiresAt })
         .returning();
       if (!row) throw new Error("the challenge was not stored");
       return { challengeId: row.id, message, expiresAt: expiresAt.toISOString() };

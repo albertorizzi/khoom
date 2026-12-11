@@ -9,9 +9,7 @@
 // `backend/src/routes/organizations.ts`), restated here as a disabled control or a sentence
 // rather than discovered as a 400.
 //
-//   · Bitcoin is shown and disabled: a Bitcoin key is already a valid signer on chain, but
-//     accepting means signing in, and Bitcoin sign-in is P1.
-//   · An Ethereum invitation can only be a signer: payroll pays on Cardano
+//   · Ethereum and Bitcoin invitations can only be signers: payroll pays on Cardano
 //     (`EMPLOYEE_NEEDS_CARDANO`).
 //   · A salary belongs to an employee, is required for one and refused for anyone else
 //     (`SALARY_REQUIRED`, `SALARY_NOT_EMPLOYEE`, `SALARY_ZERO`).
@@ -23,7 +21,7 @@
 // On success the dialog does not close: the link is the point of the whole exercise, and
 // Khoom sends nothing — the admin has to copy it.
 
-import type { CreateInvitation } from "@khoom/model";
+import type { Chain, CreateInvitation } from "@khoom/model";
 import { Check, Copy, Send, UserPlus } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -51,7 +49,7 @@ import { CHAIN_NAME, toApiChain, toWalletChain } from "@/network/api/chains";
  */
 const SALARY_ASSET = { unit: "lovelace", label: "ADA", decimals: 6 } as const;
 
-const CHAINS = (["cardano", "ethereum"] as const).map((chain) => ({
+const CHAINS = (["cardano", "ethereum", "bitcoin"] as const).map((chain) => ({
   chain,
   label: CHAIN_NAME[chain],
   available: SIGN_IN_CHAINS.includes(toWalletChain(chain)),
@@ -83,7 +81,7 @@ export function InviteMemberDialog({
   const signerId = useId();
   const employeeId = useId();
 
-  const [chain, setChain] = useState<"cardano" | "ethereum">("cardano");
+  const [chain, setChain] = useState<Chain>("cardano");
   const [address, setAddress] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [isSigner, setIsSigner] = useState(true);
@@ -92,7 +90,7 @@ export function InviteMemberDialog({
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Payroll pays on Cardano, so an Ethereum invitation cannot carry the employee role.
+  // Payroll pays on Cardano, so external signers cannot carry the employee role here.
   const employeePossible = chain === "cardano";
   const employee = isEmployee && employeePossible;
   const quantity = employee ? toQuantity(salary, SALARY_ASSET.decimals) : null;
@@ -179,7 +177,7 @@ export function InviteMemberDialog({
                     disabled={!option.available}
                     onClick={() => {
                       setChain(option.chain);
-                      if (option.chain === "ethereum") setIsEmployee(false);
+                      if (option.chain !== "cardano") setIsEmployee(false);
                     }}
                     className={cn(
                       "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
@@ -193,26 +191,23 @@ export function InviteMemberDialog({
                     {option.label}
                   </button>
                 ))}
-                <span className="inline-flex items-center gap-2 rounded-full border border-dashed border-border px-3 py-1.5 text-xs text-muted-foreground">
-                  <ChainGlyph chain="btc" className="size-3.5" />
-                  Bitcoin — not yet
-                </span>
               </div>
-              <p className="text-xs text-pretty text-muted-foreground">
-                A Bitcoin key can already approve a spend on chain, but accepting an invitation
-                means signing in, and Bitcoin sign-in is not open yet.
-              </p>
+              {chain === "bitcoin" ? (
+                <p className="text-xs text-pretty text-muted-foreground">
+                  Use their Legacy or SegWit payment address, not their Taproot / Ordinals address.
+                </p>
+              ) : null}
             </fieldset>
 
             <div className="space-y-2">
-              <Label htmlFor={addressId}>
-                {chain === "cardano" ? "Cardano address" : "Ethereum address"}
-              </Label>
+              <Label htmlFor={addressId}>{CHAIN_NAME[chain]} address</Label>
               <Input
                 id={addressId}
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
-                placeholder={chain === "cardano" ? "addr_test1…" : "0x…"}
+                placeholder={
+                  chain === "cardano" ? "addr_test1…" : chain === "ethereum" ? "0x…" : "bc1q… / 3…"
+                }
                 spellCheck={false}
                 autoComplete="off"
                 className="font-mono text-xs"
@@ -222,7 +217,9 @@ export function InviteMemberDialog({
               <p className="text-xs text-pretty text-muted-foreground">
                 {chain === "cardano"
                   ? "Any address of the same payment key matches, so they can accept from another account of the same wallet."
-                  : "The address MetaMask signs with. Its public key is recovered when they accept."}
+                  : chain === "ethereum"
+                    ? "The address MetaMask signs with. Its public key is recovered when they accept."
+                    : "The payment address they connect with in Unisat or Xverse."}
               </p>
             </div>
 

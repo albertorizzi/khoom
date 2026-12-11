@@ -21,6 +21,7 @@ import {
   recoverBitcoinPublicKey,
   recoverEthereumPublicKey,
 } from "../smart-account/wallets.js";
+import { bitcoinAddressInfo, bitcoinKeyMatchesAddress } from "./bitcoin.js";
 
 /** The chains a user can sign in with. The names are those of `Signer["type"]`. */
 export type ProofChain = "cardano" | "ethereum" | "bitcoin";
@@ -41,7 +42,7 @@ export type ProofReason =
   | "address-mismatch"
   /** The address cannot sign: a script address, or not an address of this chain. */
   | "unsigned-address"
-  /** The chain is not accepted for sign-in yet (Bitcoin: P1). */
+  /** The chain is not accepted for sign-in. */
   | "unsupported-chain";
 
 export class ProofError extends Error {
@@ -103,7 +104,7 @@ function coseKeyHash(coseKey: string): string {
 /**
  * Checks `proof` against `message` and `address`, and returns the key that signed, in the
  * form the chain is identified by and `smart_account` lists it: the payment key hash on
- * Cardano, the 33-byte compressed public key on Ethereum.
+ * Cardano, the 33-byte compressed public key on Ethereum and Bitcoin.
  *
  * Throws `ProofError` and nothing else: every failure is one of `ProofReason`.
  */
@@ -149,12 +150,20 @@ export async function verifyProof({
       return { key };
     }
 
-    case "bitcoin":
-      // `recoverBitcoinPublicKey` works, but a Bitcoin address can be P2PKH, P2WPKH or
-      // P2TR of the same key: without that encoding there is nothing to compare the
-      // recovered key against, so sign-in with Bitcoin stays P1 (PRD §9 P1.1).
-      void recoverBitcoinPublicKey;
-      throw new ProofError("unsupported-chain", "signing in with a Bitcoin wallet is not available yet");
+    case "bitcoin": {
+      const decoded = bitcoinAddressInfo(address);
+      if (!decoded) throw new ProofError("unsigned-address", "use a Bitcoin Legacy or SegWit payment address");
+      let key: string;
+      try {
+        key = recoverBitcoinPublicKey(message, proof.signature);
+      } catch {
+        throw new ProofError("invalid-signature", "the Bitcoin signature could not be read");
+      }
+      if (!bitcoinKeyMatchesAddress(key, decoded)) {
+        throw new ProofError("address-mismatch", "that signature is by another key");
+      }
+      return { key };
+    }
   }
 }
 

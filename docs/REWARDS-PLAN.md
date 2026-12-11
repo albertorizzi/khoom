@@ -151,10 +151,13 @@ reclaim is already 12.2 kB on preprod.
 - `payrolls.drop_id` (nullable, FK): a payroll row of a drop belongs to it; payroll runs leave it
   null. `payrolls.shard` already exists.
 - `payroll_leaves.member_id` stays null for drops.
-- Model (`model/src/rewards.ts`): `RewardFundingRequest` (`unit`, `rows`, `schedule`, `label`),
-  `RewardFundingSummary` (recipients, total, per unlock date, shards, fee, debit), `RewardDrop`,
-  `RewardDropDetail` (unlock dates with claimed / unclaimed, top recipients). `MyClaim` gains
-  `source` and `dropLabel`.
+- Model (`model/src/rewards.ts`): `RewardFundingRequest` (`unit`, `csv`, `schedule`, `label`),
+  `RewardFundingSummary` (the decimals the CSV was read with, recipients, total, per unlock date,
+  shards, the 10 largest amounts, fee, debit), `RewardDrop`, `RewardDropDetail` (unlock dates
+  with claimed / unclaimed, top recipients). `MyClaim` gains `source` and `dropLabel`.
+  `ApiError` gains `lines`: the CSV's lines at fault.
+- Decimals of the CSV: 6 for ADA; a token's from `KHOOM_FEE_TOKENS` when it is priced there;
+  otherwise base units (the dApp shows token quantities raw for the same reason).
 - Intents: `reward_funding` in `PROPOSAL_KINDS`, with its summary, effects (`recordFunding`
   generalised: one `payrolls` row per output, `drop_id` set, the `reward_drops` row) and voiding
   on a settings change.

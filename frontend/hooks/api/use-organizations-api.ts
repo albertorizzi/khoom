@@ -3,7 +3,7 @@
 // Organizations, members and the invitations an admin sends (PRD R2). Thin hooks over
 // `network/queries/organizations.ts`; a mutation invalidates roots, never single keys.
 
-import type { CreateInvitation, CreateOrganization } from "@khoom/model";
+import type { CreateInvitation, CreateOrganization, UpdateMember } from "@khoom/model";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { rememberOrganization } from "@/lib/active-org";
 import { client } from "@/network/client";
@@ -75,6 +75,24 @@ export function useRevokeInvitation(organizationId: string) {
     onSuccess: () =>
       queryClient.invalidateQueries({
         queryKey: queries.organizations.invitations(organizationId).queryKey,
+      }),
+  });
+}
+
+/**
+ * An admin changes a member's salary. Silent: the dialog shows the refusal next to the field.
+ * Funded months keep the salary they were funded with; only the next run reads the new one.
+ */
+export function useUpdateMember(organizationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ memberId, body }: { memberId: string; body: UpdateMember }) =>
+      client.organizations.updateMember(organizationId, memberId, body),
+    meta: { silent: true },
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: queries.organizations.members(organizationId).queryKey,
       }),
   });
 }

@@ -160,6 +160,10 @@ export const KIND_LABEL: Record<TransactionSummary["kind"], string> = {
   reclaim: "Reclaim",
 };
 
+const payday = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const paydayText = (day: string) => payday.format(new Date(`${day}T00:00:00Z`));
+const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
 /** What the transaction does, in one line: "120.00 ADA → addr_test1…4k8". */
 export function transactionHeadline(transaction: Pick<TransactionSummary, "summary">): string {
   const { summary } = transaction;
@@ -170,6 +174,10 @@ export function transactionHeadline(transaction: Pick<TransactionSummary, "summa
       return `${summary.after.threshold} of ${summary.after.signers.length} signers, from ${summary.before.threshold} of ${summary.before.signers.length}`;
     case "account_create":
       return "Treasury created";
+    case "payroll_funding":
+      return `${assetAmount({ unit: summary.unit, quantity: summary.runTotal })} · ${plural(summary.paydays.length, "month")}, ${plural(summary.employees.length, "employee")}`;
+    case "reclaim":
+      return `${assetAmount({ unit: summary.unit, quantity: summary.unclaimed })} unclaimed, payday ${paydayText(summary.payday)}`;
     default:
       return KIND_LABEL[summary.kind];
   }
@@ -186,6 +194,10 @@ export function transactionTitle(transaction: Pick<TransactionSummary, "summary"
       return "Change treasury settings";
     case "account_create":
       return "Treasury creation";
+    case "payroll_funding":
+      return summary.label ? `Payroll run: ${summary.label}` : "Payroll run";
+    case "reclaim":
+      return `Take back ${summary.label ?? "payroll"} of ${paydayText(summary.payday)}`;
     default:
       return KIND_LABEL[summary.kind];
   }

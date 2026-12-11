@@ -506,7 +506,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | **Done**, §8.0.2 |
 | P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | **Done**, §8.0.3 |
 | P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | **Done**, §8.0.4 |
-| P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | Unclaimed value back at the treasury; claims refused while pending |
+| P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | **Done**, §8.0.5 |
 | P6 | Follower | P4 | BE | PRD §10.1 rule 2 | A claim built and submitted outside the backend is recorded, or the payroll is reported out of sync |
 | P7 | API devnet walk-through, then preprod; the 12 × 20 measurement in ADA and in the test token | P4, P5 | BE/OPS/ON | M5.10 | Transaction links and cost numbers in PROGRESS for M7.6 |
 | P8 | Payroll page: employees, salary edit, new run, periods, reclaim | P3 (P5 for reclaim) | FE | M5.1, M5.7 | Run proposed and co-signed from two browsers |
@@ -611,6 +611,23 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
 - Tests: `backend/test/payroll-claims.test.ts` (9 cases) on the fake chain with the real builder,
   so the payroll validator runs on every claim; the setup shared with the funding tests is in
   `backend/test/helpers/payroll.ts`. A token claim and the devnet walk-through are P7.
+
+### 8.0.5 P5 notes
+
+- `reclaim` joined `ProposalIntent` and `PROPOSAL_KINDS`. Preparation (`proposals.ts`,
+  `prepareReclaimProposal`) picks the smallest ADA-only free treasury UTxO, checks the payroll's
+  live UTxO and root on chain, and returns both values to the treasury in one output. The summary's
+  `unclaimed` is the sum of the leaves minus the removed ones; `returned` is the payroll UTxO's
+  whole value, deposit included.
+- The build recipe is still `spend.ts`: a reclaim adds `payrollReclaim` on the payroll UTxO, read
+  fresh at build, and passes it to `checkFinalBody` as `extraScriptInputs`. The reconciler and the
+  build expire a reclaim whose payroll UTxO left the payroll address (`INPUTS_SPENT`).
+- Publication reserves the payroll UTxO with the treasury input (`heldRefs`). A claim in flight
+  makes a reclaim wait, a pending reclaim makes claims wait (`PAYROLL_RECLAIM_PENDING`).
+- Confirmation: `appendReclaimed` in `backend/src/payroll/store.ts`, shared with the follower (P6).
+- Tests: `backend/test/payroll-reclaim.test.ts` (6 cases: untouched and partly claimed months,
+  both waits, expiry by an outside claim, no treasury UTxO, another treasury's payroll), with
+  both validators run by the builder.
 
 ### 8.1 Verification that matters
 

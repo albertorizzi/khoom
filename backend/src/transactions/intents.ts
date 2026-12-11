@@ -93,9 +93,12 @@ export type ReclaimIntent = ProposalBase & {
   summary: ReclaimSummary;
 };
 
-export type ProposalIntent = SpendIntent | SettingsChangeIntent | PayrollFundingIntent;
+export type ProposalIntent =
+  | SpendIntent
+  | SettingsChangeIntent
+  | PayrollFundingIntent
+  | ReclaimIntent;
 
-/** A reclaim joins `ProposalIntent` and `PROPOSAL_KINDS` once it can be built (P5). */
 export type PayrollProposalIntent = PayrollFundingIntent | ReclaimIntent;
 
 /**
@@ -128,7 +131,7 @@ export type BuildInfo = {
   missing: { keyHash: string; roles: string[] }[];
 };
 
-export const PROPOSAL_KINDS = ["spend", "settings_change", "payroll_funding"] as const;
+export const PROPOSAL_KINDS = ["spend", "settings_change", "payroll_funding", "reclaim"] as const;
 
 export function isProposal(kind: string): kind is ProposalIntent["kind"] {
   return (PROPOSAL_KINDS as readonly string[]).includes(kind);

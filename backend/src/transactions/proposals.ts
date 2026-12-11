@@ -9,6 +9,7 @@ import type {
   Participant,
   PayrollFundingRequest,
   PreviewTransaction,
+  ReclaimRequest,
   SettingsChangeRequest,
   SpendRequest,
   TransactionPreview,
@@ -16,6 +17,7 @@ import type {
 import {
   accountOutflow,
   amountsView,
+  bytesToHex,
   digestText,
   formatAda,
   fromBech32,
@@ -35,10 +37,12 @@ import {
   spendDigest,
   spendRuleViolations,
   storeOutputs,
+  type TxOutput,
+  toLedgerAssets,
   valueOf as utxoValue,
 } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, sum } from "drizzle-orm";
 import { requireRulesRegistered, storedRules } from "../accounts/rules.ts";
 import {
   resolveSettings,
@@ -53,17 +57,29 @@ import { type AccountRow, requireAccount } from "../accounts/views.ts";
 import { chainGuard } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
-import { members, reservedUtxos, transactions, userWallets } from "../db/schema.ts";
+import {
+  members,
+  payrollLeaves,
+  payrollRemovedLeaves,
+  payrolls,
+  reservedUtxos,
+  transactions,
+  userWallets,
+} from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { type FeeConfig, payrollFee } from "../payroll/fee.ts";
+import { payrollRootOf } from "../payroll/store.ts";
 import {
   type PayrollFundingIntent,
   type ProposalIntent,
+  type ReclaimIntent,
   refKeyOf,
   type SettingsChangeIntent,
   type SpendIntent,
   type StoredInput,
 } from "./intents.ts";
+import { reconcileTransaction } from "./reconcile.ts";
+import { PENDING_STATUSES } from "./views.ts";
 
 type MemberRow = typeof members.$inferSelect;
 
@@ -717,6 +733,175 @@ async function preparePayrollFundingProposal(
   return { intent, digest: prepared.digest };
 }
 
+/** What a UTxO holds plus another, by unit. */
+function sumValues(...values: ReturnType<typeof utxoValue>[]) {
+  const out: ReturnType<typeof utxoValue> = { lovelace: 0n };
+  for (const v of values)
+    for (const [unit, q] of Object.entries(v)) out[unit] = (out[unit] ?? 0n) + q;
+  return out;
+}
+
+/**
+ * Prepares taking a payroll back (plan §2.6, §4.5): one ordinary treasury UTxO, for the
+ * treasury's own rules and signatures, plus the payroll UTxO with the `Reclaim` redeemer; one
+ * output gives both values back to the treasury. The digest covers the treasury input only; the
+ * payroll UTxO is reserved with it at publication.
+ */
+async function prepareReclaimProposal(
+  db: Db,
+  chain: Chain,
+  ctx: ProposalContext,
+  request: ReclaimRequest,
+  approverMemberIds?: readonly string[],
+) {
+  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const [payroll] = await db.select().from(payrolls).where(eq(payrolls.id, request.payrollId));
+  if (!payroll || payroll.ownerAccount !== ctx.account.id) {
+    throw apiError(404, "PAYROLL_NOT_FOUND", "This treasury funded no such payroll.");
+  }
+  if (payroll.status !== "open" || !payroll.liveUtxo) {
+    throw apiError(
+      409,
+      "PAYROLL_CLOSED",
+      payroll.status === "emptied"
+        ? "Every employee has claimed this payroll: nothing is left to take back."
+        : "This payroll was already taken back.",
+    );
+  }
+  const [held] = await db
+    .select({ transaction: transactions })
+    .from(reservedUtxos)
+    .innerJoin(transactions, eq(transactions.id, reservedUtxos.transactionId))
+    .where(eq(reservedUtxos.utxo, payroll.liveUtxo));
+  if (held) {
+    const holder = await reconcileTransaction(db, chain, held.transaction);
+    if ((PENDING_STATUSES as readonly string[]).includes(holder.status)) {
+      throw holder.kind === "claim"
+        ? apiError(
+            409,
+            "CLAIM_IN_FLIGHT",
+            "An employee is claiming from this payroll right now. Try again in a few minutes.",
+            { retryAfter: holder.validUntil ?? new Date(Date.now() + 60_000) },
+          )
+        : apiError(
+            409,
+            "PAYROLL_RECLAIM_PENDING",
+            "Another proposal is already taking this payroll back.",
+          );
+    }
+  }
+  const live = (await chainGuard(() => chain.utxosAt(payroll.address))).find(
+    (u) => utxoKey(u) === payroll.liveUtxo,
+  );
+  if (!live || payrollRootOf(live) !== payroll.currentRoot) {
+    throw apiError(
+      409,
+      "PAYROLL_OUT_OF_SYNC",
+      "This payroll changed on chain in a way Khoom has not recorded yet. Try again later.",
+    );
+  }
+
+  // The treasury input: any UTxO but the settings and the reserved ones; the smallest ADA-only
+  // one first, so the reclaim disturbs as little of the treasury as it can.
+  const candidates = ctx.utxos
+    .filter((u) => u !== ctx.settingsUtxo && !ctx.reserved.has(utxoKey(u)))
+    .sort((x, y) => {
+      const tokens = (u: UTxO) => u.output.amount.filter((a) => a.unit !== "lovelace").length;
+      const ada = (u: UTxO) => utxoValue(u).lovelace ?? 0n;
+      return tokens(x) - tokens(y) || (ada(x) < ada(y) ? -1 : ada(x) > ada(y) ? 1 : 0);
+    });
+  const treasuryUtxo = candidates[0];
+  if (!treasuryUtxo) {
+    throw apiError(
+      409,
+      "RECLAIM_NEEDS_TREASURY_UTXO",
+      "Taking a payroll back needs one more UTxO in the treasury besides its settings: deposit any amount first.",
+    );
+  }
+  const returned = sumValues(utxoValue(treasuryUtxo), utxoValue(live));
+  const outputs: TxOutput[] = [
+    {
+      address: fromBech32(ctx.account.address),
+      assets: toLedgerAssets(returned),
+      datum: { type: "none" },
+      referenceScript: null,
+    },
+  ];
+  // The rules see a net inflow; `unlock_after` still applies, as it does on chain.
+  const rules = spendRulesOf(ctx.stored, chain.networkId);
+  const outflow = accountOutflow(ctx.account.scriptHash, [treasuryUtxo], outputs);
+  const [violation] = spendRuleViolations(rules, { now: BigInt(Date.now()), outflow });
+  if (violation) throw spendRuleRefusal(violation);
+  await requireRulesRegistered(chain, ctx.stored.spendRules ?? []);
+
+  const [leaves] = await db
+    .select({ n: count(), total: sum(payrollLeaves.amount) })
+    .from(payrollLeaves)
+    .where(eq(payrollLeaves.payrollId, payroll.id));
+  const [removed] = await db
+    .select({ n: count(), total: sum(payrollRemovedLeaves.amount) })
+    .from(payrollRemovedLeaves)
+    .where(eq(payrollRemovedLeaves.payrollId, payroll.id));
+  const unit = payroll.policyId === "" ? "lovelace" : payroll.policyId + payroll.assetName;
+  const liveValue = utxoValue(live);
+  const settingsRef = {
+    txHash: ctx.settingsUtxo.input.txHash,
+    outputIndex: ctx.settingsUtxo.input.outputIndex,
+  };
+  const inputs = [storedInput(treasuryUtxo)];
+  const stored = storeOutputs(outputs, chain.networkId);
+  const summary = {
+    kind: "reclaim" as const,
+    payrollId: payroll.id,
+    label: payroll.label,
+    payday: new Date(Number(payroll.claimAfter)).toISOString().slice(0, 10),
+    unit,
+    unclaimed: (BigInt(leaves?.total ?? 0) - BigInt(removed?.total ?? 0)).toString(),
+    leavesLeft: (leaves?.n ?? 0) - (removed?.n ?? 0),
+    returned: amountsView(liveValue),
+    purpose: payroll.label,
+  };
+  const keys = participants.map((i) => ctx.stored.signers[i]!.key);
+  const previewHash = previewHashOf({
+    kind: "reclaim",
+    request: summary,
+    keys,
+    settingsRef,
+    inputs,
+    outputs: stored,
+    payroll: payroll.liveUtxo,
+  });
+  const intent: ReclaimIntent = {
+    version: 1,
+    kind: "reclaim",
+    purpose: payroll.label,
+    request: { payrollId: payroll.id },
+    payroll: {
+      ref: { txHash: live.input.txHash, outputIndex: live.input.outputIndex },
+      address: payroll.address,
+      value: amountsView(liveValue),
+      rootAtProposal: payroll.currentRoot,
+    },
+    settingsRef,
+    settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
+    settingsSnapshot: ctx.stored,
+    participants,
+    proposerIndex: ctx.proposerIndex,
+    inputs,
+    outputs: stored,
+    previewHash,
+    summary,
+  };
+  const digest = bytesToHex(
+    spendDigest(
+      ctx.account.scriptHash,
+      [{ txHash: treasuryUtxo.input.txHash, index: treasuryUtxo.input.outputIndex }],
+      outputs,
+    ),
+  );
+  return { intent, digest };
+}
+
 async function prepare(
   db: Db,
   chain: Chain,
@@ -739,8 +924,7 @@ async function prepare(
         body.approverMemberIds,
       );
     case "reclaim":
-      // Its preparation lands with the reclaim work (PAYROLL-PLAN P5).
-      throw apiError(501, "NOT_IMPLEMENTED", "Taking a payroll back is not available yet.");
+      return prepareReclaimProposal(db, chain, ctx, body.request, body.approverMemberIds);
   }
 }
 
@@ -769,6 +953,12 @@ export async function previewProposal(
     previewHash: intent.previewHash,
   };
 }
+
+/** What a proposal holds while pending: its treasury inputs, and a reclaim's payroll UTxO. */
+export const heldRefs = (intent: ProposalIntent): string[] => [
+  ...intent.inputs.map(refKeyOf),
+  ...(intent.kind === "reclaim" ? [refKeyOf(intent.payroll.ref)] : []),
+];
 
 /** Whether a database error is the reservation's primary key refusing a second hold. */
 function isReservationConflict(error: unknown): boolean {
@@ -815,11 +1005,18 @@ export async function createProposal(
       if (!row) throw new Error("the proposal was not stored");
       await tx
         .insert(reservedUtxos)
-        .values(intent.inputs.map((i) => ({ utxo: refKeyOf(i), transactionId: row.id })));
+        .values(heldRefs(intent).map((utxo) => ({ utxo, transactionId: row.id })));
       return row.id;
     });
   } catch (error) {
     if (!isReservationConflict(error)) throw error;
+    if (intent.kind === "reclaim") {
+      throw apiError(
+        409,
+        "CLAIM_IN_FLIGHT",
+        "An employee started a claim of this payroll a moment ago. Review the proposal again in a few minutes.",
+      );
+    }
     throw apiError(
       409,
       "FUNDS_RESERVED",

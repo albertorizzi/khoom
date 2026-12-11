@@ -161,8 +161,27 @@ The API (`backend/src/routes/payrolls.ts`, `backend/src/payroll/claims.ts`):
 
 ### Reclaim
 
-`payrollReclaim` + `treasurySpend` (or `smartAccountExecute`) on one owner
-UTxO. Members sign. On confirmation: `store.append({ kind: "reclaimed", … })`.
+A `reclaim` is a treasury proposal (preview, approvals, final build by the
+proposer, Cardano witnesses), with `request: { payrollId }`.
+
+1. Its approved input is **one ordinary treasury UTxO** (not the settings,
+   not reserved; the smallest ADA-only one first): the payroll validator
+   asks for an input at the owner's credential, and spending it runs the
+   treasury's own rules and signatures. A treasury holding only its
+   settings UTxO is refused `RECLAIM_NEEDS_TREASURY_UTXO`.
+2. One approved output returns the treasury UTxO's value plus the payroll
+   UTxO's value to the treasury. The digest covers the treasury input only.
+3. The final transaction is `smartAccountExecute` over that input and
+   output plus `payrollReclaim` on the live payroll UTxO; `checkFinalBody`
+   takes the payroll UTxO as its one `extraScriptInputs`.
+4. Publication reserves both UTxOs. While it is pending, Khoom refuses
+   claims of that payroll (`PAYROLL_RECLAIM_PENDING`); a claim in flight
+   makes the reclaim wait (`CLAIM_IN_FLIGHT`). If the payroll UTxO leaves
+   the payroll address first (a claim made with another tool), the
+   reclaim expires (`INPUTS_SPENT`) and is proposed again.
+5. On confirmation: `store.append({ kind: "reclaimed", spent, txHash })`,
+   the `reclaimed` event, and the `payrolls` row `reclaimed` with no live
+   UTxO. A settings change of the treasury voids a pending reclaim.
 
 ## 4. Following the chain
 

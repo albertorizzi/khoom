@@ -7,7 +7,6 @@ import type { ClaimState, MyClaim, WalletContext } from "@khoom/model";
 import {
   amountsView,
   checkClaimBody,
-  deserialiseHex,
   FinalBodyError,
   fromBech32,
   leafKey,
@@ -25,7 +24,6 @@ import {
   toLedgerAssets,
   valueOf as utxoValue,
 } from "@khoom/off-chain";
-import type { UTxO } from "@meshsdk/core";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { build } from "../chain/builder.ts";
 import { ChainError, chainGuard } from "../chain/errors.ts";
@@ -61,7 +59,7 @@ import {
   type Tx,
 } from "../transactions/service.ts";
 import { PENDING_STATUSES } from "../transactions/views.ts";
-import { loadPayrollStore, networkIdOf } from "./store.ts";
+import { loadPayrollStore, networkIdOf, payrollRootOf } from "./store.ts";
 
 /**
  * How long a built claim holds the payroll UTxO: its upper validity bound. Past it the body can
@@ -143,19 +141,6 @@ function heldBy(holder: TransactionRow): Error {
   );
 }
 
-/** The MPF root in a payroll UTxO's inline datum, or null when it has none that reads. */
-function rootOfUtxo(u: UTxO): string | null {
-  if (!u.output.plutusData) return null;
-  try {
-    const datum = deserialiseHex(u.output.plutusData);
-    if (typeof datum !== "object" || !("constr" in datum)) return null;
-    const root = datum.fields[0];
-    return root instanceof Uint8Array ? Buffer.from(root).toString("hex") : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The caller's claim of a payroll that is still under way, brought up to date first. */
 async function pendingClaimOf(
   db: Db,
@@ -234,7 +219,7 @@ export async function createClaim(
   const liveRef = parseOutRef(payroll.liveUtxo);
   const utxos = await chainGuard(() => chain.utxosAt(payroll.address));
   const live = utxos.find((u) => refKey(u.input) === payroll.liveUtxo);
-  if (!live || rootOfUtxo(live) !== payroll.currentRoot) {
+  if (!live || payrollRootOf(live) !== payroll.currentRoot) {
     log?.warn({ payrollId, liveUtxo: payroll.liveUtxo }, "payroll UTxO not found as recorded");
     throw apiError(
       409,

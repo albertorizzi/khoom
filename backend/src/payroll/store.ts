@@ -3,13 +3,17 @@
 // the database transaction that marks the transaction confirmed, so a refusal leaves no half
 // state: the row stays `submitted` and the next pass tries again.
 import {
+  deserialiseHex,
   fromBech32,
   leafKey,
+  type OutRef,
+  outRefId,
   type PayrollEvent,
   PayrollStore,
   parsePayrollEvent,
   serialisePayrollEvent,
 } from "@khoom/off-chain";
+import type { UTxO } from "@meshsdk/core";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import {
@@ -108,4 +112,49 @@ export async function loadPayrollStore(db: Db | Tx, payrollId: string): Promise<
     .where(eq(payrollEvents.payrollId, payrollId))
     .orderBy(payrollEvents.seq);
   return PayrollStore.fromEvents(rows.map((r) => parsePayrollEvent(r.body)));
+}
+
+/** The MPF root in a payroll UTxO's inline datum, or null when it has none that reads. */
+export function payrollRootOf(u: UTxO): string | null {
+  if (!u.output.plutusData) return null;
+  try {
+    const datum = deserialiseHex(u.output.plutusData);
+    if (typeof datum !== "object" || !("constr" in datum)) return null;
+    const root = datum.fields[0];
+    return root instanceof Uint8Array ? Buffer.from(root).toString("hex") : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A reclaim of a payroll, Khoom's or one seen on chain: its `reclaimed` event (checked by
+ * `PayrollStore` against the history first), and the payroll closed. In the caller's database
+ * transaction.
+ */
+export async function appendReclaimed(
+  tx: Tx,
+  e: { payrollId: string; spent: OutRef; txHash: string; networkId: 0 | 1 },
+): Promise<void> {
+  const store = await loadPayrollStore(tx, e.payrollId);
+  const event: PayrollEvent = {
+    kind: "reclaimed",
+    payrollId: e.payrollId,
+    spent: e.spent,
+    txHash: e.txHash,
+  };
+  await store.append(event);
+  await tx.insert(payrollEvents).values({
+    payrollId: e.payrollId,
+    kind: "reclaimed",
+    txHash: e.txHash,
+    spentUtxo: outRefId(e.spent),
+    nextUtxo: null,
+    rootAfter: null,
+    body: serialisePayrollEvent(event, e.networkId),
+  });
+  await tx
+    .update(payrolls)
+    .set({ status: "reclaimed", liveUtxo: null })
+    .where(eq(payrolls.id, e.payrollId));
 }

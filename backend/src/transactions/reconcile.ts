@@ -73,6 +73,18 @@ async function accountAddress(db: DbOrTx, accountId: string | null) {
   return account?.address ?? null;
 }
 
+/**
+ * Whether a reclaim's payroll UTxO left the payroll address: a claim confirmed since, or another
+ * reclaim, spent it, and this one can never go through.
+ */
+async function payrollGone(chain: Chain, intent: ProposalIntent): Promise<boolean> {
+  if (intent.kind !== "reclaim") return false;
+  const ref = refKeyOf(intent.payroll.ref);
+  return !(await chain.utxosAt(intent.payroll.address)).some(
+    (u) => `${u.input.txHash}#${u.input.outputIndex}` === ref,
+  );
+}
+
 /** Brings a proposal up to date. `null` chain: only what needs no chain (time expiry). */
 async function reconcileProposal(
   db: Db,
@@ -101,7 +113,7 @@ async function reconcileProposal(
       );
       if (!live.has(refKeyOf(intent.settingsRef)))
         return expireTransaction(db, row, "SETTINGS_CHANGED");
-      if (intent.inputs.some((i) => !live.has(refKeyOf(i))))
+      if (intent.inputs.some((i) => !live.has(refKeyOf(i))) || (await payrollGone(chain, intent)))
         return expireTransaction(db, row, "INPUTS_SPENT");
     } catch (error) {
       if (outage(error)) {
@@ -161,7 +173,10 @@ async function reconcileProposal(
         const live = new Set(
           (await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`),
         );
-        if (intent.inputs.some((i) => !live.has(refKeyOf(i)))) {
+        if (
+          intent.inputs.some((i) => !live.has(refKeyOf(i))) ||
+          (await payrollGone(chain, intent))
+        ) {
           // Its own inclusion would spend them too: ask once more before calling it a conflict.
           const again = await chain.txStatus(row.txHash);
           if (again === "absent") return expireTransaction(db, row, "INPUTS_SPENT");

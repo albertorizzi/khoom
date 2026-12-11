@@ -25,7 +25,7 @@
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
 | M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
-| M5 | Payroll (R6) | M4 | `[~]` backend of runs and claims in (P1–P4); reclaim, follower, screens and the devnet/preprod runs left |
+| M5 | Payroll (R6) | M4 | `[~]` backend of runs, claims and reclaims in (P1–P5); follower, screens and the devnet/preprod runs left |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
 | M8 | DeFi swap (R8) | M4 | `[ ]` |
@@ -183,7 +183,7 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 | M5.2 | BE | `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves` wired to `PayrollStore` | M0.11 | `[x]` migration `0007_payroll` with append-only triggers; events appended on confirmation only |
 | M5.3 | BE | Payroll funding as an M4 intent (`payroll_funding`): one `payroll` output per month (`monthlySchedule`), MPF root per month, **plus the Khoom fee output** (§11) | M5.2, M4.2 | `[x]` API and `backend/test/payroll-funding.test.ts`; devnet and preprod runs are M5.10 |
 | M5.4 | BE | Claim: `GET /api/me/claims` (claimable and claimed), `POST …/claim` builds `payrollClaim` with the proof; beneficiary signs and pays the fee; append `payroll_events` only once confirmed | M5.3 | `[x]` `POST /api/payrolls/:payrollId/claims`, `backend/test/payroll-claims.test.ts`; devnet walk-through is M5.10 |
-| M5.5 | BE | Reclaim unclaimed salaries as an M4 intent (`reclaim`) | M5.3 | `[ ]` |
+| M5.5 | BE | Reclaim unclaimed salaries as an M4 intent (`reclaim`) | M5.3 | `[x]` treasury UTxO + payroll UTxO back to the treasury; `backend/test/payroll-reclaim.test.ts` |
 | M5.6 | BE | One claim in flight per payroll UTxO: queue / retry answer | M5.4 | `[x]` the claim reserves the payroll UTxO for its 10-minute window; others get `CLAIM_IN_FLIGHT` with `retryAfter` |
 | M5.7 | FE | Payroll page: employee table, months to fund, totals and fee preview, propose the run | M5.3 | `[ ]` |
 | M5.8 | FE | Employee page: claimable salaries, claim button, history of claims | M5.4 | `[ ]` |

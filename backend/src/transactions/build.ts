@@ -134,7 +134,17 @@ export async function buildTransaction(
       "The treasury's settings changed after this was proposed.",
     );
   }
-  if (intent.inputs.some((i) => !live.has(refKeyOf(i)))) {
+  // A reclaim's payroll UTxO sits at the payroll address: a claim confirmed since moved it.
+  const payrollUtxo =
+    intent.kind === "reclaim"
+      ? (await chainGuard(() => chain.utxosAt(intent.payroll.address))).find(
+          (u) => refKey(u.input) === refKeyOf(intent.payroll.ref),
+        )
+      : undefined;
+  if (
+    intent.inputs.some((i) => !live.has(refKeyOf(i))) ||
+    (intent.kind === "reclaim" && !payrollUtxo)
+  ) {
     await expireTransaction(db, row, "INPUTS_SPENT");
     throw apiError(
       409,
@@ -151,6 +161,7 @@ export async function buildTransaction(
     utxos,
     approvals: [...byIndex.values()].map((a) => ({ index: a.signerIndex, signature: a.signature })),
     wallet: payerWallet,
+    payrollUtxo,
   });
   const validUntil = await slotTime(chain, built.body.invalidHereafter);
   const build: BuildInfo = {

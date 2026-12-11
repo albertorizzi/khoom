@@ -5,8 +5,8 @@ import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accountMembers, accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
 import { recordClaim } from "../payroll/claims.ts";
-import { recordFunding } from "../payroll/store.ts";
-import type { SettingsChangeIntent } from "./intents.ts";
+import { appendReclaimed, networkIdOf, recordFunding } from "../payroll/store.ts";
+import type { ReclaimIntent, SettingsChangeIntent } from "./intents.ts";
 
 type Row = typeof transactions.$inferSelect;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -125,11 +125,29 @@ const claim: TransactionEffects = {
   confirmed: (tx, row) => recordClaim(tx, row),
 };
 
+/**
+ * A reclaim closes the payroll only once it is on chain; until then employees' claims are held
+ * off by its reservation. A failed or expired one only frees the UTxOs.
+ */
+const reclaim: TransactionEffects = {
+  async confirmed(tx, row) {
+    if (!row.txHash) throw new Error("a confirmed reclaim has a hash");
+    const intent = row.intent as ReclaimIntent;
+    await appendReclaimed(tx, {
+      payrollId: intent.request.payrollId,
+      spent: { txHash: intent.payroll.ref.txHash, index: intent.payroll.ref.outputIndex },
+      txHash: row.txHash,
+      networkId: networkIdOf(intent.payroll.address),
+    });
+  },
+};
+
 const EFFECTS: Partial<Record<TransactionKind, TransactionEffects>> = {
   account_create: accountCreate,
   settings_change: settingsChange,
   payroll_funding: payrollFunding,
   claim,
+  reclaim,
 };
 
 export function effectsOf(kind: TransactionKind): TransactionEffects {

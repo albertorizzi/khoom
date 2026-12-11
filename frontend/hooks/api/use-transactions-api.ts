@@ -20,22 +20,35 @@ import { client } from "@/network/client";
 import { queries } from "@/network/queries";
 import { TRANSACTION_POLL_MS, type TransactionPage } from "@/network/queries/transactions";
 
+/** Kinds whose progress changes what the payroll pages show. */
+const touchesPayroll = (kind: TransactionDetail["kind"]) =>
+  kind === "payroll_funding" || kind === "reclaim" || kind === "claim";
+
 /**
  * Stores the answer of a mutation as the transaction's detail, then reads every transaction
  * list again. With `funds`, the treasuries too: a reservation or a release changed a balance.
+ * A claim also moves the employee's list of salaries; a run, a reclaim or a claim the payroll
+ * pages.
  */
 async function settle(queryClient: QueryClient, detail: TransactionDetail, { funds = false } = {}) {
   queryClient.setQueryData(queries.transactions.detail(detail.id).queryKey, detail);
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queries.transactions.all }),
     funds ? queryClient.invalidateQueries({ queryKey: queries.accounts.all }) : null,
+    detail.kind === "claim"
+      ? queryClient.invalidateQueries({ queryKey: queries.claims.all })
+      : null,
+    touchesPayroll(detail.kind)
+      ? queryClient.invalidateQueries({ queryKey: queries.payrolls.all })
+      : null,
   ]);
 }
 
 /**
  * One transaction, polled while it is in flight. When it settles, what it changed is read
  * again once: the treasuries (balances, reservations, a creation turning active), the
- * organizations for a creation (`treasuryCount`) or a settings change (membership).
+ * organizations for a creation (`treasuryCount`) or a settings change (membership), the
+ * employee's salaries for a claim, the payroll pages for a run, a reclaim or a claim.
  */
 export function useTransaction(transactionId: string | undefined) {
   const queryClient = useQueryClient();
@@ -60,6 +73,9 @@ export function useTransaction(transactionId: string | undefined) {
     if (kind === "account_create" || kind === "settings_change") {
       void queryClient.invalidateQueries({ queryKey: queries.organizations.all });
     }
+    if (kind === "claim") void queryClient.invalidateQueries({ queryKey: queries.claims.all });
+    if (touchesPayroll(kind))
+      void queryClient.invalidateQueries({ queryKey: queries.payrolls.all });
   }, [kind, status, transactionId, queryClient]);
 
   return query;

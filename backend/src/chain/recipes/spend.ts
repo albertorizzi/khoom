@@ -1,4 +1,4 @@
-// The final transaction of a proposal (R4 phase 3), payment or settings change: the stored intent
+// The final transaction of a proposal (R4 phase 3), payment, payroll run, reclaim or settings change: the stored intent
 // and the external approvals become an `Execute` (or `UpdateSettings`) transaction, built for the
 // proposer's wallet, which pays the fee and puts up the collateral. The approved inputs and
 // outputs come from the intent, never recomputed; the body is then checked against them
@@ -9,6 +9,8 @@ import {
   type FinalBody,
   FinalBodyError,
   loadOutputs,
+  payrollReclaim,
+  payrollScript,
   refKey,
   type SmartAccountScript,
   smartAccountExecute,
@@ -70,6 +72,8 @@ export async function buildProposal(
     utxos: readonly UTxO[];
     approvals: readonly Witness[];
     wallet: WalletContext;
+    /** A reclaim's payroll UTxO, read now at the payroll address. */
+    payrollUtxo?: UTxO;
     now?: number;
   },
 ): Promise<ProposalBuild> {
@@ -96,7 +100,8 @@ export async function buildProposal(
   let parts: TxPart[];
   let rules: SmartAccountScript[] = [];
   let from: number | undefined;
-  if (intent.kind === "spend") {
+  // A payroll run is a payment whose outputs are the payroll ones: the same Execute.
+  if (intent.kind !== "settings_change") {
     const known = spendRulesOf(intent.settingsSnapshot, chain.networkId);
     rules = known.map((r) => r.script);
     // `unlock_after` reads the lower bound of the validity range: it must be set, and not
@@ -118,6 +123,15 @@ export async function buildProposal(
       cardanoSigners,
       networkId: chain.networkId,
     });
+    // A reclaim also spends the payroll UTxO: the payroll validator only asks that an input at
+    // its owner's credential (the treasury, spent just above) is in the same transaction.
+    if (intent.kind === "reclaim") {
+      if (!input.payrollUtxo) throw new Error("a reclaim is built with its payroll UTxO");
+      parts = [
+        ...parts,
+        ...payrollReclaim({ script: payrollScript(), payroll: input.payrollUtxo }),
+      ];
+    }
   } else {
     const next = toAccountSettings(intent.nextSettings);
     parts = smartAccountUpdateSettings({
@@ -137,7 +151,7 @@ export async function buildProposal(
     const body = checkFinalBody(built.unsignedCbor, {
       approvedRefs: intent.inputs.map((i) => ({ txHash: i.txHash, index: i.outputIndex })),
       settingsRef:
-        intent.kind === "spend"
+        intent.kind !== "settings_change"
           ? { txHash: intent.settingsRef.txHash, index: intent.settingsRef.outputIndex }
           : undefined,
       outputs,
@@ -145,6 +159,10 @@ export async function buildProposal(
       accountKeys: cardanoSigners,
       payerRefs: new Set(walletUtxos(input.wallet.utxos).map((u) => refKey(u.input))),
       withdrawals: [script.rewardAddress, ...rules.map((r) => r.rewardAddress)],
+      extraScriptInputs:
+        intent.kind === "reclaim"
+          ? [{ txHash: intent.payroll.ref.txHash, index: intent.payroll.ref.outputIndex }]
+          : undefined,
     });
     return { ...built, body, accountKeys: cardanoSigners };
   } catch (error) {

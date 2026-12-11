@@ -4,6 +4,7 @@ import type {
   Invitation,
   Member,
   OrganizationSummary,
+  UpdateMember,
 } from "@khoom/model";
 import { http } from "../http";
 
@@ -31,6 +32,13 @@ export const organizationsApi = {
    */
   members: (organizationId: string, signal?: AbortSignal) =>
     http.get<Member[]>(`${BASE}/${organizationId}/members`, { signal }),
+
+  /**
+   * Changes what an admin may change on a member: the salary only, per month (null removes
+   * it). Payout addresses stay the employee's own. Admins only.
+   */
+  updateMember: (organizationId: string, memberId: string, body: UpdateMember) =>
+    http.patch<Member>(`${BASE}/${organizationId}/members/${memberId}`, body),
 
   /** Every invitation of the organization, in every status. Admins only. */
   invitations: (organizationId: string, signal?: AbortSignal) =>

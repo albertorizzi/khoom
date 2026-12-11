@@ -1,6 +1,8 @@
 // A chain that touches no network: the real `TxBuilder` over fixed protocol parameters and a
 // stub provider, so a route test builds, restores and signs real transactions. `confirmed`,
 // `statuses`, `utxos`, `tip` and `submitted` let a test steer what the chain answers.
+
+import type { IndexedTxUtxos } from "@khoom/off-chain";
 import {
   DEFAULT_PROTOCOL_PARAMETERS,
   DEFAULT_V1_COST_MODEL_LIST,
@@ -31,6 +33,10 @@ export type FakeChain = Chain & {
   failSubmit: { next: boolean; error?: unknown };
   /** Reward addresses `stakeRegistered` reports as not registered; any other is registered. */
   unregistered: Set<string>;
+  /** Transactions the indexer knows, as `txUtxos` serves them. */
+  txs: Map<string, IndexedTxUtxos>;
+  /** Transaction hashes per address, newest first, as `addressTxHashes` pages them. */
+  addressTxs: Map<string, string[]>;
 };
 
 export function fakeChain(): FakeChain {
@@ -40,6 +46,8 @@ export function fakeChain(): FakeChain {
   const unregistered = new Set<string>();
   const statuses = new Map<string, TxStatus>();
   const utxos = new Map<string, UTxO[]>();
+  const txs = new Map<string, IndexedTxUtxos>();
+  const addressTxs = new Map<string, string[]>();
   const tip = { slot: unixTimeToEnclosingSlot(Date.now(), SLOT_CONFIG_NETWORK.preprod) };
   const all = () => [...utxos.values()].flat();
   const provider = {
@@ -91,6 +99,11 @@ export function fakeChain(): FakeChain {
       statuses.get(txHash) ?? (confirmed.has(txHash) ? "valid" : "absent"),
     tipSlot: async () => tip.slot,
     stakeRegistered: async (rewardAddress) => !unregistered.has(rewardAddress),
+    txs,
+    addressTxs,
+    addressTxHashes: async (address, page) =>
+      (addressTxs.get(address) ?? []).slice((page - 1) * 100, page * 100),
+    txUtxos: async (txHash) => txs.get(txHash) ?? null,
   };
 }
 

@@ -2,6 +2,7 @@
 // config of @khoom/off-chain, creates the one provider and the one `TxBuilder` over it, and
 // hands them to whoever builds a transaction. One provider object matters: Mesh caches UTxO
 // reads in it and clears the cache on submit, so a second provider would offer spent inputs.
+import type { IndexedTxUtxos } from "@khoom/off-chain";
 import type { ProviderConfig } from "@khoom/off-chain/node";
 import {
   type ChainProvider,
@@ -54,6 +55,16 @@ export type Chain = {
    * serves accounts without their registration state). Throws CHAIN_UNAVAILABLE on an outage.
    */
   stakeRegistered(rewardAddress: string): Promise<boolean | null>;
+  /**
+   * The hashes of the transactions that touched an address, newest first, 100 a page (`page`
+   * from 1); an empty page past the last. Throws CHAIN_UNAVAILABLE on an outage.
+   */
+  addressTxHashes(address: string, page: number): Promise<string[]>;
+  /**
+   * A transaction's inputs and outputs as the indexer lists them, or null when it does not know
+   * the transaction. Throws CHAIN_UNAVAILABLE on an outage.
+   */
+  txUtxos(txHash: string): Promise<IndexedTxUtxos | null>;
 };
 
 export type TxStatus = "absent" | "valid" | "invalid" | "included";
@@ -163,6 +174,29 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
         if (!Number.isFinite(slot)) throw new Error("no slot in the latest block");
         return slot;
       } catch (error) {
+        throw unavailable(error);
+      }
+    },
+    // Raw answers again: Mesh's `fetchAddressTxs` and `fetchTxInfo` differ between Blockfrost
+    // and Yaci Store (Yaci's lists nothing without an explicit order, and carries no inputs).
+    // Both serve these two routes with the same fields.
+    async addressTxHashes(address, page) {
+      try {
+        const rows = (await provider.get(
+          `addresses/${address}/transactions?order=desc&count=100&page=${page}`,
+        )) as { tx_hash?: unknown }[] | null;
+        return (rows ?? []).flatMap((r) => (typeof r.tx_hash === "string" ? [r.tx_hash] : []));
+      } catch (error) {
+        if (isNotFound(error)) return [];
+        throw unavailable(error);
+      }
+    },
+    async txUtxos(txHash) {
+      try {
+        const found = (await provider.get(`txs/${txHash}/utxos`)) as IndexedTxUtxos | null;
+        return found ? { ...found, hash: found.hash ?? txHash } : null;
+      } catch (error) {
+        if (isNotFound(error)) return null;
         throw unavailable(error);
       }
     },

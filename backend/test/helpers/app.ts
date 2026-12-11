@@ -4,9 +4,15 @@
 import { buildApp } from "../../src/app.ts";
 import type { Chain } from "../../src/chain/provider.ts";
 import { createDb } from "../../src/db/client.ts";
+import type { FeeConfig } from "../../src/payroll/fee.ts";
 
 export async function testApp(
-  env: { CORS_ORIGINS?: string; CARDANO_NETWORK?: "preprod" | "mainnet"; chain?: Chain } = {},
+  env: {
+    CORS_ORIGINS?: string;
+    CARDANO_NETWORK?: "preprod" | "mainnet";
+    chain?: Chain;
+    fee?: FeeConfig | null;
+  } = {},
 ) {
   const { db, migrate, close } = createDb({ dataDir: "memory://" });
   await migrate();
@@ -18,6 +24,7 @@ export async function testApp(
     db,
     chain: env.chain ?? null,
     reconcileIntervalMs: 0,
+    fee: env.fee ?? null,
   });
   return {
     app,

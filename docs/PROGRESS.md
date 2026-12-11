@@ -25,7 +25,7 @@
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
 | M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
-| M5 | Payroll (R6) | M4 | `[ ]` |
+| M5 | Payroll (R6) | M4 | `[~]` backend of runs, claims, reclaims and the chain follower in (P1–P6), devnet walk-through and measurement (P7), My salary page (P9), payroll admin page (P8); browser walk-throughs, reclaim on devnet and preprod runs left |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[~]` shared staging up on Coolify, spend rules registered on preprod |
 | M8 | DeFi swap (R8) | M4 | `[ ]` |
@@ -189,18 +189,24 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M5.1 | BE | Employee registry on `members`: payout address, amount, currency; snapshot on each run | M2.1 | `[ ]` |
-| M5.2 | BE | `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves` wired to `PayrollStore` | M0.11 | `[ ]` |
-| M5.3 | BE | Payroll funding as an M4 intent (`payroll_funding`): one `payroll` output per month (`monthlySchedule`), MPF root per month, **plus the Khoom fee output** (§11) | M5.2, M4.2 | `[ ]` |
-| M5.4 | BE | Claim: `GET /api/me/claims` (claimable and claimed), `POST …/claim` builds `payrollClaim` with the proof; beneficiary signs and pays the fee; append `payroll_events` only once confirmed | M5.3 | `[ ]` |
-| M5.5 | BE | Reclaim unclaimed salaries as an M4 intent (`reclaim`) | M5.3 | `[ ]` |
-| M5.6 | BE | One claim in flight per payroll UTxO: queue / retry answer | M5.4 | `[ ]` |
-| M5.7 | FE | Payroll page: employee table, months to fund, totals and fee preview, propose the run | M5.3 | `[ ]` |
-| M5.8 | FE | Employee page: claimable salaries, claim button, history of claims | M5.4 | `[ ]` |
-| M5.9 | FE | Onboarding note: beneficiaries need ADA for fees, collateral and min-ADA | M5.8 | `[ ]` |
-| M5.10 | ON/OFF | e2e: fund 12 months for 20 employees in one transaction, in ADA and in a stablecoin test token; measure the cost | M5.3 | `[ ]` |
+| M5.1 | BE | Employee registry on `members`: payout address, amount, currency; snapshot on each run | M2.1 | `[x]` salary edit `PATCH /api/organizations/:id/members/:memberId` (admins, salary only); runs snapshot it |
+| M5.2 | BE | `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves` wired to `PayrollStore` | M0.11 | `[x]` migration `0007_payroll` with append-only triggers; events appended on confirmation only |
+| M5.3 | BE | Payroll funding as an M4 intent (`payroll_funding`): one `payroll` output per month (`monthlySchedule`), MPF root per month, **plus the Khoom fee output** (§11) | M5.2, M4.2 | `[x]` API and `backend/test/payroll-funding.test.ts`; devnet and preprod runs are M5.10 |
+| M5.4 | BE | Claim: `GET /api/me/claims` (claimable and claimed), `POST …/claim` builds `payrollClaim` with the proof; beneficiary signs and pays the fee; append `payroll_events` only once confirmed | M5.3 | `[x]` `POST /api/payrolls/:payrollId/claims`, `backend/test/payroll-claims.test.ts`; devnet walk-through is M5.10 |
+| M5.5 | BE | Reclaim unclaimed salaries as an M4 intent (`reclaim`) | M5.3 | `[x]` treasury UTxO + payroll UTxO back to the treasury; `backend/test/payroll-reclaim.test.ts` |
+| M5.6 | BE | One claim in flight per payroll UTxO: queue / retry answer | M5.4 | `[x]` the claim reserves the payroll UTxO for its 10-minute window; others get `CLAIM_IN_FLIGHT` with `retryAfter` |
+| M5.6b | BE | Follow payroll UTxOs on chain: record claims and reclaims made with other tools, or mark the payroll out of sync | M5.4 | `[x]` `followPayrolls` in the reconciler pass; `backend/test/payroll-follower.test.ts` |
+| M5.7 | FE | Payroll page: employee table, months to fund, totals and fee preview, propose the run | M5.3 | `[~]` `/o/<id>/payroll`, new run, period detail and reclaim; not yet walked in two browsers on preprod |
+| M5.8 | FE | Employee page: claimable salaries, claim button, history of claims | M5.4 | `[~]` `/o/<id>/salary`, dashboard claims, claim dialog; not yet walked with a wallet on preprod |
+| M5.9 | FE | Onboarding note: beneficiaries need ADA for fees, collateral and min-ADA | M5.8 | `[x]` `ClaimOnboardingNote`, invitation text |
+| M5.10 | ON/OFF | e2e: fund 12 months for 20 employees in one transaction, in ADA and in a stablecoin test token; measure the cost | M5.3 | `[~]` devnet: walk-through in `just test`, 12 × 20 measured (funding 9.1 kB / 0.62 ADA, claim 6.5 kB / 0.48 ADA; PAYROLL-PLAN §8.0.7); preprod left |
 
 **Done when:** one transaction funds every salary, an employee claims exactly their amount on payday and only once, and a wrong proof, a wrong address or an early claim all fail.
+
+> Proposed implementation: the run as a `payroll_funding` proposal on the M4 engine, the fee
+> output, claims as the employee's own transaction with one claim in flight per payroll UTxO,
+> reclaims, the payroll tables and follower, the screens and the order of work:
+> [`PAYROLL-PLAN.md`](PAYROLL-PLAN.md).
 
 ---
 

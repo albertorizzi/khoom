@@ -47,13 +47,13 @@ On Windows the Yaci DevKit npm build does not run natively. Run it in WSL
 
 ## 2. What to store
 
-Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), to be ported to the Drizzle schema in `backend/src/db/schema.ts`. The backend adds a log of every transaction it builds and submits (`transactions`, `transaction_signatures`, `reserved_utxos`) and the sign-in and organization tables: see [PRD §10.1](../docs/PRD.md#101-data-model).
+Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), ported to the Drizzle schema in `backend/src/db/schema.ts` (the payroll tables and their append-only triggers since migration `0007_payroll`). The backend adds a log of every transaction it builds and submits (`transactions`, `transaction_signatures`, `reserved_utxos`) and the sign-in and organization tables: see [PRD §10.1](../docs/PRD.md#101-data-model).
 
 | Table | Content | Mutable |
 | --- | --- | --- |
 | `members` | team registry, per organization: name, roles (admin, signer, employee), signer type and key, payout address and salary | yes (off chain only) |
 | `accounts` | smart accounts (and native-script treasuries): kind, parameters (seed), script hash, address, current settings | settings only: a settings change keeps the account and its address |
-| `payrolls` | one row per payroll period: id, terms, owner, creator stake, status | status only |
+| `payrolls` | one row per payroll period: id, terms, owner, creator stake, status | status, live UTxO and current root only, derived from the events |
 | `payroll_leaves` | the leaves at creation: beneficiary (CBOR hex + bech32), amount | **no** |
 | `payroll_events` | append-only log: created, claimed (with removed leaves), reclaimed | **append-only** |
 | `payroll_removed_leaves` | every leaf removed, with the claim transaction and the root after it | **append-only** |
@@ -75,16 +75,29 @@ the same database transaction that records it, and rebuild with
 
 ### Create
 
-1. Payouts from the payroll system → `validatePayouts`, `buildTrie`,
-   `rootOf`. For a year: `monthlySchedule`. For large periods:
-   `shard(payouts, n)`.
-2. Lock `total(payouts) + deposit` (min-ADA of one UTxO, about 2 ADA):
-   `payrollCreate`, plus `treasurySpend` or `smartAccountExecute` when the
-   treasury funds it. Members sign. Submit.
-3. When the transaction is on chain, check the created UTxO: address =
-   `payrollAddress(hash, creatorStake)`, inline datum =
-   `payrollDatum(root, terms)`, value = the expected total. Then
-   `store.append({ kind: "created", payrollId: "<txHash>#<index>", … })`.
+Khoom funds payrolls in **runs**: one `payroll_funding` proposal of a
+treasury, the same flow as a payment (proposal, approvals, final build by
+the proposer, Cardano witnesses). One run pays one asset for 1 to 12 months.
+
+1. The admin picks the asset, the first payday, the months and the
+   employees. The backend snapshots each employee's payout address and
+   monthly salary (`members`) into the intent; a later salary change never
+   touches a funded month.
+2. `preparePayrollFunding` (off-chain) builds the approved outputs, in this
+   order: one payroll output per month at
+   `payrollAddress(payrollHash, Script(treasuryHash))`, inline datum
+   `payrollDatum(root, { asset, claimAfter: payday 00:00 UTC, owner: treasury })`,
+   value = the month's payouts + the deposit (its min-ADA); then the Khoom
+   fee output (backend `payroll/fee.ts`, absent when no fee address is
+   configured); then the treasury's change. The digest covers all of them.
+3. The final transaction is `smartAccountExecute` over those outputs; the
+   approved slice starts at output 0, so month `i` is output `i`.
+4. When the run is confirmed, in the same database transaction: for each
+   month, `store.append({ kind: "created", payrollId: "<txHash>#i", … })`
+   (it checks the root against the leaves), then the `payrolls` row (open,
+   live UTxO = its id), its `payroll_leaves` and the `created` event. Nothing
+   exists before confirmation; a failed or expired run leaves nothing. A
+   settings change of the treasury voids a run not sent yet, like a payment.
 
 ### Claim (by the beneficiary)
 
@@ -92,13 +105,30 @@ Khoom runs no relayer (decided 10 Dec): each beneficiary claims from their
 own wallet and pays the fee. The backend builds the transaction and submits
 it, as for every transaction.
 
+A claim is a `transactions` row of kind `claim`, with no account
+(`transactions_account_check` allows it) and the claimant as proposer. Its
+intent (`ClaimIntent` in `backend/src/transactions/intents.ts`) records the
+payroll, the leaf, the live UTxO it spends, the root after and the index of
+the continuing output. Building it reserves the live payroll UTxO in
+`reserved_utxos`, like a proposal's inputs, so two claims of the same period
+never race for it: a second claimant gets `CLAIM_IN_FLIGHT` with a
+`retryAfter`. The body's upper validity bound is at most 10 minutes ahead
+(capped by the network's horizon), so an abandoned claim stops holding the
+UTxO once it expires; the claimant can also discard it. The row then follows
+the usual statuses: `awaiting_signatures` → `submitted` → `confirmed`, or
+`failed` / `expired`, which free the reservation.
+
 1. Pick the beneficiary's leaf (the contract also accepts batches of several
    leaves, which Khoom does not use).
 2. `trie = await store.rebuild(id)`, then `planned = await planBatch(trie, payouts)`
    (proofs in order; it mutates the trie).
-3. `payrollClaim(builder, { payroll: live UTxO, planned, rootAfter, rest, validFromSlot, … })`.
+3. `payrollClaim(builder, { payroll: live UTxO, planned, rootAfter, rest, validFromSlot, validUntilSlot, … })`.
    `rest` = UTxO value minus the claimed total, used only if the trie stays
-   non-empty. Set `validFromSlot` at or after `claim_after`.
+   non-empty. `validFromSlot` is the slot of `max(claim_after, now − 1 min)`,
+   rounded up so it is never before `claim_after`; `validUntilSlot` is
+   now + 10 minutes (on a devnet, at most 200 slots past the tip). Before
+   building, the backend checks that the chain holds the live UTxO with the
+   recorded root, and `checkClaimBody` checks the built body.
 4. Fee inputs, collateral and change come from the beneficiary's wallet
    (CIP-30 `getUtxos`, `getCollateral`, `getChangeAddress`). The
    beneficiary signs with `signTx(cbor, true)`; the backend submits.
@@ -109,23 +139,79 @@ it, as for every transaction.
 If the submission fails because the live UTxO was spent first (another
 claim, a reclaim), re-read the chain, append what happened, and plan again.
 
+The API (`backend/src/routes/payrolls.ts`, `backend/src/payroll/claims.ts`):
+
+- `GET /api/me/claims`: every leaf of the caller, in every organization,
+  with its state (`upcoming`, `claimable`, `in_flight`, `claimed`,
+  `reclaimed`) and the caller's claim transaction.
+- `POST /api/payrolls/:payrollId/claims` with the wallet context: refuses
+  `NOT_A_BENEFICIARY`, `ALREADY_CLAIMED`, `PAYROLL_CLOSED`,
+  `NOT_YET_CLAIMABLE`, `PAYROLL_OUT_OF_SYNC` (the chain does not hold the
+  recorded UTxO and root), `CLAIM_IN_FLIGHT` with `retryAfter` (the end of
+  the holder's window), `PAYROLL_RECLAIM_PENDING`, `WALLET_TOO_POOR`.
+  Asking again while one's own claim is under way returns it.
+- The claim is then signed (`POST /api/transactions/:id/witnesses`) or
+  withdrawn before it is sent (`…/discard`) by its claimant only. A claim
+  is visible to its claimant and to the organization's admins, no one
+  else. An unsigned claim past its window is expired by the clock alone:
+  it was never handed to the chain.
+- On confirmation, in the database transaction that marks it confirmed:
+  `store.append(claimed)`, the `claimed` event, the removed leaf, and the
+  `payrolls` row (new live UTxO and root, or `emptied`).
+
 ### Reclaim
 
-`payrollReclaim` + `treasurySpend` (or `smartAccountExecute`) on one owner
-UTxO. Members sign. On confirmation: `store.append({ kind: "reclaimed", … })`.
+A `reclaim` is a treasury proposal (preview, approvals, final build by the
+proposer, Cardano witnesses), with `request: { payrollId }`.
+
+1. Its approved input is **one ordinary treasury UTxO** (not the settings,
+   not reserved; the smallest ADA-only one first): the payroll validator
+   asks for an input at the owner's credential, and spending it runs the
+   treasury's own rules and signatures. A treasury holding only its
+   settings UTxO is refused `RECLAIM_NEEDS_TREASURY_UTXO`.
+2. One approved output returns the treasury UTxO's value plus the payroll
+   UTxO's value to the treasury. The digest covers the treasury input only.
+3. The final transaction is `smartAccountExecute` over that input and
+   output plus `payrollReclaim` on the live payroll UTxO; `checkFinalBody`
+   takes the payroll UTxO as its one `extraScriptInputs`.
+4. Publication reserves both UTxOs. While it is pending, Khoom refuses
+   claims of that payroll (`PAYROLL_RECLAIM_PENDING`); a claim in flight
+   makes the reclaim wait (`CLAIM_IN_FLIGHT`). If the payroll UTxO leaves
+   the payroll address first (a claim made with another tool), the
+   reclaim expires (`INPUTS_SPENT`) and is proposed again.
+5. On confirmation: `store.append({ kind: "reclaimed", spent, txHash })`,
+   the `reclaimed` event, and the `payrolls` row `reclaimed` with no live
+   UTxO. A settings change of the treasury voids a pending reclaim.
 
 ## 4. Following the chain
 
 The backend must also see transactions it did not submit (beneficiaries
 may submit a claim with other tools; the contract lets anyone submit one).
 
-- Follow every **live** payroll UTxO the store knows (`store.byUtxo`). When
-  it is spent, decode the redeemer:
-  - `ClaimPayouts`: decode the claims (beneficiary, amount), the outputs
-    and the new datum, then append `claimed`. `append` rejects it if it
-    does not match the history. If that happens, stop and alert: it is a bug
-    or a fork of history.
-  - `Reclaim`: append `reclaimed`.
+- Follow every **live** payroll UTxO the store knows, except one a pending
+  Khoom claim or reclaim holds (that transaction records itself). On each
+  reconciliation pass, read the UTxOs at each payroll address once; for a
+  live UTxO that is gone, find the transaction that spent it: page the
+  address's transactions newest first (`GET /addresses/{addr}/transactions`),
+  read each one's inputs and outputs (`GET /txs/{hash}/utxos`) until one
+  spends the UTxO as an ordinary input, and stop at the transaction that
+  created it. A transaction whose scripts failed is skipped: it spent only
+  its collateral.
+- Read what it did from its outputs, not its redeemer (Yaci Store does not
+  serve transaction CBOR by default): `decodePayrollSpend`.
+  - Outputs tagged with the payroll UTxO (`payoutTag`) to beneficiaries still
+    in the trie, with at least their amount, are claims; the output at the
+    payroll address must carry the datum with the new root and the same
+    terms. Append `claimed`; `append` checks the leaves and the root against
+    the history.
+  - No tagged output and nothing back at the payroll address: append
+    `reclaimed`.
+- If no spender is found while the payroll's creating transaction is on
+  chain, or the decoding or `append` refuses it, mark the payroll **out of
+  sync** (`payrolls.out_of_sync` holds the reason) and log it: it is a bug or
+  a fork of history. Khoom then refuses claims and reclaims of that payroll
+  (`PAYROLL_OUT_OF_SYNC`); the owner takes it back with other tools. While
+  the creating transaction is not indexed yet, the follower waits instead.
 - **Never** start tracking a payroll from a UTxO found at the payroll
   address. Anyone can create one with any datum (SECURITY.md §2.7). A
   payroll exists only if the backend recorded its `created` event from a

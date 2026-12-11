@@ -4,7 +4,9 @@ import type { TransactionKind } from "@khoom/model";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accountMembers, accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
-import type { SettingsChangeIntent } from "./intents.ts";
+import { recordClaim } from "../payroll/claims.ts";
+import { appendReclaimed, networkIdOf, recordFunding } from "../payroll/store.ts";
+import type { ReclaimIntent, SettingsChangeIntent } from "./intents.ts";
 
 type Row = typeof transactions.$inferSelect;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -90,7 +92,7 @@ const settingsChange: TransactionEffects = {
         and(
           eq(transactions.accountId, row.accountId),
           ne(transactions.id, row.id),
-          inArray(transactions.kind, ["spend", "settings_change"]),
+          inArray(transactions.kind, ["spend", "settings_change", "payroll_funding", "reclaim"]),
           inArray(transactions.status, ["awaiting_approvals", "awaiting_signatures"]),
           isNull(transactions.error),
           isNull(transactions.submittedAt),
@@ -105,9 +107,47 @@ const settingsChange: TransactionEffects = {
   },
 };
 
+/**
+ * A payroll run creates its payrolls only once it is on chain: before that nothing exists to
+ * claim. A failed or expired run leaves nothing behind.
+ */
+const payrollFunding: TransactionEffects = {
+  confirmed: recordFunding,
+};
+
+/**
+ * A claim changes the payroll only once it is on chain: the leaf is removed and the payroll moves
+ * to its continuing UTxO, or is emptied. A failed or expired claim only frees the UTxO.
+ */
+const claim: TransactionEffects = {
+  // Called through a closure: `claims.ts` imports the pipeline, which imports this module, so
+  // the binding is not there yet while this one is evaluated.
+  confirmed: (tx, row) => recordClaim(tx, row),
+};
+
+/**
+ * A reclaim closes the payroll only once it is on chain; until then employees' claims are held
+ * off by its reservation. A failed or expired one only frees the UTxOs.
+ */
+const reclaim: TransactionEffects = {
+  async confirmed(tx, row) {
+    if (!row.txHash) throw new Error("a confirmed reclaim has a hash");
+    const intent = row.intent as ReclaimIntent;
+    await appendReclaimed(tx, {
+      payrollId: intent.request.payrollId,
+      spent: { txHash: intent.payroll.ref.txHash, index: intent.payroll.ref.outputIndex },
+      txHash: row.txHash,
+      networkId: networkIdOf(intent.payroll.address),
+    });
+  },
+};
+
 const EFFECTS: Partial<Record<TransactionKind, TransactionEffects>> = {
   account_create: accountCreate,
   settings_change: settingsChange,
+  payroll_funding: payrollFunding,
+  claim,
+  reclaim,
 };
 
 export function effectsOf(kind: TransactionKind): TransactionEffects {

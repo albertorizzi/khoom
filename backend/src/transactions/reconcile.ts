@@ -13,6 +13,7 @@ import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
 import { accounts, transactions } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
+import { followPayrolls } from "../payroll/follower.ts";
 import { type BuildInfo, isProposal, type ProposalIntent, refKeyOf } from "./intents.ts";
 import {
   type DbOrTx,
@@ -73,6 +74,18 @@ async function accountAddress(db: DbOrTx, accountId: string | null) {
   return account?.address ?? null;
 }
 
+/**
+ * Whether a reclaim's payroll UTxO left the payroll address: a claim confirmed since, or another
+ * reclaim, spent it, and this one can never go through.
+ */
+async function payrollGone(chain: Chain, intent: ProposalIntent): Promise<boolean> {
+  if (intent.kind !== "reclaim") return false;
+  const ref = refKeyOf(intent.payroll.ref);
+  return !(await chain.utxosAt(intent.payroll.address)).some(
+    (u) => `${u.input.txHash}#${u.input.outputIndex}` === ref,
+  );
+}
+
 /** Brings a proposal up to date. `null` chain: only what needs no chain (time expiry). */
 async function reconcileProposal(
   db: Db,
@@ -101,7 +114,7 @@ async function reconcileProposal(
       );
       if (!live.has(refKeyOf(intent.settingsRef)))
         return expireTransaction(db, row, "SETTINGS_CHANGED");
-      if (intent.inputs.some((i) => !live.has(refKeyOf(i))))
+      if (intent.inputs.some((i) => !live.has(refKeyOf(i))) || (await payrollGone(chain, intent)))
         return expireTransaction(db, row, "INPUTS_SPENT");
     } catch (error) {
       if (outage(error)) {
@@ -161,7 +174,10 @@ async function reconcileProposal(
         const live = new Set(
           (await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`),
         );
-        if (intent.inputs.some((i) => !live.has(refKeyOf(i)))) {
+        if (
+          intent.inputs.some((i) => !live.has(refKeyOf(i))) ||
+          (await payrollGone(chain, intent))
+        ) {
           // Its own inclusion would spend them too: ask once more before calling it a conflict.
           const again = await chain.txStatus(row.txHash);
           if (again === "absent") return expireTransaction(db, row, "INPUTS_SPENT");
@@ -203,6 +219,24 @@ async function outcomeOfIncluded(
   return approved.some((ref) => live.has(ref)) ? "invalid" : "valid";
 }
 
+export const EXPIRED_UNSIGNED = "Its validity window ended before it was signed.";
+
+/**
+ * A claim whose window ended unsigned can never be sent: it is expired, which frees the payroll
+ * UTxO for the next claimant. Unsigned means never handed to the chain (a send that failed keeps
+ * an `error`), so the clock alone decides.
+ */
+export function claimExpired(row: TransactionRow, now = Date.now()): boolean {
+  return (
+    row.kind === "claim" &&
+    row.status === "awaiting_signatures" &&
+    row.error === null &&
+    row.submittedAt === null &&
+    row.validUntil !== null &&
+    row.validUntil.getTime() <= now
+  );
+}
+
 /** Brings any transaction up to date with the chain, as far as it can be now. */
 export async function reconcileTransaction(
   db: Db,
@@ -212,6 +246,7 @@ export async function reconcileTransaction(
 ): Promise<TransactionRow> {
   if (!PENDING_STATUSES.includes(row.status as (typeof PENDING_STATUSES)[number])) return row;
   if (isProposal(row.kind)) return reconcileProposal(db, chain, row, log);
+  if (claimExpired(row)) return expireTransaction(db, row, "TRANSACTION_EXPIRED", EXPIRED_UNSIGNED);
   return refreshTransaction(db, chain, row, log);
 }
 
@@ -254,6 +289,7 @@ export function startReconciler(
     running = true;
     try {
       await reconcilePending(db, chain, log);
+      if (chain) await followPayrolls(db, chain, log);
     } catch (error) {
       log.warn({ err: error }, "reconciliation pass failed");
     } finally {

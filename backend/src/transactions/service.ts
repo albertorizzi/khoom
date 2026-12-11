@@ -96,7 +96,8 @@ export async function transactionView(db: DbOrTx, row: TransactionRow) {
 
 /**
  * The transaction and the caller's membership of its organization. Someone who is not a member
- * gets the same 404 as for a transaction that does not exist, so ids cannot be probed.
+ * gets the same 404 as for a transaction that does not exist, so ids cannot be probed. A claim
+ * shows a salary: only its claimant and the organization's admins see it.
  */
 export async function requireTransaction(db: DbOrTx, transactionId: string, userId: string) {
   const [found] = await db
@@ -107,7 +108,11 @@ export async function requireTransaction(db: DbOrTx, transactionId: string, user
       and(eq(members.organizationId, transactions.organizationId), eq(members.userId, userId)),
     )
     .where(eq(transactions.id, transactionId));
-  if (!found) {
+  const hidden =
+    found?.transaction.kind === "claim" &&
+    found.transaction.proposedBy !== userId &&
+    !found.member.isAdmin;
+  if (!found || hidden) {
     throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such transaction.");
   }
   return found;
@@ -352,8 +357,14 @@ export async function addWitness(
         "The time to sign this transaction is over. Start a new proposal from the same request.",
       );
     }
+    // A claim is signed by whatever wallet the claimant pays from; anything else by the member's
+    // own signing key.
+    const claim = locked.kind === "claim";
     const key = member.signerType === "cardano" ? member.signerKey?.toLowerCase() : undefined;
-    if (!key || !locked.requiredSigners.includes(key)) {
+    const mine = claim
+      ? locked.proposedBy === input.userId
+      : !!key && locked.requiredSigners.includes(key);
+    if (!mine) {
       throw apiError(
         403,
         "WITNESS_NOT_A_SIGNER",
@@ -376,7 +387,11 @@ export async function addWitness(
 
     // Verified against the body by the builder: a witness of another body is refused.
     const state = await addWitnesses(chain, locked.builtRecord, input.witness);
-    if (state.missing.some((k) => k.keyHash === key)) {
+    const before = (locked.build as BuildInfo | null)?.missing.length ?? Number.POSITIVE_INFINITY;
+    const signed = claim
+      ? state.missing.length < before
+      : !state.missing.some((k) => k.keyHash === key);
+    if (!signed) {
       throw apiError(
         400,
         "INVALID_WITNESS",

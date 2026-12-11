@@ -88,6 +88,27 @@ const API_TITLE: Record<string, string> = {
   NO_CHANGE: "Nothing to change",
   SETTINGS_TOPUP_REQUIRED: "The settings need more ADA",
   DISCARDED: "This proposal was withdrawn",
+  // Salaries and their claims (backend/src/payroll/claims.ts).
+  PAYROLL_NOT_FOUND: "No such payroll",
+  NOT_A_BENEFICIARY: "No salary of yours here",
+  ALREADY_CLAIMED: "Already claimed",
+  PAYROLL_CLOSED: "Taken back by the company",
+  NOT_YET_CLAIMABLE: "Not payday yet",
+  PAYROLL_OUT_OF_SYNC: "The payroll is being checked",
+  CLAIM_IN_FLIGHT: "A colleague is claiming",
+  PAYROLL_RECLAIM_PENDING: "The company is taking it back",
+  TRANSACTION_ALREADY_SENT: "Already sent",
+  // Payroll runs, reclaims and salaries (backend/src/transactions/proposals.ts, routes).
+  NO_EMPLOYEES: "Nobody to pay in this asset",
+  INVALID_EMPLOYEES: "Those employees cannot be paid",
+  DUPLICATE_PAYOUT_ADDRESS: "Two employees share a payout address",
+  INVALID_PAYOUT_ADDRESS: "A payout address cannot be paid",
+  INVALID_PAYDAY: "That payday does not fit",
+  INVALID_MONTHS: "A run pays 1 to 12 months",
+  RECLAIM_NEEDS_TREASURY_UTXO: "Deposit to the treasury first",
+  SALARY_NOT_EMPLOYEE: "Only an employee has a salary",
+  SALARY_ZERO: "A salary must be more than zero",
+  MEMBER_NOT_FOUND: "No such member",
   // The chain, as the API reports it (backend/src/chain/errors.ts).
   CHAIN_NOT_CONFIGURED: "Not connected to Cardano",
   CHAIN_UNAVAILABLE: "Cardano is not answering",
@@ -118,6 +139,12 @@ const API_SENTENCE: Record<string, string> = {
     "A treasury is already being created from this wallet. Open it from the Treasury page and sign it there, instead of starting again.",
   TRANSACTION_CLOSED:
     "This transaction no longer takes signatures: it was submitted, replaced by a newer creation, or it failed. The page now shows where it stands.",
+  PAYROLL_OUT_OF_SYNC:
+    "Khoom's record of this payroll does not match the chain yet, so it cannot build a claim that would go through. Nothing was signed or paid: try again in a few minutes.",
+  INVALID_PAYDAY:
+    "The first payday must be today or later, counted in UTC. Pick another date and review the run again.",
+  RECLAIM_NEEDS_TREASURY_UTXO:
+    "Taking a payroll back spends one of the treasury's own UTxOs besides its settings, and it has none free. Deposit any amount to the treasury, then try again.",
   CHAIN_NOT_CONFIGURED:
     "This Khoom server is not connected to the Cardano network, so it cannot read balances or build transactions. Nothing was changed. Whoever runs the server has to give it a chain provider.",
 };

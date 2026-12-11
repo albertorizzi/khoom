@@ -82,6 +82,10 @@ CREATE TABLE approvals (
 
 -- ------------------------------------------------------------------ payroll
 
+-- The backend's port keeps these tables as written, except that accounts and
+-- members have UUID ids there, so owner_account is a UUID. No foreign key of the
+-- history tables cascades: a cascading delete or SET NULL would hit the
+-- append-only triggers.
 CREATE TABLE payrolls (
   id            TEXT PRIMARY KEY,      -- "<txHash>#<index>" of the first UTxO
   owner_account BIGINT REFERENCES accounts(id),

@@ -33,6 +33,35 @@ describe("errorNotice", () => {
     }
   });
 
+  it("names every refusal of a payroll run, a reclaim and a salary change", () => {
+    for (const code of [
+      "NO_EMPLOYEES",
+      "INVALID_EMPLOYEES",
+      "DUPLICATE_PAYOUT_ADDRESS",
+      "INVALID_PAYOUT_ADDRESS",
+      "INVALID_PAYDAY",
+      "INVALID_MONTHS",
+      "SPEND_LIMIT_EXCEEDED",
+      "RECLAIM_NEEDS_TREASURY_UTXO",
+      "PAYROLL_RECLAIM_PENDING",
+      "PAYROLL_CLOSED",
+      "SALARY_NOT_EMPLOYEE",
+      "SALARY_ZERO",
+    ]) {
+      const notice = errorNotice(new ApiRequestError(400, code, "The API's sentence."));
+      expect(notice.title, code).not.toBe("That did not go through");
+    }
+  });
+
+  it("keeps the API's sentence when it names the employees", () => {
+    const message = "Ann, Bob: no payout address or no salary in this asset. Run them separately.";
+    expect(errorMessage(new ApiRequestError(400, "NO_EMPLOYEES", message))).toBe(message);
+    const duplicate = "Two employees share a payout address (Ann, Bob)";
+    expect(errorMessage(new ApiRequestError(400, "DUPLICATE_PAYOUT_ADDRESS", duplicate))).toBe(
+      duplicate,
+    );
+  });
+
   it("keeps the API's sentence where it carries the numbers", () => {
     const message = "Creating this treasury needs at least 10 ADA in two or more UTxOs.";
     expect(errorMessage(new ApiRequestError(422, "WALLET_TOO_POOR", message))).toBe(message);

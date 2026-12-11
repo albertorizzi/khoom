@@ -8,6 +8,8 @@ import {
   Member,
   type Network,
   OrganizationSummary,
+  type Salary,
+  UpdateMember,
   Uuid,
 } from "@khoom/model";
 import { and, desc, eq } from "drizzle-orm";
@@ -21,17 +23,18 @@ import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
 
 const OrganizationParams = Type.Object({ id: Uuid });
+const MemberParams = Type.Object({ id: Uuid, memberId: Uuid });
 const InvitationParams = Type.Object({ id: Uuid, invitationId: Uuid });
 
 /** A salary goes with the employee role, and is more than nothing. */
-function checkSalary(body: CreateInvitation): void {
-  if (body.roles.isEmployee && !body.salary) {
+function checkSalary(isEmployee: boolean, salary: Salary | null | undefined): void {
+  if (isEmployee && !salary) {
     throw apiError(400, "SALARY_REQUIRED", "Give the employee a salary and its currency.");
   }
-  if (!body.roles.isEmployee && body.salary) {
+  if (!isEmployee && salary) {
     throw apiError(400, "SALARY_NOT_EMPLOYEE", "Only an employee has a salary.");
   }
-  if (body.salary && BigInt(body.salary.quantity) === 0n) {
+  if (salary && BigInt(salary.quantity) === 0n) {
     throw apiError(400, "SALARY_ZERO", "A salary must be more than zero.");
   }
 }
@@ -137,6 +140,40 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
     },
   );
 
+  // An admin sets an employee's salary (M5.1); runs snapshot it, so a change applies to the next
+  // run only. The payout address is not here: it is the employee's, from their invitation.
+  app.patch(
+    "/api/organizations/:id/members/:memberId",
+    {
+      schema: {
+        params: MemberParams,
+        body: UpdateMember,
+        response: { 200: Member },
+      },
+    },
+    async (request) => {
+      await requireMembership(db, request.params.id, sessionUserId(request), { admin: true });
+      const [row] = await db
+        .select()
+        .from(members)
+        .where(
+          and(
+            eq(members.id, request.params.memberId),
+            eq(members.organizationId, request.params.id),
+          ),
+        );
+      if (!row) throw apiError(404, "MEMBER_NOT_FOUND", "There is no such member.");
+      const { salary } = request.body;
+      if (salary) checkSalary(row.isEmployee, salary);
+      const [updated] = await db
+        .update(members)
+        .set({ salaryUnit: salary?.unit ?? null, salaryQuantity: salary?.quantity ?? null })
+        .where(eq(members.id, row.id))
+        .returning();
+      return toMember(updated as typeof row);
+    },
+  );
+
   app.post(
     "/api/organizations/:id/invitations",
     {
@@ -156,7 +193,7 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         );
       }
       const matchKey = invitationMatchKey(body.chain, body.address, body.roles, opts.network);
-      checkSalary(body);
+      checkSalary(body.roles.isEmployee, body.salary);
 
       const [row] = await db
         .insert(invitations)

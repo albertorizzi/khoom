@@ -89,7 +89,11 @@ export function ProposalAction({
             text={
               detail.kind === "settings_change"
                 ? "The new signers and threshold are in force."
-                : "It is done. The treasury's funds are updated."
+                : detail.kind === "payroll_funding"
+                  ? "The run is funded. Each employee claims their month from their own wallet once payday comes."
+                  : detail.kind === "reclaim"
+                    ? "The unclaimed salaries and the deposit are back in the treasury."
+                    : "It is done. The treasury's funds are updated."
             }
           >
             <TxLink detail={detail} account={account} />
@@ -225,7 +229,14 @@ function ApproveAction({
   const [phase, setPhase] = useState<"idle" | "signing" | "sending">("idle");
   const [error, setError] = useState<string | null>(null);
   const message = detail.approvalMessage;
-  const what = detail.kind === "settings_change" ? "change" : "payment";
+  const what =
+    detail.kind === "settings_change"
+      ? "change"
+      : detail.kind === "payroll_funding"
+        ? "payroll run"
+        : detail.kind === "reclaim"
+          ? "reclaim"
+          : "payment";
 
   const run = async () => {
     if (!message) return;
@@ -445,6 +456,24 @@ function SignAction({
             <dt className="text-muted-foreground">Payment</dt>
             <dd className="font-medium tabular-nums">
               {assetAmount(summary)} to {shortAddress(summary.recipient, 14, 6)}
+            </dd>
+          </>
+        ) : summary.kind === "payroll_funding" ? (
+          <>
+            <dt className="text-muted-foreground">Payroll run</dt>
+            <dd className="font-medium tabular-nums">
+              {assetAmount({ unit: summary.unit, quantity: summary.runTotal })} over{" "}
+              {summary.paydays.length === 1 ? "1 month" : `${summary.paydays.length} months`}, to{" "}
+              {summary.employees.length === 1
+                ? "1 employee"
+                : `${summary.employees.length} employees`}
+            </dd>
+          </>
+        ) : summary.kind === "reclaim" ? (
+          <>
+            <dt className="text-muted-foreground">Back to the treasury</dt>
+            <dd className="font-medium tabular-nums">
+              {summary.returned.map(assetAmount).join(", ")}
             </dd>
           </>
         ) : null}

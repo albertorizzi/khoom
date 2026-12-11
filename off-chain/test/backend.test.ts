@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { PayrollStore, outRefId, type PayrollEvent } from "../src/backend/payroll-store.js";
+import {
+  PayrollStore,
+  outRefId,
+  parsePayrollEvent,
+  serialisePayrollEvent,
+  type PayrollEvent,
+} from "../src/backend/payroll-store.js";
 import { EMPTY_ROOT, buildTrie, planBatch, rootOf } from "../src/payroll/payroll.js";
 import { BENEFICIARIES, TERMS } from "../src/vectors.js";
 
@@ -95,5 +101,35 @@ describe("payroll history store", () => {
     const store = await PayrollStore.fromEvents([c, { kind: "reclaimed", payrollId: c.payrollId, spent: ref("01"), txHash: "09".repeat(32) }]);
     expect(store.state(c.payrollId)!.status).toBe("reclaimed");
     expect(store.state(c.payrollId)!.utxo).toBeNull();
+  });
+
+  it("stores events as JSON (bech32, integer strings, txHash#index) and replays them", async () => {
+    const c = await created();
+    const events: PayrollEvent[] = [
+      c,
+      {
+        kind: "claimed", payrollId: c.payrollId, spent: ref("01"), next: ref("02", 1),
+        claimed: [BENEFICIARIES[0]!], rootAfter: await rootWithout(1), txHash: "02".repeat(32),
+      },
+      { kind: "reclaimed", payrollId: c.payrollId, spent: ref("02", 1), txHash: "03".repeat(32) },
+    ];
+    const rows = events.map((e) => JSON.parse(JSON.stringify(serialisePayrollEvent(e, 0))));
+    expect(rows[0].utxo).toBe(`${"01".repeat(32)}#0`);
+    expect(rows[0].terms.claimAfter).toBe(TERMS.claimAfter.toString());
+    expect(rows[0].payouts[0].beneficiary).toMatch(/^addr_test1/);
+    expect(rows[1].next).toBe(`${"02".repeat(32)}#1`);
+    expect(rows.map(parsePayrollEvent)).toEqual(events);
+    const store = await PayrollStore.fromEvents(rows.map(parsePayrollEvent));
+    expect(store.state(c.payrollId)!.status).toBe("reclaimed");
+  });
+
+  it("refuses a malformed stored event", async () => {
+    const row = serialisePayrollEvent(await created(), 0);
+    expect(() => parsePayrollEvent({ ...row, kind: "minted" })).toThrow(/unknown kind/);
+    expect(() => parsePayrollEvent({ ...row, utxo: "01#0" })).toThrow(/bad utxo/);
+    expect(() => parsePayrollEvent({ ...row, payouts: [{ beneficiary: row.payouts[0]!.beneficiary, amount: "1.5" }] })).toThrow(
+      /bad payouts amount/,
+    );
+    expect(() => parsePayrollEvent(null)).toThrow(/not an object/);
   });
 });

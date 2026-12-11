@@ -407,6 +407,8 @@ export type ClaimArgs = {
   rest: Assets;
   /** POSIX ms of the payroll `claim_after`, converted to a slot by the caller. */
   validFromSlot: number;
+  /** First slot the claim is no longer valid in: bounds how long a built claim holds the UTxO. */
+  validUntilSlot?: number;
   networkId: 0 | 1;
 };
 
@@ -453,7 +455,11 @@ export function payrollClaim(a: ClaimArgs): TxPart[] {
             "payroll",
           ),
         ]),
-    validity({ invalidBefore: a.validFromSlot }),
+    validity(
+      a.validUntilSlot === undefined
+        ? { invalidBefore: a.validFromSlot }
+        : { invalidBefore: a.validFromSlot, invalidHereafter: a.validUntilSlot },
+    ),
   ];
 }
 

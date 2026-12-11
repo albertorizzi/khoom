@@ -29,6 +29,7 @@ export function ConnectSigningWallet({
   state,
   accept,
   why,
+  anyWallet = false,
 }: {
   /** The chain that has to sign, under the wallet layer's name. */
   chain?: Chain;
@@ -37,6 +38,8 @@ export function ConnectSigningWallet({
   accept: readonly string[];
   /** Why this key, in one sentence: "you pay for the creation and sign it". */
   why: string;
+  /** Any wallet of the chain will do, not only the one signed in with (a salary claim). */
+  anyWallet?: boolean;
 }) {
   const wallet = useConnectedWallet();
   const wallets = useWallets();
@@ -80,8 +83,8 @@ export function ConnectSigningWallet({
                 accept[0] ? shortAddress(accept[0], 12, 6) : "the account you signed in with"
               } and connect it again: ${why}.`
             : state === "wrong-chain"
-              ? `The wallet connected is not a ${label} one. Connect the ${label} wallet you signed in with: ${why}.`
-              : `Connect the ${label} wallet you signed in with: ${why}.`}
+              ? `The wallet connected is not a ${label} one. Connect ${anyWallet ? `a ${label} wallet` : `the ${label} wallet you signed in with`}: ${why}.`
+              : `Connect ${anyWallet ? `a ${label} wallet` : `the ${label} wallet you signed in with`}: ${why}.`}
         </span>
       </p>
 

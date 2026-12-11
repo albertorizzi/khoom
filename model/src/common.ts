@@ -48,5 +48,7 @@ export type IsoDateTime = Static<typeof IsoDateTime>;
 export const ApiError = Type.Object({
   code: Type.String(),
   message: Type.String(),
+  /** When asking again may succeed, for a refusal that only lasts a while (`CLAIM_IN_FLIGHT`). */
+  retryAfter: Type.Optional(IsoDateTime),
 });
 export type ApiError = Static<typeof ApiError>;

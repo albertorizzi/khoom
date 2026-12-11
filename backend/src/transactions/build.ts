@@ -3,7 +3,7 @@
 // (settings, inputs, external approvals), builds the transaction, checks the body, and stores it
 // with the payer's consumed inputs reserved. Once stored, a body is never rebuilt: calling this
 // again returns it. External approvals are frozen from then on.
-import type { BuildTransaction } from "@khoom/model";
+import type { BuildTransaction, WalletContext } from "@khoom/model";
 import { fromBech32, refKey } from "@khoom/off-chain";
 import { eq, inArray } from "drizzle-orm";
 import { chainGuard } from "../chain/errors.ts";
@@ -14,13 +14,55 @@ import { accounts, approvals, reservedUtxos, transactions } from "../db/schema.t
 import { apiError } from "../errors.ts";
 import { type BuildInfo, isProposal, type ProposalIntent, refKeyOf } from "./intents.ts";
 import { expireTransaction, reconcileTransaction } from "./reconcile.ts";
-import { type Log, requiredSignersOf, requireTransaction, type TransactionRow } from "./service.ts";
+import {
+  type DbOrTx,
+  type Log,
+  requiredSignersOf,
+  requireTransaction,
+  type TransactionRow,
+} from "./service.ts";
 
-function isReservationConflict(error: unknown): boolean {
+export function isReservationConflict(error: unknown): boolean {
   type PgError = { code?: string; constraint?: string };
   const e = error as (PgError & { cause?: PgError }) | null;
   const pg = e?.code === "23505" ? e : e?.cause?.code === "23505" ? e.cause : undefined;
   return pg?.constraint === "reserved_utxos_pkey";
+}
+
+/**
+ * The wallet as it may pay now: its UTxOs that another pending transaction will consume are left
+ * out. Refused when its collateral is one of them, or when nothing is left.
+ */
+export async function freeWallet(db: DbOrTx, wallet: WalletContext): Promise<WalletContext> {
+  const offered = walletUtxos(wallet.utxos);
+  const collateral = walletUtxos(wallet.collateral);
+  const refs = [...offered, ...collateral].map((u) => refKey(u.input));
+  const held = new Set(
+    refs.length === 0
+      ? []
+      : (
+          await db
+            .select({ utxo: reservedUtxos.utxo })
+            .from(reservedUtxos)
+            .where(inArray(reservedUtxos.utxo, refs))
+        ).map((r) => r.utxo),
+  );
+  if (collateral.some((u) => held.has(refKey(u.input)))) {
+    throw apiError(
+      409,
+      "PAYER_INPUT_RESERVED",
+      "The wallet's collateral is spent by another pending transaction. Refresh the wallet.",
+    );
+  }
+  const utxos = wallet.utxos.filter((_, i) => !held.has(refKey(offered[i]!.input)));
+  if (utxos.length === 0) {
+    throw apiError(
+      422,
+      "WALLET_TOO_POOR",
+      "Every UTxO of this wallet is held by another pending transaction.",
+    );
+  }
+  return { ...wallet, utxos };
 }
 
 export async function buildTransaction(
@@ -92,7 +134,17 @@ export async function buildTransaction(
       "The treasury's settings changed after this was proposed.",
     );
   }
-  if (intent.inputs.some((i) => !live.has(refKeyOf(i)))) {
+  // A reclaim's payroll UTxO sits at the payroll address: a claim confirmed since moved it.
+  const payrollUtxo =
+    intent.kind === "reclaim"
+      ? (await chainGuard(() => chain.utxosAt(intent.payroll.address))).find(
+          (u) => refKey(u.input) === refKeyOf(intent.payroll.ref),
+        )
+      : undefined;
+  if (
+    intent.inputs.some((i) => !live.has(refKeyOf(i))) ||
+    (intent.kind === "reclaim" && !payrollUtxo)
+  ) {
     await expireTransaction(db, row, "INPUTS_SPENT");
     throw apiError(
       409,
@@ -101,36 +153,7 @@ export async function buildTransaction(
     );
   }
 
-  // The wallet's UTxOs that another pending transaction will consume are left out.
-  const offered = walletUtxos(wallet.utxos);
-  const collateral = walletUtxos(wallet.collateral);
-  const refs = [...offered, ...collateral].map((u) => refKey(u.input));
-  const held = new Set(
-    refs.length === 0
-      ? []
-      : (
-          await db
-            .select({ utxo: reservedUtxos.utxo })
-            .from(reservedUtxos)
-            .where(inArray(reservedUtxos.utxo, refs))
-        ).map((r) => r.utxo),
-  );
-  if (collateral.some((u) => held.has(refKey(u.input)))) {
-    throw apiError(
-      409,
-      "PAYER_INPUT_RESERVED",
-      "The wallet's collateral is spent by another pending transaction. Refresh the wallet.",
-    );
-  }
-  const freeCbors = wallet.utxos.filter((_, i) => !held.has(refKey(offered[i]!.input)));
-  if (freeCbors.length === 0) {
-    throw apiError(
-      422,
-      "WALLET_TOO_POOR",
-      "Every UTxO of this wallet is held by another pending transaction.",
-    );
-  }
-  const payerWallet = { ...wallet, utxos: freeCbors };
+  const payerWallet = await freeWallet(db, wallet);
 
   const built = await buildProposal(chain, {
     account,
@@ -138,6 +161,7 @@ export async function buildTransaction(
     utxos,
     approvals: [...byIndex.values()].map((a) => ({ index: a.signerIndex, signature: a.signature })),
     wallet: payerWallet,
+    payrollUtxo,
   });
   const validUntil = await slotTime(chain, built.body.invalidHereafter);
   const build: BuildInfo = {

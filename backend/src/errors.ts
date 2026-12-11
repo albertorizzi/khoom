@@ -19,8 +19,18 @@ const CODE_BY_STATUS: Record<number, string> = {
  * A failure a route states itself: the status, the `ApiError.code` the dApp switches on, and
  * the sentence it shows. Anything else thrown becomes an INTERNAL_ERROR.
  */
-export function apiError(statusCode: number, code: string, message: string): FastifyError {
-  return Object.assign(new Error(message), { statusCode, code, name: "ApiError" }) as FastifyError;
+export function apiError(
+  statusCode: number,
+  code: string,
+  message: string,
+  extra: { retryAfter?: Date } = {},
+): FastifyError {
+  return Object.assign(new Error(message), {
+    statusCode,
+    code,
+    name: "ApiError",
+    ...extra,
+  }) as FastifyError;
 }
 
 /** A code a route chose itself, as opposed to one Fastify produced (`FST_ERR_…`). */
@@ -54,6 +64,12 @@ export function registerErrorHandler(app: FastifyInstance) {
       code: ownCode(error.code) ?? CODE_BY_STATUS[statusCode] ?? "BAD_REQUEST",
       message: error.message,
     };
+    const retryAfter = (error as { retryAfter?: unknown }).retryAfter;
+    if (retryAfter instanceof Date) {
+      body.retryAfter = retryAfter.toISOString();
+      const seconds = Math.max(1, Math.ceil((retryAfter.getTime() - Date.now()) / 1000));
+      reply.header("retry-after", String(seconds));
+    }
     reply.code(statusCode).send(body);
   });
 }

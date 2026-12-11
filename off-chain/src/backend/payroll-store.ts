@@ -12,10 +12,12 @@
 // rebuilt, checked against the root on chain, and proven.
 //
 // This module is storage-agnostic: events are plain JSON-friendly objects.
-// Persist them in an append-only table (see backend/schema.sql) and load
-// them back with `PayrollStore.fromEvents`.
+// Persist them in an append-only table (`payroll_events.body`, as
+// `serialisePayrollEvent` writes them) and load them back with
+// `PayrollStore.fromEvents(rows.map(parsePayrollEvent))`.
 
 import { Trie } from "@aiken-lang/merkle-patricia-forestry";
+import { fromBech32, toBech32 } from "../contracts.js";
 import type { Address, OutRef } from "../plutus/ledger.js";
 import {
   buildTrie,
@@ -165,5 +167,134 @@ export class PayrollStore {
     const s = this.states.get(payrollId);
     if (!s) throw new Error(`unknown payroll ${payrollId}`);
     return s;
+  }
+}
+
+// ---------------------------------------------------------------- JSON form
+
+type PayoutJson = { beneficiary: string; amount: string };
+
+/**
+ * A `PayrollEvent` as stored in `payroll_events.body`: addresses as bech32, integers as strings,
+ * out refs as `txHash#index`.
+ */
+export type PayrollEventJson =
+  | {
+      kind: "created";
+      payrollId: string;
+      utxo: string;
+      terms: { policyId: string; assetName: string; claimAfter: string; owner: string };
+      payouts: PayoutJson[];
+      root: string;
+      txHash: string;
+    }
+  | {
+      kind: "claimed";
+      payrollId: string;
+      spent: string;
+      next: string | null;
+      claimed: PayoutJson[];
+      rootAfter: string;
+      txHash: string;
+    }
+  | { kind: "reclaimed"; payrollId: string; spent: string; txHash: string };
+
+const payoutsJson = (ps: readonly Payout[], networkId: 0 | 1): PayoutJson[] =>
+  ps.map((p) => ({ beneficiary: toBech32(p.beneficiary, networkId), amount: p.amount.toString() }));
+
+export function serialisePayrollEvent(e: PayrollEvent, networkId: 0 | 1): PayrollEventJson {
+  switch (e.kind) {
+    case "created":
+      return {
+        kind: "created",
+        payrollId: e.payrollId,
+        utxo: outRefId(e.utxo),
+        terms: {
+          policyId: e.terms.policyId,
+          assetName: e.terms.assetName,
+          claimAfter: e.terms.claimAfter.toString(),
+          owner: toBech32(e.terms.owner, networkId),
+        },
+        payouts: payoutsJson(e.payouts, networkId),
+        root: e.root,
+        txHash: e.txHash,
+      };
+    case "claimed":
+      return {
+        kind: "claimed",
+        payrollId: e.payrollId,
+        spent: outRefId(e.spent),
+        next: e.next ? outRefId(e.next) : null,
+        claimed: payoutsJson(e.claimed, networkId),
+        rootAfter: e.rootAfter,
+        txHash: e.txHash,
+      };
+    case "reclaimed":
+      return { kind: "reclaimed", payrollId: e.payrollId, spent: outRefId(e.spent), txHash: e.txHash };
+  }
+}
+
+const HEX = /^([0-9a-f]{2})*$/;
+const HASH32 = /^[0-9a-f]{64}$/;
+const INTEGER = /^[0-9]+$/;
+
+function str(v: unknown, what: string, pattern?: RegExp): string {
+  if (typeof v !== "string" || (pattern && !pattern.test(v))) throw new Error(`payroll event: bad ${what}`);
+  return v;
+}
+
+/** `txHash#index` → out ref. */
+export function parseOutRef(v: unknown, what = "out ref"): OutRef {
+  const m = /^([0-9a-f]{64})#([0-9]+)$/.exec(str(v, what));
+  if (!m) throw new Error(`payroll event: bad ${what}`);
+  return { txHash: m[1]!, index: Number(m[2]) };
+}
+
+function parsePayouts(v: unknown, what: string): Payout[] {
+  if (!Array.isArray(v)) throw new Error(`payroll event: bad ${what}`);
+  return v.map((p: { beneficiary?: unknown; amount?: unknown }) => ({
+    beneficiary: fromBech32(str(p?.beneficiary, `${what} beneficiary`)),
+    amount: BigInt(str(p?.amount, `${what} amount`, INTEGER)),
+  }));
+}
+
+/** Reads a stored event back; throws on anything malformed. `PayrollStore.append` checks the rest. */
+export function parsePayrollEvent(json: unknown): PayrollEvent {
+  const j = json as Record<string, unknown> | null;
+  if (!j || typeof j !== "object") throw new Error("payroll event: not an object");
+  const payrollId = outRefId(parseOutRef(j.payrollId, "payrollId"));
+  const txHash = str(j.txHash, "txHash", HASH32);
+  switch (j.kind) {
+    case "created": {
+      const t = (j.terms ?? {}) as Record<string, unknown>;
+      return {
+        kind: "created",
+        payrollId,
+        utxo: parseOutRef(j.utxo, "utxo"),
+        terms: {
+          policyId: str(t.policyId, "policyId", HEX),
+          assetName: str(t.assetName, "assetName", HEX),
+          claimAfter: BigInt(str(t.claimAfter, "claimAfter", INTEGER)),
+          owner: fromBech32(str(t.owner, "owner")),
+        },
+        payouts: parsePayouts(j.payouts, "payouts"),
+        root: str(j.root, "root", HASH32),
+        txHash,
+      };
+    }
+    case "claimed":
+      return {
+        kind: "claimed",
+        payrollId,
+        spent: parseOutRef(j.spent, "spent"),
+        next: j.next === null ? null : parseOutRef(j.next, "next"),
+        claimed: parsePayouts(j.claimed, "claimed"),
+        rootAfter: str(j.rootAfter, "rootAfter", HASH32),
+        txHash,
+      };
+    case "reclaimed":
+      return { kind: "reclaimed", payrollId, spent: parseOutRef(j.spent, "spent"), txHash };
+    default:
+      throw new Error("payroll event: unknown kind");
   }
 }

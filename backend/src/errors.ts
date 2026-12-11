@@ -41,7 +41,9 @@ export function registerErrorHandler(app: FastifyInstance) {
 
   app.setErrorHandler((error: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
     const statusCode = error.statusCode ?? 500;
-    if (statusCode >= 500) {
+    // A chain failure is described to the caller even when it is a 5xx: the chain being
+    // unreachable is not a secret, and the dApp shows the sentence.
+    if (statusCode >= 500 && error.name !== "ChainError") {
       request.log.error({ err: error }, "request failed");
       const body: ApiError = { code: "INTERNAL_ERROR", message: "Internal server error." };
       reply.code(statusCode).send(body);

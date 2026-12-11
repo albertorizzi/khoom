@@ -20,6 +20,7 @@
     "@fastify/type-provider-typebox": "^6.3.1",
     "@khoom/model": "^0.0.0",
     "@khoom/off-chain": "*",
+    "@meshsdk/core": "2.0.1",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
     "postgres": "^4.3.0",
@@ -27,6 +28,7 @@
     "typebox": "^1.4.8"
   },
   "devDependencies": {
+    "@meshsdk/core-cst": "2.0.1",
     "@types/node": "^22.20.8",
     "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3",

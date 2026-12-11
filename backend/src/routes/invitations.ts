@@ -197,6 +197,7 @@ export const invitationRoutes: FastifyPluginAsyncTypebox<{ domain: string }> = a
         }
 
         const roles = {
+          ...(invitation.isAdmin && { isAdmin: true }),
           ...(invitation.isSigner && { isSigner: true, signerType: invitation.chain, signerKey }),
           ...(invitation.isEmployee && {
             isEmployee: true,

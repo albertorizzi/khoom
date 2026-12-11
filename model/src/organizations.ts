@@ -11,7 +11,7 @@
 //   POST /api/invitations/:id/accept                          AcceptInvitation → Member
 //   POST /api/invitations/:id/decline                         → Invitation
 import { type Static, Type } from "typebox";
-import { Chain, SignedProof, WalletAddress } from "./auth.ts";
+import { Chain, SignedProof, UserWallet, WalletAddress } from "./auth.ts";
 import { Address, AssetUnit, IsoDateTime, Quantity, Uuid } from "./common.ts";
 
 /**
@@ -54,12 +54,14 @@ export const CreateOrganization = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 120 }),
   /** How the creator, who becomes its first admin, is shown to the others. */
   displayName: DisplayName,
+  /** A wallet already verified by this user; makes the creator a signer too. */
+  signerWallet: Type.Optional(Type.Pick(UserWallet, ["chain", "key"])),
 });
 export type CreateOrganization = Static<typeof CreateOrganization>;
 
 /**
  * The key a signer signs with, as `smart_account` lists it: the payment key hash on Cardano,
- * the 33-byte compressed public key on Ethereum, recovered when the invitation was accepted.
+ * the 33-byte compressed public key on Ethereum and Bitcoin, recovered from a verified signature.
  */
 export const SignerKey = Type.Object({
   chain: Chain,
@@ -95,8 +97,9 @@ export const InvitationStatus = Type.Union([
 ]);
 export type InvitationStatus = Static<typeof InvitationStatus>;
 
-/** The roles an invitation can give: an admin is not invited, they create the organization. */
+/** Independent roles; omitted isAdmin keeps older invitation requests compatible. */
 export const InvitedRoles = Type.Object({
+  isAdmin: Type.Optional(Type.Boolean()),
   isSigner: Type.Boolean(),
   isEmployee: Type.Boolean(),
 });
@@ -104,7 +107,7 @@ export type InvitedRoles = Static<typeof InvitedRoles>;
 
 /**
  * An admin invites a wallet. A Cardano invite matches any address of the same payment key;
- * an Ethereum invite (signers only) matches its address. Employees are paid on Cardano, so
+ * Ethereum and Bitcoin invites match their addresses. Employees are paid on Cardano, so
  * they are invited by a Cardano address, which is also where payroll pays them.
  */
 export const CreateInvitation = Type.Object({

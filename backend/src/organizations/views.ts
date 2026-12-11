@@ -64,7 +64,7 @@ export function acceptMessage(
     invitationId: row.id,
     chain: row.chain,
     address: row.address,
-    roles: { isSigner: row.isSigner, isEmployee: row.isEmployee },
+    roles: { isAdmin: row.isAdmin, isSigner: row.isSigner, isEmployee: row.isEmployee },
   });
 }
 
@@ -79,7 +79,7 @@ export function toInvitation(
     organizationName,
     chain: row.chain,
     address: row.address,
-    roles: { isSigner: row.isSigner, isEmployee: row.isEmployee },
+    roles: { isAdmin: row.isAdmin, isSigner: row.isSigner, isEmployee: row.isEmployee },
     displayName: row.displayName,
     twitter: row.twitter,
     discord: row.discord,
@@ -97,7 +97,7 @@ export function toPreview(row: InvitationRow, organizationName: string): Invitat
     organizationName,
     chain: row.chain,
     address: row.address,
-    roles: { isSigner: row.isSigner, isEmployee: row.isEmployee },
+    roles: { isAdmin: row.isAdmin, isSigner: row.isSigner, isEmployee: row.isEmployee },
     displayName: row.displayName,
     status: row.status,
   };

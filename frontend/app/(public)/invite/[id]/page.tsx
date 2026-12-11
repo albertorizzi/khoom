@@ -189,7 +189,9 @@ function SignInToAccept({
         signing in proves you hold it, and{" "}
         {roles.isSigner
           ? "a second signature puts your key into the treasury's M-of-N"
-          : "payroll will pay you at this address"}
+          : roles.isEmployee
+            ? "payroll will pay you at this address"
+            : "you can manage the organization and invite members"}
         . Nothing here authorises a transaction or costs a fee.
       </p>
 

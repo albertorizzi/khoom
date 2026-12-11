@@ -158,6 +158,7 @@ export const invitations = pgTable(
     chain: chain("chain").notNull(),
     address: text("address").notNull(),
     matchKey: text("match_key").notNull(),
+    isAdmin: boolean("is_admin").notNull().default(false),
     isSigner: boolean("is_signer").notNull(),
     isEmployee: boolean("is_employee").notNull(),
     displayName: text("display_name").notNull(),

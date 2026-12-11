@@ -45,8 +45,8 @@ export function invitationMatchKey(
   roles: InvitedRoles,
   network: Network,
 ): string {
-  if (!roles.isSigner && !roles.isEmployee) {
-    throw apiError(400, "NO_ROLE", "Invite them as a signer, an employee, or both.");
+  if (!roles.isAdmin && !roles.isSigner && !roles.isEmployee) {
+    throw apiError(400, "NO_ROLE", "Choose at least one role: admin, signer or employee.");
   }
   if (chain !== "cardano") {
     if (roles.isEmployee) {

@@ -141,10 +141,15 @@ function Detail({ member }: { member: Member }) {
           value={member.signer.key}
           hint={
             member.signer.chain === "cardano"
-              ? "The payment key hash the treasury lists as a signer. They proved it by signing their invitation, before it could lock anything."
-              : "The compressed public key the treasury lists, recovered from the signature on their invitation. They approve a spend with this wallet, with no Cardano wallet of their own."
+              ? "The payment key hash the treasury lists as a signer. This wallet was verified by a signature before becoming a signer."
+              : "The compressed public key the treasury lists, recovered from a verified wallet signature. They approve a spend with this wallet, with no Cardano wallet of their own."
           }
         />
+      ) : member.roles.isAdmin ? (
+        <p className="text-xs text-muted-foreground">
+          No signing key: this member is an Admin only. To approve treasury operations too, invite
+          their wallet as a Signer and accept the invitation.
+        </p>
       ) : null}
 
       {member.payoutAddress ? (

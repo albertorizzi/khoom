@@ -84,6 +84,12 @@ export function InvitationCard({
       </div>
 
       <ul className="space-y-1.5 text-sm text-muted-foreground">
+        {invitation.roles.isAdmin ? (
+          <li className="flex gap-2">
+            <PenLine aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+            <span className="text-pretty">{ROLE_MEANING.admin}</span>
+          </li>
+        ) : null}
         {invitation.roles.isSigner ? (
           <li className="flex gap-2">
             <ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />

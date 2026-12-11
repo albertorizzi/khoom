@@ -13,7 +13,7 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import { Type } from "typebox";
 import { invitationMatchKey } from "../auth/address.ts";
-import { invitations, members, organizations } from "../db/schema.ts";
+import { invitations, members, organizations, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
 import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
@@ -48,6 +48,22 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
     { schema: { body: CreateOrganization, response: { 200: OrganizationSummary } } },
     async (request) => {
       const userId = sessionUserId(request);
+      const { signerWallet } = request.body;
+      const [wallet] = signerWallet
+        ? await db
+            .select()
+            .from(userWallets)
+            .where(
+              and(
+                eq(userWallets.chain, signerWallet.chain),
+                eq(userWallets.key, signerWallet.key),
+                eq(userWallets.userId, userId),
+              ),
+            )
+        : [];
+      if (signerWallet && !wallet) {
+        throw apiError(403, "WALLET_NOT_LINKED", "Choose one of your verified wallets to sign.");
+      }
       return db.transaction(async (tx) => {
         const [organization] = await tx
           .insert(organizations)
@@ -61,6 +77,9 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
             userId,
             displayName: request.body.displayName,
             isAdmin: true,
+            isSigner: !!wallet,
+            signerType: wallet?.chain ?? null,
+            signerKey: wallet?.key ?? null,
           })
           .returning();
         if (!member) throw new Error("the admin was not created");
@@ -132,6 +151,7 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
           chain: body.chain,
           address: body.address,
           matchKey,
+          isAdmin: body.roles.isAdmin ?? false,
           isSigner: body.roles.isSigner,
           isEmployee: body.roles.isEmployee,
           displayName: body.displayName,

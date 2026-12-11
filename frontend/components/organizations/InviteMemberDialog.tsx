@@ -9,7 +9,7 @@
 // `backend/src/routes/organizations.ts`), restated here as a disabled control or a sentence
 // rather than discovered as a 400.
 //
-//   · Ethereum and Bitcoin invitations can only be signers: payroll pays on Cardano
+//   · Ethereum and Bitcoin invitations can be admins or signers: payroll pays on Cardano
 //     (`EMPLOYEE_NEEDS_CARDANO`).
 //   · A salary belongs to an employee, is required for one and refused for anyone else
 //     (`SALARY_REQUIRED`, `SALARY_NOT_EMPLOYEE`, `SALARY_ZERO`).
@@ -25,7 +25,6 @@ import type { Chain, CreateInvitation } from "@khoom/model";
 import { Check, Copy, Send, UserPlus } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -34,8 +33,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { useInvite } from "@/hooks/api/use-organizations-api";
 import { errorMessage } from "@/lib/errors";
@@ -79,12 +88,14 @@ export function InviteMemberDialog({
   const nameId = useId();
   const salaryId = useId();
   const signerId = useId();
+  const adminId = useId();
   const employeeId = useId();
 
   const [chain, setChain] = useState<Chain>("cardano");
   const [address, setAddress] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [isSigner, setIsSigner] = useState(true);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [isEmployee, setIsEmployee] = useState(false);
   const [salary, setSalary] = useState("");
   const [link, setLink] = useState<string | null>(null);
@@ -97,7 +108,7 @@ export function InviteMemberDialog({
   const ready =
     address.trim().length > 0 &&
     displayName.trim().length > 0 &&
-    (isSigner || employee) &&
+    (isAdmin || isSigner || employee) &&
     (!employee || quantity !== null);
 
   /** A dialog that closes and reopens starts clean, the link included. */
@@ -108,6 +119,9 @@ export function InviteMemberDialog({
       setSalary("");
       setLink(null);
       setCopied(false);
+      setIsAdmin(false);
+      setIsSigner(true);
+      setIsEmployee(false);
       reset();
     }
     onOpenChange(next);
@@ -117,7 +131,7 @@ export function InviteMemberDialog({
     const body: CreateInvitation = {
       chain: toApiChain(toWalletChain(chain)),
       address: address.trim(),
-      roles: { isSigner, isEmployee: employee },
+      roles: { isAdmin, isSigner, isEmployee: employee },
       displayName: displayName.trim(),
       ...(employee && quantity ? { salary: { unit: SALARY_ASSET.unit, quantity } } : {}),
     };
@@ -147,6 +161,9 @@ export function InviteMemberDialog({
             onAnother={() => {
               setLink(null);
               setDisplayName("");
+              setIsAdmin(false);
+              setIsSigner(true);
+              setIsEmployee(false);
               reset();
             }}
             onClose={() => change(false)}
@@ -157,7 +174,7 @@ export function InviteMemberDialog({
               event.preventDefault();
               if (ready && !invite.isPending) submit();
             }}
-            className="space-y-5"
+            className="flex min-w-0 flex-col gap-5"
           >
             <DialogHeader>
               <DialogTitle>Invite someone</DialogTitle>
@@ -236,54 +253,50 @@ export function InviteMemberDialog({
               />
             </div>
 
-            <fieldset className="space-y-2">
-              <legend className="pb-1 text-xs font-medium text-muted-foreground">
-                What they are here (at least one)
-              </legend>
-
-              <label
-                htmlFor={signerId}
-                className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/40"
-              >
-                <Checkbox
-                  id={signerId}
-                  checked={isSigner}
-                  onCheckedChange={(value) => setIsSigner(value === true)}
-                  className="mt-0.5"
-                />
-                <span className="min-w-0 space-y-0.5">
-                  <span className="block text-sm font-medium">Signer</span>
-                  <span className="block text-xs text-pretty text-muted-foreground">
-                    One of the treasury&apos;s M-of-N. They accept by signing the invitation with
-                    this wallet, which proves the key before it can lock anything.
-                  </span>
-                </span>
-              </label>
-
-              <label
-                htmlFor={employeeId}
-                className={cn(
-                  "flex items-start gap-2.5 rounded-2xl border border-border bg-card px-3 py-2.5 transition-colors",
-                  employeePossible ? "cursor-pointer hover:bg-muted/40" : "opacity-55",
-                )}
-              >
-                <Checkbox
-                  id={employeeId}
-                  checked={employee}
-                  disabled={!employeePossible}
-                  onCheckedChange={(value) => setIsEmployee(value === true)}
-                  className="mt-0.5"
-                />
-                <span className="min-w-0 space-y-0.5">
-                  <span className="block text-sm font-medium">Employee</span>
-                  <span className="block text-xs text-pretty text-muted-foreground">
-                    {employeePossible
-                      ? "On payroll, paid at this address. They claim their own salary from their own wallet."
-                      : "Payroll pays on Cardano, so invite an employee by a Cardano address."}
-                  </span>
-                </span>
-              </label>
-            </fieldset>
+            <FieldSet className="gap-3">
+              <FieldLegend variant="label">Roles · choose at least one</FieldLegend>
+              <FieldGroup className="gap-0 divide-y divide-border">
+                <Field orientation="horizontal" className="py-3">
+                  <FieldContent>
+                    <FieldLabel htmlFor={adminId}>Admin</FieldLabel>
+                    <FieldDescription>Manages the team and prepares payments.</FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id={adminId}
+                    checked={isAdmin}
+                    onCheckedChange={(checked) => {
+                      setIsAdmin(checked);
+                      if (checked) setIsSigner(true);
+                    }}
+                  />
+                </Field>
+                <Field orientation="horizontal" className="py-3">
+                  <FieldContent>
+                    <FieldLabel htmlFor={signerId}>Signer</FieldLabel>
+                    <FieldDescription>
+                      Approves treasury operations with this wallet.
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch id={signerId} checked={isSigner} onCheckedChange={setIsSigner} />
+                </Field>
+                <Field orientation="horizontal" className="py-3" data-disabled={!employeePossible}>
+                  <FieldContent>
+                    <FieldLabel htmlFor={employeeId}>Employee</FieldLabel>
+                    <FieldDescription>
+                      {employeePossible
+                        ? "Receives and claims a salary."
+                        : "Requires a Cardano wallet for payroll."}
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id={employeeId}
+                    checked={employee}
+                    disabled={!employeePossible}
+                    onCheckedChange={setIsEmployee}
+                  />
+                </Field>
+              </FieldGroup>
+            </FieldSet>
 
             {employee ? (
               <div className="space-y-2">
@@ -359,9 +372,11 @@ function Done({
   onClose: () => void;
 }) {
   return (
-    <div className="space-y-5">
+    <div className="flex min-w-0 flex-col gap-5">
       <DialogHeader>
-        <DialogTitle>Send {displayName || "them"} this link</DialogTitle>
+        <DialogTitle className="pr-8 wrap-anywhere">
+          Send {displayName || "them"} this link
+        </DialogTitle>
         <DialogDescription>
           Anyone may open it; only the invited wallet can take it. It stays on the members list
           until it is accepted, so you can copy it again later.

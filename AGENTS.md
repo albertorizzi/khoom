@@ -66,6 +66,7 @@ just test-model         # typecheck + tests of @khoom/model
 just test-backend       # typecheck + tests of @khoom/backend
 just typecheck-frontend
 just test-integration   # devnet end-to-end only
+just smoke-preprod      # build a treasury creation on preprod, no signing (`submit`: the whole creation with the test wallet); not in `just test`
 just db                 # optional Postgres server in Docker (set DATABASE_URL to use it)
 just backend            # API on :4000 (needs backend/.env)
 just frontend           # dApp on :3000 + API on :4000 against preprod (needs DEMETER_API_KEY)

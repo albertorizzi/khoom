@@ -162,6 +162,10 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 
 **Done when:** with M = 2 and signers {Cardano, Ethereum}, a payment goes intent → external approval → build → witnesses → submitted → confirmed on preprod, entirely inside Khoom.
 
+> Proposed implementation, API contracts, Cardano preparation policy, treasury tabs and payment
+> flow: [`TRANSACTIONS-PLAN.md`](TRANSACTIONS-PLAN.md). It also describes how M5/M6/M8 reuse the
+> proposal engine; those integrations are not implemented by M4.
+
 ---
 
 ## M5 — Payroll (R6)

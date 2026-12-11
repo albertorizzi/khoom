@@ -5,6 +5,7 @@ import {
   DEFAULT_V3_COST_MODEL_LIST,
   TxBuilder,
   keySigner,
+  minCoin,
   output,
   signWitnesses,
   type BuiltTx,
@@ -41,10 +42,14 @@ import {
 } from "../src/smart-account/intent.js";
 import { signDigest } from "../src/smart-account/wallets.js";
 import {
+  SETTINGS_LOVELACE_FLOOR,
   datumHash,
+  outputPart,
   payrollClaim,
   payrollCreate,
   registerScriptStake,
+  settingsLovelace,
+  settingsOutput,
   smartAccountCreate,
   smartAccountExecute,
   smartAccountUpdateSettings,
@@ -269,6 +274,41 @@ describe("transaction builders", () => {
     await expect(
       build(smartAccountCreate({ script, seed, settings: SETTINGS, address, creator: ALICE, networkId: 0 })),
     ).rejects.toMatchObject({ code: "OUTPUT_BELOW_MIN_COIN", label: "settings" });
+  });
+
+  it("settingsLovelace: enough for the settings plus two more signers, never under 2 ADA", async () => {
+    const coins = DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize;
+    const script = smartAccountScript(SEED, 0);
+    const address = smartAccountAddress(script.hash, "self");
+    const seed = utxo(SEED.txHash, SEED.index, ALICE_BECH32, 10_000_000n);
+    const small: AccountSettings = { signers: [SIGNERS[0]!], threshold: 1, spendRules: [] };
+    expect(settingsLovelace(small, coins)).toBe(SETTINGS_LOVELACE_FLOOR);
+
+    // Seven signers fail at the 2 ADA default; the sized figure builds, and still covers the
+    // same settings with two more 33-byte signers.
+    const lovelace = settingsLovelace(SETTINGS, coins);
+    expect(lovelace).toBeGreaterThan(SETTINGS_LOVELACE_FLOOR);
+    expect(lovelace % 100_000n).toBe(0n);
+    const b = await build(
+      smartAccountCreate({ script, seed, settings: SETTINGS, address, creator: ALICE, lovelace, networkId: 0 }),
+    );
+    expect(b.outputs[0]!.value.lovelace).toBe(lovelace);
+    const grown: AccountSettings = {
+      ...SETTINGS,
+      signers: [
+        ...SETTINGS.signers,
+        { type: "ethereum", publicKey: `02${"77".repeat(32)}` },
+        { type: "bitcoin", publicKey: `03${"88".repeat(32)}` },
+      ],
+    };
+    const needed = minCoin(
+      outputPart(settingsOutput(script, address, grown, 0n), 0) as Parameters<typeof minCoin>[0],
+      { coinsPerUtxoSize: coins },
+    );
+    expect(lovelace).toBeGreaterThanOrEqual(needed);
+    // A larger list needs more, and the figure follows the protocol's price per byte.
+    expect(settingsLovelace(grown, coins)).toBeGreaterThan(lovelace);
+    expect(settingsLovelace(SETTINGS, coins * 2)).toBeGreaterThan(lovelace);
   });
 
   it("smart account: spend rules run as withdraw-zero next to Execute", async () => {

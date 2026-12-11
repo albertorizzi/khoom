@@ -18,6 +18,7 @@
 import {
   certificate,
   guard,
+  minCoin,
   mint,
   output,
   referenceInput,
@@ -31,7 +32,13 @@ import {
 import { blake2b } from "@noble/hashes/blake2b";
 import { bytesToHex, serialise, serialiseHex, type PData } from "../plutus/data.js";
 import { type Assets, type OutRef, type TxOutput } from "../plutus/ledger.js";
-import { fromBech32, toBech32, type PayrollScript, type SmartAccountScript } from "../contracts.js";
+import {
+  fromBech32,
+  smartAccountAddress,
+  toBech32,
+  type PayrollScript,
+  type SmartAccountScript,
+} from "../contracts.js";
 import {
   SETTINGS_TOKEN_NAME,
   accountSettingsData,
@@ -208,6 +215,41 @@ export function settingsOutput(
     datum: { type: "inline", data: accountSettingsData(settings) },
     referenceScript: null,
   };
+}
+
+/** The default lovelace of the settings output, and the least `settingsLovelace` gives. */
+export const SETTINGS_LOVELACE_FLOOR = 2_000_000n;
+
+/**
+ * The lovelace to lock with the settings NFT of an account created with
+ * `settings`: the min-ADA of the settings output as if it listed
+ * `headroomSigners` more signers of the largest key (33 bytes), rounded up
+ * to 0.1 ADA, and never under `SETTINGS_LOVELACE_FLOOR`. The headroom lets a
+ * later settings change add signers without topping the output up. The
+ * output's size does not depend on which seed the account comes from (every
+ * script hash is 28 bytes), so the figure is known before the seed is.
+ */
+export function settingsLovelace(
+  settings: AccountSettings,
+  coinsPerUtxoSize: number,
+  headroomSigners = 2,
+): bigint {
+  const padding: Signer[] = Array.from({ length: headroomSigners }, (_, i) => ({
+    type: "bitcoin",
+    publicKey: (i + 1).toString(16).padStart(66, "0"),
+  }));
+  const padded: AccountSettings = { ...settings, signers: [...settings.signers, ...padding] };
+  const hash = "00".repeat(28);
+  const script = { code: "", hash, rewardAddress: "" };
+  const part = outputPart(
+    settingsOutput(script, smartAccountAddress(hash, "self"), padded, 0n),
+    0,
+    "settings",
+  );
+  const min = minCoin(part as Parameters<typeof minCoin>[0], { coinsPerUtxoSize });
+  const step = 100_000n;
+  const rounded = ((min + step - 1n) / step) * step;
+  return rounded > SETTINGS_LOVELACE_FLOOR ? rounded : SETTINGS_LOVELACE_FLOOR;
 }
 
 /** Whether a UTxO holds the settings NFT of `script`. */

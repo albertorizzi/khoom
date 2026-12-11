@@ -14,6 +14,7 @@ import {
   validateSettings,
 } from "@khoom/off-chain";
 import { apiError } from "../errors.ts";
+import { ruleView } from "./rules.ts";
 
 /** A member of the organization as a possible signer of a treasury. */
 export type SignerCandidate = {
@@ -32,9 +33,8 @@ export type StoredSigner = { memberId: string; chain: Chain; key: string };
 export type StoredRule = { script: string; config: string };
 
 /**
- * `accounts.settings`: the on-chain settings plus who each signer is. Spend rules are not
- * attached at creation, so the list is empty until a settings change adds one; a settings
- * change keeps them as they are.
+ * `accounts.settings`: the on-chain settings plus who each signer is. Spend rules are set at
+ * creation or by a settings change (`accounts/rules.ts`), in their on-chain order.
  */
 export type StoredSettings = {
   signers: StoredSigner[];
@@ -106,7 +106,7 @@ export function toSettingsView(
       index,
     })),
     threshold: stored.threshold,
-    spendRules: stored.spendRules,
+    spendRules: (stored.spendRules ?? []).map(ruleView),
   };
 }
 
@@ -124,7 +124,7 @@ export type SettingsRequest = {
    * not stay in the next ones.
    */
   creator?: { memberId: string; cardanoKey: string | null };
-  /** Spend rules to keep (a settings change keeps the current ones). */
+  /** The spend rules, as stored (`accounts/rules.ts` turns a request into them). */
   spendRules?: StoredRule[];
 };
 

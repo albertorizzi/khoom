@@ -74,6 +74,11 @@ describe("model", () => {
         { memberId: ID, displayName: "Ada", chain: "cardano", key: "ab".repeat(28), index: 0 },
       ],
       threshold: 1,
+      spendRules: [
+        { kind: "unlock_after", script: "cd".repeat(28), unlockAt: "2027-01-01T00:00:00.000Z" },
+        { kind: "spend_limit", script: "ef".repeat(28), lovelace: "1", unit: null, quantity: null },
+        { kind: "unknown", script: "01".repeat(28), config: "4100" },
+      ],
       cost: {
         settingsOutput: "2000000",
         stakeDeposit: "2000000",
@@ -83,6 +88,25 @@ describe("model", () => {
       },
     };
     expect(Value.Check(AccountPreview, preview)).toBe(true);
+
+    const token = `${"70".repeat(28)}55534443`;
+    const rules = [
+      { kind: "unlock_after", unlockAt: "2027-01-01T00:00:00Z" },
+      { kind: "spend_limit", lovelace: "100000000", unit: token, quantity: "5" },
+    ];
+    expect(Value.Check(PreviewAccount, { ...previewBody, spendRules: rules })).toBe(true);
+    expect(Value.Check(CreateAccount, { ...request, spendRules: rules })).toBe(true);
+    expect(Value.Check(PreviewAccount, { ...previewBody, spendRules: [...rules, ...rules] })).toBe(
+      false,
+    );
+    for (const bad of [
+      { kind: "spend_limit", lovelace: "-1" },
+      { kind: "spend_limit", lovelace: "1", unit: "zz" },
+      { kind: "unlock_after" },
+      { kind: "cap", lovelace: "1" },
+    ]) {
+      expect(Value.Check(PreviewAccount, { ...previewBody, spendRules: [bad] })).toBe(false);
+    }
   });
 
   it("summarises an organization with a treasury count", () => {

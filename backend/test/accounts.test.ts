@@ -9,12 +9,19 @@ import type {
   OrganizationSummary,
   TreasuryAccount,
 } from "@khoom/model";
-import { cardanoTestWallet, SETTINGS_TOKEN_NAME } from "@khoom/off-chain";
+import {
+  cardanoTestWallet,
+  ruleScript,
+  SETTINGS_TOKEN_NAME,
+  spendLimitConfig,
+  unlockAfterConfig,
+} from "@khoom/off-chain";
 import { DEFAULT_PROTOCOL_PARAMETERS, output } from "@meshsdk/core";
 import { deserializeTx } from "@meshsdk/core-cst";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
+import { settingsOfDatum } from "../src/accounts/settings.ts";
 import { build } from "../src/chain/builder.ts";
 import { accountFor } from "../src/chain/recipes/account-create.ts";
 import {
@@ -363,6 +370,100 @@ describe("treasury creation", () => {
     );
     expect(late.statusCode).toBe(409);
     expect(late.json().code).toBe("TRANSACTION_CLOSED");
+  });
+});
+
+describe("spend rules at creation", () => {
+  const UNLOCK_AT = "2027-01-01T00:00:00.000Z";
+  const TOKEN = `${"70".repeat(28)}55534443`;
+  const rules = [
+    { kind: "unlock_after", unlockAt: UNLOCK_AT },
+    { kind: "spend_limit", lovelace: "100000000", unit: TOKEN, quantity: "500" },
+  ];
+  const previewWith = (s: Setup, spendRules: object[]) =>
+    send(
+      s.app,
+      "POST",
+      `/api/organizations/${s.org.id}/accounts/preview`,
+      s.aliceCookie,
+      previewBody(s, { spendRules }),
+    );
+
+  it("puts the rules in the settings datum and shows them decoded", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const res = await previewWith(s, rules);
+    expect(res.statusCode, res.body).toBe(200);
+    const preview = res.json() as AccountPreview;
+    const expected = [
+      { kind: "unlock_after", script: ruleScript("unlock_after", 0).hash, unlockAt: UNLOCK_AT },
+      {
+        kind: "spend_limit",
+        script: ruleScript("spend_limit", 0).hash,
+        lovelace: "100000000",
+        unit: TOKEN,
+        quantity: "500",
+      },
+    ];
+    expect(preview.spendRules).toEqual(expected);
+
+    const w = await testWallet();
+    const made = await send(
+      s.app,
+      "POST",
+      `/api/organizations/${s.org.id}/accounts`,
+      s.aliceCookie,
+      { ...previewBody(s, { spendRules: rules }), name: "Locked", wallet: w.context },
+    );
+    expect(made.statusCode, made.body).toBe(200);
+    const { account, transaction } = made.json() as CreatedAccount;
+    expect(account.settings.spendRules).toEqual(expected);
+    // The datum the creation writes holds them, configured as the rule scripts read them.
+    const out = deserializeTx(transaction.unsignedCbor).body().outputs()[0];
+    const datum = settingsOfDatum(out?.datum()?.asInlineData()?.toCbor());
+    expect(datum?.spendRules).toEqual([
+      {
+        script: ruleScript("unlock_after", 0).hash,
+        config: unlockAfterConfig(BigInt(Date.parse(UNLOCK_AT))),
+      },
+      {
+        script: ruleScript("spend_limit", 0).hash,
+        config: spendLimitConfig({
+          lovelace: 100_000_000n,
+          policyId: TOKEN.slice(0, 56),
+          assetName: TOKEN.slice(56),
+          quantity: 500n,
+        }),
+      },
+    ]);
+    // A larger datum needs more lovelace with the settings NFT, and the preview says so.
+    expect(out?.amount().coin().toString()).toBe(preview.cost.settingsOutput);
+  });
+
+  it("refuses rules it cannot set", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const codeFor = async (spendRules: object[]) => {
+      const res = await previewWith(s, spendRules);
+      expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400);
+      expect(res.statusCode).toBeLessThan(500);
+      return res.json().code as string;
+    };
+    const unlock = { kind: "unlock_after", unlockAt: UNLOCK_AT };
+    expect(await codeFor([unlock, unlock])).toBe("INVALID_SPEND_RULE");
+    expect(
+      await codeFor([{ kind: "spend_limit", lovelace: "1", unit: "lovelace", quantity: "1" }]),
+    ).toBe("INVALID_SPEND_RULE");
+    expect(await codeFor([{ kind: "spend_limit", lovelace: "1", unit: TOKEN }])).toBe(
+      "INVALID_SPEND_RULE",
+    );
+    expect(await codeFor([{ kind: "spend_limit", lovelace: "1", quantity: "5" }])).toBe(
+      "INVALID_SPEND_RULE",
+    );
+    expect(await codeFor([{ kind: "spend_limit", lovelace: "-1" }])).toBe("BAD_REQUEST");
+    if (!s.chain) throw new Error("no chain");
+    s.chain.unregistered.add(ruleScript("unlock_after", 0).rewardAddress);
+    expect(await codeFor([unlock])).toBe("SPEND_RULE_NOT_REGISTERED");
   });
 });
 

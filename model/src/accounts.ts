@@ -45,11 +45,60 @@ export const SignerRef = Type.Object({
 });
 export type SignerRef = Static<typeof SignerRef>;
 
+/**
+ * A spend rule to attach to a treasury, at creation or in a settings change. Every payment from
+ * the treasury must pass each of its rules on chain; a treasury has at most one of each kind.
+ * - `unlock_after`: funds move only from `unlockAt` on.
+ * - `spend_limit`: at most `lovelace` leaves the treasury in one transaction and, with `unit`
+ *   (a token, never `lovelace`), at most `quantity` of that token. The lovelace cap also covers
+ *   the ADA that goes with a token payment.
+ */
+export const SpendRuleSpec = Type.Union([
+  Type.Object({
+    kind: Type.Literal("unlock_after"),
+    unlockAt: IsoDateTime,
+  }),
+  Type.Object({
+    kind: Type.Literal("spend_limit"),
+    lovelace: Lovelace,
+    unit: Type.Optional(AssetUnit),
+    quantity: Type.Optional(Quantity),
+  }),
+]);
+export type SpendRuleSpec = Static<typeof SpendRuleSpec>;
+
+/**
+ * A spend rule of a treasury as it is on chain, decoded, with its script hash. `unknown`: a
+ * rule Khoom cannot read (another script, or a configuration its script cannot read); Khoom
+ * then refuses to build payments from the treasury.
+ */
+export const SpendRuleView = Type.Union([
+  Type.Object({
+    kind: Type.Literal("unlock_after"),
+    script: Hash28,
+    unlockAt: IsoDateTime,
+  }),
+  Type.Object({
+    kind: Type.Literal("spend_limit"),
+    script: Hash28,
+    lovelace: Lovelace,
+    unit: Type.Union([AssetUnit, Type.Null()]),
+    quantity: Type.Union([Quantity, Type.Null()]),
+  }),
+  Type.Object({
+    kind: Type.Literal("unknown"),
+    script: Hash28,
+    /** The configuration's CBOR. */
+    config: Type.String({ pattern: "^([0-9a-f]{2})*$" }),
+  }),
+]);
+export type SpendRuleView = Static<typeof SpendRuleView>;
+
 export const AccountSettingsView = Type.Object({
   signers: Type.Array(SignerRef),
   threshold: Type.Integer({ minimum: 1 }),
-  /** Spend rules attached to the treasury, as stored. */
-  spendRules: Type.Array(Type.Unknown()),
+  /** The treasury's spend rules, in their on-chain order. */
+  spendRules: Type.Array(SpendRuleView),
 });
 export type AccountSettingsView = Static<typeof AccountSettingsView>;
 
@@ -123,6 +172,7 @@ export type AccountCost = Static<typeof AccountCost>;
 export const AccountPreview = Type.Object({
   signers: Type.Array(SignerRef),
   threshold: Type.Integer({ minimum: 1 }),
+  spendRules: Type.Array(SpendRuleView),
   cost: AccountCost,
 });
 export type AccountPreview = Static<typeof AccountPreview>;
@@ -132,6 +182,8 @@ export const PreviewAccount = Type.Object({
   signerMemberIds: Type.Array(Uuid, { minItems: 1 }),
   threshold: Type.Integer({ minimum: 1 }),
   stake: AccountStake,
+  /** Spend rules from the start; none when left out. */
+  spendRules: Type.Optional(Type.Array(SpendRuleSpec, { maxItems: 2 })),
 });
 export type PreviewAccount = Static<typeof PreviewAccount>;
 

@@ -36,6 +36,7 @@ import {
 } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
 import { and, eq, inArray } from "drizzle-orm";
+import { requireRulesRegistered, storedRules } from "../accounts/rules.ts";
 import {
   resolveSettings,
   type SignerCandidate,
@@ -256,23 +257,6 @@ export function spendRuleRefusal(violation: SpendRuleViolation) {
   );
 }
 
-/**
- * Refuses spends from a treasury whose rules' stake credentials are not registered on this
- * network: every spend withdraws zero from each of them, and the ledger refuses a withdrawal from
- * an unregistered credential. A rule is registered once per network, for every treasury.
- */
-async function requireRulesRegistered(chain: Chain, rules: readonly KnownSpendRule[]) {
-  const states = await Promise.all(rules.map((r) => chain.stakeRegistered(r.script.rewardAddress)));
-  const missing = rules.filter((_, i) => states[i] === false).map((r) => r.name);
-  if (missing.length > 0) {
-    throw apiError(
-      409,
-      "SPEND_RULE_NOT_REGISTERED",
-      `This treasury's ${missing.join(" and ")} rule is not registered on this network yet, so the chain would refuse any payment from it. Ask whoever runs this Khoom deployment to register it.`,
-    );
-  }
-}
-
 async function memberNames(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const rows = await db
@@ -372,7 +356,7 @@ async function prepareSpend(
   const outflow = accountOutflow(ctx.account.scriptHash, prepared.inputs, prepared.outputs);
   const [violation] = spendRuleViolations(rules, { now: BigInt(Date.now()), outflow });
   if (violation) throw spendRuleRefusal(violation);
-  await requireRulesRegistered(chain, rules);
+  await requireRulesRegistered(chain, ctx.stored.spendRules ?? []);
   const outputs = storeOutputs(prepared.outputs, chain.networkId);
   const settingsRef = {
     txHash: ctx.settingsUtxo.input.txHash,
@@ -447,11 +431,19 @@ async function prepareSettingsChange(
     signerMemberIds: request.signerMemberIds,
     threshold: request.threshold,
     candidates,
-    spendRules: ctx.stored.spendRules ?? [],
+    spendRules: request.spendRules
+      ? storedRules(request.spendRules, chain.networkId)
+      : (ctx.stored.spendRules ?? []),
   });
   if (sameSettings(next.settings, toAccountSettings(ctx.stored))) {
-    throw apiError(400, "NO_CHANGE", "These are the treasury's current signers and threshold.");
+    throw apiError(
+      400,
+      "NO_CHANGE",
+      "These are the treasury's current signers, threshold and spend rules.",
+    );
   }
+  // A rule the chain cannot run would block every payment once the change confirms.
+  await requireRulesRegistered(chain, next.stored.spendRules);
   const settingsKey = utxoKey(ctx.settingsUtxo);
   if (ctx.reserved.has(settingsKey)) {
     throw apiError(
@@ -482,7 +474,7 @@ async function prepareSettingsChange(
     throw apiError(
       422,
       "SETTINGS_TOPUP_REQUIRED",
-      `These settings need ${needed} lovelace with the settings token, and it holds ${lovelace}. Choose fewer signers.`,
+      `These settings need ${needed} lovelace with the settings token, and it holds ${lovelace}. Choose fewer signers or spend rules.`,
     );
   }
   const settingsRef = {
@@ -504,11 +496,8 @@ async function prepareSettingsChange(
   const purpose = request.purpose?.trim() || null;
   const summary = {
     kind: "settings_change" as const,
-    before: { signers: toSettingsView(ctx.stored, names).signers, threshold: ctx.stored.threshold },
-    after: {
-      signers: toSettingsView(next.stored, names).signers,
-      threshold: next.stored.threshold,
-    },
+    before: { ...toSettingsView(ctx.stored, names) },
+    after: { ...toSettingsView(next.stored, names) },
     purpose,
   };
   const inputs = [storedInput(ctx.settingsUtxo)];
@@ -525,7 +514,11 @@ async function prepareSettingsChange(
     version: 1,
     kind: "settings_change",
     purpose,
-    request: { signerMemberIds: request.signerMemberIds, threshold: request.threshold },
+    request: {
+      signerMemberIds: request.signerMemberIds,
+      threshold: request.threshold,
+      ...(request.spendRules ? { spendRules: request.spendRules } : {}),
+    },
     nextSettings: next.stored,
     settingsRef,
     settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",

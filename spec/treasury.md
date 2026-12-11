@@ -64,9 +64,9 @@ the treasury: see [native-script.md](native-script.md).
   the only option for now: rewards stay with the treasury.
 - **Settings** (the NFT's inline datum): the chosen signers, in a fixed
   order (Cardano keys first, then the other keys, each group by key hex),
-  the threshold `M`, and no spend rules (none can be attached at creation).
-  The order is decided once, stored, and never recomputed from `members`:
-  signer indices point into it.
+  the threshold `M`, and the spend rules chosen at creation (none by
+  default; see "Spend rules" below). The order is decided once, stored, and
+  never recomputed from `members`: signer indices point into it.
 - **Settings lovelace**: `settingsLovelace(settings, coinsPerUtxoSize)`,
   the min-ADA of the settings output as if it listed two more signers of
   the largest key, rounded up to 0.1 ADA, never under 2 ADA (2.1 ADA for
@@ -344,8 +344,13 @@ The same lifecycle, over the settings UTxO alone:
   the change with their current threshold. The proposer need not stay in the
   new signer set (unlike the creator at creation).
 - The new set keeps at least one Cardano key and passes the creation's
-  checks (no duplicate key, `1 ≤ M ≤ signers`); spend rules are kept exactly
-  as they are; signers are ordered as at creation.
+  checks (no duplicate key, `1 ≤ M ≤ signers`); signers are ordered as at
+  creation. `spendRules`, when given, replaces the treasury's rules (an
+  empty list removes them all); left out, the rules are kept exactly as they
+  are. A change that would leave signers, threshold and rules as they are is
+  refused (`NO_CHANGE`). The summary shows the rules before and after.
+- The rules do not run on a settings change (the validator skips them), so a
+  rule can always be changed or removed, even one that blocks every payment.
 - External signers approve `spendDigest(h, [settings UTxO], [new settings
   output])`: the NFT, the same lovelace and the new datum at the treasury
   address.
@@ -406,12 +411,38 @@ Publishing stores the proposal and every reservation in one database
 transaction: a primary-key conflict on `reserved_utxos` rolls the whole
 proposal back.
 
+## Spend rules
+
+A treasury's spend rules are set at creation (`PreviewAccount.spendRules`,
+also in `CreateAccount`) or by a settings change
+(`SettingsChangeRequest.spendRules`), as `SpendRuleSpec`s of `@khoom/model`,
+at most one of each kind:
+
+| Kind | Fields | On chain (`spend_rules` entry) |
+| --- | --- | --- |
+| `unlock_after` | `unlockAt` (ISO date-time) | `unlock_after` script hash → the time in POSIX ms |
+| `spend_limit` | `lovelace`; optionally `unit` (a token, never `lovelace`) with `quantity` | `spend_limit` script hash → `SpendLimit { lovelace, policy_id, asset_name, quantity }`, `policy_id` empty without a token cap |
+
+A request is refused (`INVALID_SPEND_RULE`) for two rules of one kind, an
+unreadable date, `unit: "lovelace"`, or a token without its quantity (or the
+reverse); and (`SPEND_RULE_NOT_REGISTERED`) when a rule's stake credential
+is not registered on the network, since every payment would then fail. The
+rules make the settings datum larger: the creation's settings lovelace and a
+settings change's min-ADA check count them.
+
+Every view of the settings (`AccountSettingsView.spendRules`, the preview,
+a settings change's summary) shows the rules decoded as `SpendRuleView`s,
+with their script hash, in their on-chain order. A rule Khoom cannot read
+(another script, or a configuration its script cannot read) is shown as
+`unknown` with its configuration's CBOR, and payments from that treasury are
+refused (`UNSUPPORTED_SPEND_RULE`).
+
 ## API
 
 | Route | Who | Body → answer |
 | --- | --- | --- |
 | `GET /api/organizations/:id/accounts` | member | → `TreasuryAccount[]`, newest first, any status |
-| `POST /api/organizations/:id/accounts/preview` | admin | `PreviewAccount { signerMemberIds, threshold, stake }` → `AccountPreview { signers, threshold, cost }`. Stores nothing, needs no wallet |
+| `POST /api/organizations/:id/accounts/preview` | admin | `PreviewAccount { signerMemberIds, threshold, stake, spendRules? }` → `AccountPreview { signers, threshold, spendRules, cost }`. Stores nothing, needs no wallet |
 | `POST /api/organizations/:id/accounts` | admin | `CreateAccount` (the preview's fields + `name`, `wallet`) → `CreatedAccount { account, transaction }` |
 | `GET /api/accounts/:accountId` | member | → `TreasuryAccount` (with `creationTransactionId`, so a page can resume a creation). While the treasury is `creating`, its creation transaction is followed first, as `GET /api/transactions/:id` does, so the answer can already be `active` or `failed` |
 | `GET /api/accounts/:accountId/balance` | member | → `AccountBalance { assets, availableAssets, reservedAssets, settingsAssets, utxoCount, utxos }` from the chain, cached 15 s. A reserved UTxO counts whole as reserved and names its proposal (`reservedByTransactionId`); the settings UTxO (NFT and its ADA) is never available funds |
@@ -474,6 +505,7 @@ Proposal refusals, each with a message the dApp shows as is:
 | `WALLET_MISMATCH`, `WALLET_TOO_POOR`, `PAYER_INPUT_RESERVED` | the wallet is not the proposer's Cardano key, cannot pay fee and collateral, or offers an input another proposal reserved |
 | `SETTINGS_CHANGED`, `INPUTS_SPENT`, `TRANSACTION_EXPIRED` | the proposal has expired for that reason (also its `error_code`) |
 | `UNSUPPORTED_SPEND_RULE`, `SETTINGS_TOPUP_REQUIRED` | a spend rule Khoom cannot run; a new settings datum larger than the settings output's lovelace allows |
+| `INVALID_SPEND_RULE`, `NO_CHANGE` | a requested spend rule Khoom cannot set (also at creation); a settings change that changes nothing |
 | `FUNDS_LOCKED`, `SPEND_LIMIT_EXCEEDED`, `SPEND_RULE_NOT_REGISTERED` | an `unlock_after` rule whose time has not come; a payment over a `spend_limit` cap; a rule whose stake credential is not registered on the network |
 
 ## States

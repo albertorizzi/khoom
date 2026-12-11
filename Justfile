@@ -97,6 +97,11 @@ _env:
 smoke-preprod arg="": _install build-on-chain build-off-chain
     @npm run --silent smoke:preprod -w backend -- {{arg}}
 
+# A payroll on preprod through the API with the test wallet: run, claim, reclaims, funds back.
+# No argument: read the wallets and balances only. `submit`: send it all (about 10 transactions).
+payroll-preprod arg="": _install build-on-chain build-off-chain
+    @npm run --silent payroll:preprod -w backend -- {{arg}}
+
 # Says whether the stake credentials of the spend rules (unlock_after, spend_limit) are registered
 # on preprod: every spend from a treasury with a rule withdraws zero from them, so each one is
 # registered once per network. `submit` registers the missing ones with the test wallet of

@@ -1556,9 +1556,9 @@ describe("personal actions and organization overview", SLOW, () => {
       .where(eq(members.id, s.ids.eve));
     const feed = await send(s.app, "GET", "/api/me/transaction-actions", s.cookies.eve);
     expect(feed.statusCode, feed.body).toBe(200);
-    expect(feed.json().items.map((one: { transaction: { id: string } }) => one.transaction.id)).toEqual([
-      made.id,
-    ]);
+    expect(
+      feed.json().items.map((one: { transaction: { id: string } }) => one.transaction.id),
+    ).toEqual([made.id]);
     expect(feed.json().items[0].transaction.myAction).toBe("approve");
   });
 

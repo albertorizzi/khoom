@@ -60,7 +60,9 @@ export async function transactionActions(
     const wallet = wallets.find((one) =>
       detail.myAction === "sign"
         ? one.chain === "cardano" &&
-          detail.built?.missingKeys.some((key) => key.keyHash.toLowerCase() === one.key.toLowerCase())
+          detail.built?.missingKeys.some(
+            (key) => key.keyHash.toLowerCase() === one.key.toLowerCase(),
+          )
         : one.chain === row.member?.signerType && one.key.toLowerCase() === signerKey,
     );
     if (!wallet) continue;

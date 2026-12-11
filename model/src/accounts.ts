@@ -64,13 +64,35 @@ export const TreasuryAccount = Type.Object({
   status: AccountStatus,
   /** The creation transaction, once built. */
   txHash: Type.Union([TxHash, Type.Null()]),
+  /**
+   * The id of the `account_create` transaction (`GET /api/transactions/:id`), so a page can
+   * follow a creation after a reload. Null only for a treasury with no creation on record.
+   */
+  creationTransactionId: Type.Union([Uuid, Type.Null()]),
   createdAt: IsoDateTime,
 });
 export type TreasuryAccount = Static<typeof TreasuryAccount>;
 
+/** An amount of one asset. */
+export const AssetAmount = Type.Object({ unit: AssetUnit, quantity: Quantity });
+export type AssetAmount = Static<typeof AssetAmount>;
+
+/** One UTxO at a treasury's address. */
+export const AccountUtxo = Type.Object({
+  txHash: TxHash,
+  outputIndex: Type.Integer({ minimum: 0 }),
+  lovelace: Lovelace,
+  /** Every asset it holds, lovelace first, in the shape of `AccountBalance.assets`. */
+  assets: Type.Array(AssetAmount),
+  /** Whether it holds the treasury's settings NFT: that one is never spent as funds. */
+  holdsSettings: Type.Boolean(),
+});
+export type AccountUtxo = Static<typeof AccountUtxo>;
+
 export const AccountBalance = Type.Object({
-  assets: Type.Array(Type.Object({ unit: AssetUnit, quantity: Quantity })),
+  assets: Type.Array(AssetAmount),
   utxoCount: Type.Integer({ minimum: 0 }),
+  utxos: Type.Array(AccountUtxo),
 });
 export type AccountBalance = Static<typeof AccountBalance>;
 

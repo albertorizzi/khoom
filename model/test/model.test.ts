@@ -1,6 +1,7 @@
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import {
+  AccountBalance,
   AccountPreview,
   AddWitness,
   CreateAccount,
@@ -10,6 +11,7 @@ import {
   PreviewAccount,
   TransactionKind,
   TransactionStatus,
+  TreasuryAccount,
   UnsignedTransaction,
 } from "../src/index.ts";
 
@@ -93,6 +95,55 @@ describe("model", () => {
     };
     expect(Value.Check(OrganizationSummary, summary)).toBe(true);
     expect(Value.Check(OrganizationSummary, { ...summary, treasuryCount: -1 })).toBe(false);
+  });
+
+  it("names a treasury's creation transaction, null when there is none", () => {
+    const account = {
+      id: ID,
+      organizationId: ID,
+      name: "Operations",
+      address: ADDRESS,
+      scriptHash: "ab".repeat(28),
+      stake: "self",
+      network: "preprod",
+      settings: { signers: [], threshold: 1, spendRules: [] },
+      status: "creating",
+      txHash: "cd".repeat(32),
+      creationTransactionId: ID,
+      createdAt: "2026-12-11T10:00:00Z",
+    };
+    expect(Value.Check(TreasuryAccount, account)).toBe(true);
+    expect(Value.Check(TreasuryAccount, { ...account, creationTransactionId: null })).toBe(true);
+    expect(Value.Check(TreasuryAccount, { ...account, creationTransactionId: "tx-1" })).toBe(false);
+  });
+
+  it("lists a balance's UTxOs next to its totals, marking the settings one", () => {
+    const nft = { unit: `${"ab".repeat(28)}73657474696e6773`, quantity: "1" };
+    const balance = {
+      assets: [{ unit: "lovelace", quantity: "12000000" }, nft],
+      utxoCount: 2,
+      utxos: [
+        {
+          txHash: "cd".repeat(32),
+          outputIndex: 0,
+          lovelace: "2000000",
+          assets: [{ unit: "lovelace", quantity: "2000000" }, nft],
+          holdsSettings: true,
+        },
+        {
+          txHash: "ef".repeat(32),
+          outputIndex: 1,
+          lovelace: "10000000",
+          assets: [{ unit: "lovelace", quantity: "10000000" }],
+          holdsSettings: false,
+        },
+      ],
+    };
+    expect(Value.Check(AccountBalance, balance)).toBe(true);
+    const [first] = balance.utxos;
+    expect(
+      Value.Check(AccountBalance, { ...balance, utxos: [{ ...first, outputIndex: -1 }] }),
+    ).toBe(false);
   });
 
   it("rejects malformed hashes and amounts", () => {

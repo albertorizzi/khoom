@@ -172,12 +172,25 @@ async function markFailed(tx: Tx, row: TransactionRow, record: string, error: Ch
 }
 
 /**
+ * Whether a failed submit leaves the outcome unknown: the chain could not be reached, or the
+ * provider would not let us in (a revoked or mistyped key answers 401/403, CHAIN_UNAVAILABLE
+ * without retry), or the transaction may pass later. None of these says anything about the
+ * transaction itself, so it must not fail it.
+ */
+function outcomeUnknown(error: ChainError): boolean {
+  return (
+    error.retryable || error.code === "CHAIN_UNAVAILABLE" || error.code === "CHAIN_NOT_CONFIGURED"
+  );
+}
+
+/**
  * Sends the stored bytes of a fully signed transaction, in the database transaction that holds
- * its row. A failure the chain may recover from (it could not be reached: the outcome is
- * unknown) keeps the status, the record and the error, for the next read to send again. A
- * refusal fails the transaction. The record remembers every delivery, and Mesh does not report
- * a refusal of bytes it delivered before (they may be on their way or in a block), so a refusal
- * here means this transaction cannot have gone through.
+ * its row. A failure that leaves the outcome unknown (`outcomeUnknown`: the chain or the
+ * provider failed, not the transaction) keeps the status, the record and the error, for the next
+ * read to send again. A refusal of the transaction (the ledger's, such as TX_REJECTED,
+ * SCRIPT_FAILED, UTXO_NOT_FOUND or TX_EXPIRED) fails it. The record remembers every delivery,
+ * and Mesh does not report a refusal of bytes it delivered before (they may be on their way or
+ * in a block), so a refusal here means this transaction cannot have gone through.
  */
 async function sendStored(
   tx: Tx,
@@ -205,7 +218,7 @@ async function sendStored(
     if (!(error instanceof ChainError)) throw error;
     // Keep the witnesses: the record that failed to go out holds them.
     const kept = error.record ?? record;
-    if (error.retryable) {
+    if (outcomeUnknown(error)) {
       const [updated] = await tx
         .update(transactions)
         .set({
@@ -270,9 +283,10 @@ export async function refreshTransaction(
  * signatures, and submits it once no key is missing. The caller must be the member whose key
  * the body requires; the witness set must carry that key's signature over this body.
  *
- * A submit that cannot reach the chain keeps the transaction awaiting, with every witness, and
- * the next read sends it again; a refusal marks it `failed` (and what depends on it, such as a
- * treasury being created). Either way the witness is kept and the chain's error is the answer.
+ * A submit that cannot reach the chain (or the provider) keeps the transaction awaiting, with
+ * every witness, and the next read sends it again; a refusal of the transaction marks it
+ * `failed` (and what depends on it, such as a treasury being created). Either way the witness is
+ * kept and the chain's error is the answer.
  */
 export async function addWitness(
   db: Db,

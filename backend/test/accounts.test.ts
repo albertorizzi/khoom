@@ -519,6 +519,28 @@ describe("transaction pipeline", () => {
     expect((await readTx(s, transaction.id)).status).toBe("submitted");
   });
 
+  it("keeps the signed transaction when the provider refuses our credentials", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    // A revoked or mistyped provider key: the provider answered, the ledger did not.
+    const { account, transaction, res, chain } = await signedWithFailingSubmit(s, {
+      status: 403,
+      message: "Forbidden",
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe("CHAIN_UNAVAILABLE");
+    const row = await rowOf(s, transaction.id);
+    expect(row?.status).toBe("awaiting_signatures");
+    expect(row?.error).toMatch(/credentials/);
+    expect(row?.builtRecord).toBeTruthy();
+    expect(await s.db.select().from(transactionSignatures)).toHaveLength(1);
+    expect((await readAccount(s, account.id)).status).toBe("creating");
+
+    // Once the key is fixed, the next read sends the same bytes.
+    expect(await readTx(s, transaction.id)).toMatchObject({ status: "submitted", collected: 1 });
+    expect(chain.submitted).toHaveLength(1);
+  });
+
   it("fails the transaction and the treasury when the ledger refuses it", async () => {
     const s = await setup();
     await using _ = s.harness;

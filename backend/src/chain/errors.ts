@@ -148,6 +148,9 @@ const BY_CODE: Record<string, Mapping> = {
 /**
  * SUBMIT_FAILED says the outcome is unknown; `details.reason` says why. A ledger refusal
  * ("refused") is not an outage: the same bytes will not pass, so it is not retryable and not a 5xx.
+ * A provider that refuses our credentials ("unauthorized") will not take the request again until
+ * the key is fixed, so it is not retryable either; but it says nothing about the transaction,
+ * and the pipeline keeps a transaction it could not send this way (CHAIN_UNAVAILABLE).
  */
 function fromSubmitFailure(error: TxErrorOf<"SUBMIT_FAILED">) {
   const reason = error.details?.reason;

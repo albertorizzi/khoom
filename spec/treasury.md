@@ -180,7 +180,7 @@ Refusals, each with a message the dApp shows as is:
 | 403 | `WITNESS_NOT_A_SIGNER` | the caller's key is not required by this transaction |
 | 400 | `INVALID_WITNESS` | the witness set does not carry the caller's signature of this body |
 | 409 | `ALREADY_SIGNED`, `TRANSACTION_CLOSED` | a second witness from the same member; a transaction no longer awaiting signatures |
-| 503 | `CHAIN_UNAVAILABLE` | the chain could not be reached; nothing is lost (below) |
+| 503 | `CHAIN_UNAVAILABLE` | the chain could not be reached, or the provider refused our credentials; nothing is lost (below) |
 | 409 / 422 | `TX_REJECTED`, `SCRIPT_FAILED`, … | the ledger refused the transaction, or the build failed: [`backend/src/chain/errors.ts`](../backend/src/chain/errors.ts) |
 
 ## States
@@ -200,10 +200,10 @@ on confirmation, never on submission.
 
 | Status | Meaning |
 | --- | --- |
-| `awaiting_signatures` | built, waiting for witnesses. Also: every witness is in but the submit could not reach the chain (the row keeps the witnesses and carries `error`); the next `GET` checks whether it landed and otherwise sends the same bytes again |
+| `awaiting_signatures` | built, waiting for witnesses. Also: every witness is in but the submit did not get an answer from the ledger (the chain could not be reached, or the provider refused our credentials: `503 CHAIN_UNAVAILABLE`); the row keeps the witnesses and carries `error`, and the next `GET` checks whether it landed and otherwise sends the same bytes again |
 | `submitted` | sent. Each `GET` asks the chain; it counts as on chain once the indexer lists its outputs at the treasury address, so a balance read right after already shows them. Still missing after `RESUBMIT_AFTER_MS` (2 minutes), the same bytes are sent again |
 | `confirmed` | on chain; the treasury is `active` |
-| `failed` | the ledger refused it (a non-retryable error such as `409 TX_REJECTED`); the treasury is `failed` |
+| `failed` | the ledger refused it (`409 TX_REJECTED`, `422 SCRIPT_FAILED`, `409 UTXO_NOT_FOUND`, `409 TX_EXPIRED`, …); the treasury is `failed`. A failure of the chain or of the provider (`503 CHAIN_UNAVAILABLE`, a refused provider key included) never fails a transaction: its outcome is unknown, so it is kept and sent again |
 | `expired` | a newer creation from the same seed took the treasury over before this one was sent |
 
 There is no background worker: reading a transaction is what moves it from

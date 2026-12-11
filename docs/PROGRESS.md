@@ -128,9 +128,17 @@ Nothing else can be scoped to a user until this exists.
 | M3.4 | FE | Treasury creation wizard: pick signers, choose M, sign, wait for confirmation | M3.2 | `[x]` |
 | M3.5 | FE | Treasury page: address, balance by asset, "Fund treasury" (plain payment), UTxO list | M3.3 | `[x]` |
 | M3.6 | ON/OFF | Devnet e2e: create an account, fund it, spend it with Cardano + Ethereum + Bitcoin approvals | M0.10 | `[x]` `off-chain/test/devnet.integration.test.ts`; the creation through the API in `backend/test/devnet.integration.test.ts` |
+| M3.7 | BE/FE | Spend rules at creation (PRD P1 #6, pulled forward): `spendRules` on `…/accounts/preview` and `…/accounts`, refused unless each rule's stake credential is registered; wizard step *Rules* (unlock date, ADA cap per transaction, optional token cap) | M3.2, M0.2 | `[x]` #25 (API, devnet walk-through), #26 (wizard); tried on the deployed dApp up to the review |
 
 **Done when:** the treasury address is on screen, funded from a plain wallet payment, and the e2e test proves a spend passes with mixed-chain approvals.
 
+> Spend rules are the two example rules of the smart account, unparameterised and shared by
+> every treasury: `unlock_after` (funds move only from a time on) and `spend_limit` (net outflow
+> per transaction, in ADA and optionally one token). Their stake credentials are registered on
+> preprod once and for good (`just register-rules-preprod`, check-only without `submit`); a
+> change to either rule's Aiken source changes its hash and needs a new registration. Spec:
+> [`spec/treasury.md`](../spec/treasury.md#spend-rules).
+>
 > How M3 was built, and the creation flow it settled (one transaction, one signature, the
 > backend builds and submits): [`TREASURY-PLAN.md`](TREASURY-PLAN.md), spec in
 > [`spec/treasury.md`](../spec/treasury.md). `just smoke-preprod submit` has created a 2-of-3
@@ -159,6 +167,8 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 | M4.11 | FE | Propose a plain payment from the treasury (the simplest intent, used to exercise the whole flow) | M4.10 | `[x]` New payment → Review → proposal; not yet tried in a browser |
 | M4.12 | FE | Change signers / threshold from the UI, shown as "pending signer change" until confirmed | M4.7 | `[x]` settings change flow and pending banner; not yet tried in a browser |
 | M4.13 | BE | Tests: fewer than M, no Cardano signature, digest mismatch, non-signer key, parallel spends on different UTxOs, refusal on a reserved UTxO | M4.6 | `[x]` `backend/test/proposals.test.ts` (26 cases) + devnet walk-through: payment with a Cardano and an Ethereum approval, and with two Cardano signers |
+| M4.14 | BE/OFF | Spend rules on payments: a withdrawal per rule in the final transaction, validity from the unlock time; a proposal that would break a rule is refused at preview (`FUNDS_LOCKED`, `SPEND_LIMIT_EXCEEDED`), as is one whose rule is not registered (`SPEND_RULE_NOT_REGISTERED`) or unreadable (`UNSUPPORTED_SPEND_RULE`) | M4.4, M0.2 | `[x]` #24; devnet walk-through: a 10 ADA payment refused under an 8 ADA cap, a 5 ADA one confirmed (#25) |
+| M4.15 | BE/FE | Spend rules in a settings change: `spendRules` replaces, `[]` removes, omitted keeps; the review shows the rules before and after; the Settings tab lists them | M4.7, M4.12 | `[x]` #25 (API), #26 (dApp); tried on the deployed dApp up to the review, not yet signed through |
 
 **Done when:** with M = 2 and signers {Cardano, Ethereum}, a payment goes intent → external approval → build → witnesses → submitted → confirmed on preprod, entirely inside Khoom.
 
@@ -215,7 +225,7 @@ Start M7.1–M7.3 as soon as M4 confirms a transaction on preprod; do not leave 
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M7.1 | OPS | Deploy the validators on preprod; script addresses and policy IDs collected | M3.6 | `[ ]` |
+| M7.1 | OPS | Deploy the validators on preprod; script addresses and policy IDs collected | M3.6 | `[~]` spend rules registered (`unlock_after` `stake_test17prhfnhqkptm2qtrameht96g729c4fej7r37rmfkwaacf3snw3dfj`, `spend_limit` `stake_test17zq6l30emse26l4hvk643q85eeg7m3r0f4cks00cyz4mfhqhwvu7z`, tx [`927add73…75c7`](https://preprod.cardanoscan.io/transaction/927add7381ac6de6cb56b4ed7d21ea41fb764e5975afc7009bb07043929975c7)) |
 | M7.2 | OPS | `just frontend` runs backend + dApp against preprod on PGlite, from `.env.example` values only, no Docker | M0.12 | `[ ]` |
 | M7.3 | OPS | Shared staging on Coolify (Postgres + backend) so the three of us co-sign against one backend | M0.12 | `[ ]` |
 | M7.4 | OPS | Stablecoin test token for the demo chosen and named as such in the UI (PRD Q5) | — | `[ ]` |

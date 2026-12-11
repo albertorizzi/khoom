@@ -1,16 +1,44 @@
-// Transaction builders (MeshTxBuilder). Each function adds the parts that
-// the validators require to a builder that the caller owns: the caller sets
-// the fetcher/evaluator, fee inputs, collateral and change, then completes,
-// collects signatures and submits.
+// Transaction builders. Each function returns the Mesh `TxBuilder` parts
+// that the validators require; the caller puts them in one build with any
+// other parts and a payer (who pays the fee, the collateral and gets the
+// change), then collects the signatures and submits:
+//
+//   const built = await new TxBuilder({ network, provider }).build(
+//     smartAccountExecute({ ... }),
+//     { payer: { changeAddress, utxos } },
+//   );
+//   built.tx; built.txHash;                 // unsigned CBOR, body hash
+//   await built.addWitnesses(witnessSet);   // from signTx(built.tx, true)
+//   await built.submit();
 //
 // They do not fetch anything: the caller passes the UTxOs it read from its
-// indexer (see backend/BACKEND_CONNECTION.md).
+// indexer (see backend/BACKEND_CONNECTION.md), in full, so the build needs
+// no lookup for them.
 
-import type { Asset, MeshTxBuilder, UTxO } from "@meshsdk/core";
+import {
+  certificate,
+  guard,
+  minCoin,
+  mint,
+  output,
+  referenceInput,
+  spend,
+  validity,
+  withdrawal,
+  type Asset,
+  type TxPart,
+  type UTxO,
+} from "@meshsdk/core";
 import { blake2b } from "@noble/hashes/blake2b";
 import { bytesToHex, serialise, serialiseHex, type PData } from "../plutus/data.js";
 import { type Assets, type OutRef, type TxOutput } from "../plutus/ledger.js";
-import { fromBech32, toBech32, type PayrollScript, type SmartAccountScript } from "../contracts.js";
+import {
+  fromBech32,
+  smartAccountAddress,
+  toBech32,
+  type PayrollScript,
+  type SmartAccountScript,
+} from "../contracts.js";
 import {
   SETTINGS_TOKEN_NAME,
   accountSettingsData,
@@ -18,6 +46,7 @@ import {
   executeRedeemer,
   normaliseWitnesses,
   outputsHash,
+  registerStakeRedeemer,
   spendRedeemer,
   validateSettings,
   type AccountSettings,
@@ -45,23 +74,36 @@ export function toMeshAssets(a: Assets): Asset[] {
   return out;
 }
 
-function addOutput(tx: MeshTxBuilder, o: TxOutput, networkId: 0 | 1) {
-  tx.txOut(toBech32(o.address, networkId), toMeshAssets(o.assets));
-  if (o.datum.type === "inline") tx.txOutInlineDatumValue(serialiseHex(o.datum.data), "CBOR");
+/** Plutus data as the parts take it: its CBOR, written byte for byte. */
+const cbor = (data: PData) => ({ type: "CBOR" as const, content: serialiseHex(data) });
+
+/** A Plutus V3 script attached to the transaction. */
+const v3 = (code: string) => ({ code, version: "V3" as const });
+
+/**
+ * The output part of a `TxOutput`. A value without lovelace gets the
+ * minimum the output needs (min-ADA), paid by the payer.
+ */
+export function outputPart(o: TxOutput, networkId: 0 | 1, label?: string): TxPart {
+  // Output.reference_script on chain is only the script hash; building an
+  // output with a reference script needs the script bytes, which TxOutput
+  // does not carry.
+  if (o.referenceScript) throw new Error("reference scripts are not supported by these builders");
+  const address = toBech32(o.address, networkId);
+  const value = toMeshAssets(o.assets);
+  if (o.datum.type === "inline") {
+    return output({ address, value, datum: { type: "inline", data: cbor(o.datum.data) }, label });
+  }
   if (o.datum.type === "hash") {
     if (!o.datum.data) throw new Error("datum hash output: pass the datum itself in `data`");
-    const cbor = serialiseHex(o.datum.data);
     if (datumHash(o.datum.data) !== o.datum.hash.toLowerCase()) {
       throw new Error("datum hash output: `hash` is not blake2b_256(cbor(data))");
     }
     // Hash in the output, datum in the witness set (where DeFi batchers and
     // scripts read it).
-    tx.txOutDatumEmbedValue(cbor, "CBOR");
+    return output({ address, value, datum: { type: "hash", data: cbor(o.datum.data), embed: true }, label });
   }
-  // Output.reference_script on chain is only the script hash; building an
-  // output with a reference script needs the script bytes, which TxOutput
-  // does not carry.
-  if (o.referenceScript) throw new Error("reference scripts are not supported by these builders");
+  return output({ address, value, label });
 }
 
 /** blake2b_256(cbor(datum)): the hash a DatumHash output carries. */
@@ -71,16 +113,15 @@ export function datumHash(data: PData): string {
 
 // ------------------------------------------------------------- treasury
 
-/** Spends treasury UTxOs. Each member that signs must also be added with requiredSignerHash. */
-export function treasurySpend(
-  tx: MeshTxBuilder,
-  args: { utxos: UTxO[]; scriptCbor: string; signers: string[] },
-): MeshTxBuilder {
-  for (const u of args.utxos) {
-    tx.txIn(u.input.txHash, u.input.outputIndex, u.output.amount, u.output.address).txInScript(args.scriptCbor);
-  }
-  for (const k of args.signers) tx.requiredSignerHash(k);
-  return tx;
+/**
+ * Spends treasury UTxOs (native script). `signers`: the members who will
+ * sign, added as required signers so the fee counts their witnesses.
+ */
+export function treasurySpend(args: { utxos: UTxO[]; scriptCbor: string; signers: string[] }): TxPart[] {
+  return [
+    ...args.utxos.map((u) => spend.native({ utxo: u, script: args.scriptCbor, label: "treasury" })),
+    ...args.signers.map((k) => guard.pubKey({ keyHash: k })),
+  ];
 }
 
 // -------------------------------------------------------- smart account
@@ -89,23 +130,33 @@ export function treasurySpend(
  * Creates an account: spends the seed, mints the settings NFT (once: the
  * seed can be spent only once) and locks it at the account address with
  * the settings as inline datum. `creator` (a Cardano member of the new
- * settings) signs. Call before adding other outputs, or pass `outputIndex`.
+ * settings) signs. Its output must be the first output part of the build,
+ * or pass its position in `outputIndex`.
  * Funds are not needed here: send them to the account address at any time.
+ *
+ * `registerStake`: also register the stake credential Script(hash) in the
+ * same transaction (every spend withdraws 0 from it), so creating an
+ * account takes one transaction and one signature. The creator pays the
+ * stake deposit (`keyDeposit`, refundable).
  */
-export function smartAccountCreate(
-  tx: MeshTxBuilder,
-  a: {
-    script: SmartAccountScript;
-    seed: UTxO;
-    settings: AccountSettings;
-    address: Address;
-    creator: string;
-    /** Lovelace locked with the NFT (min-ADA), default 2 ADA. */
-    lovelace?: bigint;
-    outputIndex?: number;
-    networkId: 0 | 1;
-  },
-): MeshTxBuilder {
+export function smartAccountCreate(a: {
+  script: SmartAccountScript;
+  seed: UTxO;
+  settings: AccountSettings;
+  address: Address;
+  creator: string;
+  /**
+   * Lovelace locked with the NFT, default 2 ADA. The signers approve this
+   * output's value at every settings change, so it is stated, never left
+   * to the build: raise it for settings whose datum needs more min-ADA
+   * (the build then fails with OUTPUT_BELOW_MIN_COIN).
+   */
+  lovelace?: bigint;
+  outputIndex?: number;
+  /** Register the account's stake credential in this transaction too. */
+  registerStake?: boolean;
+  networkId: 0 | 1;
+}): TxPart[] {
   const errors = validateSettings(a.settings);
   if (errors.length) throw new Error(`invalid settings: ${errors.join("; ")}`);
   if (a.address.payment.type !== "script" || a.address.payment.hash !== a.script.hash) {
@@ -115,14 +166,40 @@ export function smartAccountCreate(
     (s) => s.type === "cardano" && s.keyHash.toLowerCase() === a.creator.toLowerCase(),
   );
   if (!creatorIsMember) throw new Error("the creator must be a Cardano member of the new settings");
-  tx.txIn(a.seed.input.txHash, a.seed.input.outputIndex, a.seed.output.amount, a.seed.output.address);
-  tx.mintPlutusScriptV3()
-    .mint("1", a.script.hash, SETTINGS_TOKEN_NAME)
-    .mintingScript(a.script.code)
-    .mintRedeemerValue(serialiseHex(createAccountRedeemer(a.outputIndex ?? 0)), "CBOR");
-  addOutput(tx, settingsOutput(a.script, a.address, a.settings, a.lovelace ?? 2_000_000n), a.networkId);
-  tx.requiredSignerHash(a.creator);
-  return tx;
+  return [
+    spend.pubKey({ utxo: a.seed, label: "seed" }),
+    mint.plutus({
+      script: v3(a.script.code),
+      redeemer: { data: cbor(createAccountRedeemer(a.outputIndex ?? 0)) },
+      assets: { [SETTINGS_TOKEN_NAME]: 1n },
+      label: "settings NFT",
+    }),
+    outputPart(settingsOutput(a.script, a.address, a.settings, a.lovelace ?? 2_000_000n), a.networkId, "settings"),
+    ...(a.registerStake ? registerScriptStake({ script: a.script, redeemer: registerStakeRedeemer }) : []),
+    guard.pubKey({ keyHash: a.creator }),
+  ];
+}
+
+/**
+ * Registers the stake credential Script(hash) of a script: an account
+ * (`registerStakeRedeemer`; at creation prefer `smartAccountCreate` with
+ * `registerStake`) or a spend rule (its `publish` ignores the redeemer:
+ * any Data). The Conway registration certificate (7) states the deposit
+ * (`keyDeposit`, read from the protocol parameters at build), so the script
+ * witnesses it; nobody signs. Fails on chain if the credential is already
+ * registered.
+ */
+export function registerScriptStake(a: {
+  script: { code: string; rewardAddress: string };
+  redeemer: PData;
+}): TxPart[] {
+  return [
+    certificate.stakeRegistration({
+      stake: a.script.rewardAddress,
+      witness: { plutus: v3(a.script.code), redeemer: { data: cbor(a.redeemer) } },
+      label: "stake registration",
+    }),
+  ];
 }
 
 /** The output holding the settings NFT. */
@@ -138,6 +215,41 @@ export function settingsOutput(
     datum: { type: "inline", data: accountSettingsData(settings) },
     referenceScript: null,
   };
+}
+
+/** The default lovelace of the settings output, and the least `settingsLovelace` gives. */
+export const SETTINGS_LOVELACE_FLOOR = 2_000_000n;
+
+/**
+ * The lovelace to lock with the settings NFT of an account created with
+ * `settings`: the min-ADA of the settings output as if it listed
+ * `headroomSigners` more signers of the largest key (33 bytes), rounded up
+ * to 0.1 ADA, and never under `SETTINGS_LOVELACE_FLOOR`. The headroom lets a
+ * later settings change add signers without topping the output up. The
+ * output's size does not depend on which seed the account comes from (every
+ * script hash is 28 bytes), so the figure is known before the seed is.
+ */
+export function settingsLovelace(
+  settings: AccountSettings,
+  coinsPerUtxoSize: number,
+  headroomSigners = 2,
+): bigint {
+  const padding: Signer[] = Array.from({ length: headroomSigners }, (_, i) => ({
+    type: "bitcoin",
+    publicKey: (i + 1).toString(16).padStart(66, "0"),
+  }));
+  const padded: AccountSettings = { ...settings, signers: [...settings.signers, ...padding] };
+  const hash = "00".repeat(28);
+  const script = { code: "", hash, rewardAddress: "" };
+  const part = outputPart(
+    settingsOutput(script, smartAccountAddress(hash, "self"), padded, 0n),
+    0,
+    "settings",
+  );
+  const min = minCoin(part as Parameters<typeof minCoin>[0], { coinsPerUtxoSize });
+  const step = 100_000n;
+  const rounded = ((min + step - 1n) / step) * step;
+  return rounded > SETTINGS_LOVELACE_FLOOR ? rounded : SETTINGS_LOVELACE_FLOOR;
 }
 
 /** Whether a UTxO holds the settings NFT of `script`. */
@@ -181,19 +293,18 @@ export type ExecuteArgs = {
 };
 
 /**
- * Adds an `Execute` withdraw-zero + one `Spend` per account UTxO + the
- * approved outputs. Call it before adding any other output (or after
- * exactly `outputsStart` outputs), so the approved outputs land at
- * `outputsStart ..`. Other parts of a DeFi transaction (protocol script
- * inputs, reference inputs, mints, withdrawals) are added by the caller on
- * the same builder.
+ * An `Execute` withdraw-zero + one `Spend` per account UTxO + the approved
+ * outputs. Output parts keep their order in the build, so put these parts
+ * before any other output part (or after exactly `outputsStart` of them):
+ * the approved outputs land at `outputsStart ..`, the change after them.
+ * Other parts of a DeFi transaction (protocol script inputs, reference
+ * inputs, mints, withdrawals) are added by the caller to the same build.
  *
  * Account UTxOs need no datum (CIP-69: datums are optional for Plutus V3
- * spends). MeshTxBuilder still wants a datum source for every script
- * input: `txInInlineDatumPresent()` satisfies it and adds no datum witness,
- * so it works for UTxOs with or without a datum.
+ * spends): the spend part reads the datum from the UTxO, inline or none,
+ * and adds no datum witness.
  */
-export function smartAccountExecute(tx: MeshTxBuilder, a: ExecuteArgs): MeshTxBuilder {
+export function smartAccountExecute(a: ExecuteArgs): TxPart[] {
   if (a.cardanoSigners.length === 0) throw new Error("at least one Cardano member must sign");
   const refs: OutRef[] = a.utxos.map((u) => ({ txHash: u.input.txHash, index: u.input.outputIndex }));
   const hash = outputsHash(a.outputs);
@@ -205,29 +316,30 @@ export function smartAccountExecute(tx: MeshTxBuilder, a: ExecuteArgs): MeshTxBu
     throw new Error("a settings change spends the settings UTxO alone");
   }
 
-  for (const u of a.utxos) {
-    tx.spendingPlutusScriptV3()
-      .txIn(u.input.txHash, u.input.outputIndex, u.output.amount, u.output.address)
-      .txInInlineDatumPresent()
-      .txInScript(a.script.code)
-      .txInRedeemerValue(serialiseHex(spendRedeemer), "CBOR");
-  }
-  if (!changesSettings) {
-    tx.readOnlyTxInReference(a.settingsUtxo.input.txHash, a.settingsUtxo.input.outputIndex);
-  }
-  tx.withdrawalPlutusScriptV3()
-    .withdrawal(a.script.rewardAddress, "0")
-    .withdrawalScript(a.script.code)
-    .withdrawalRedeemerValue(serialiseHex(redeemer), "CBOR");
-  for (const rule of changesSettings ? [] : (a.rules ?? [])) {
-    tx.withdrawalPlutusScriptV3()
-      .withdrawal(rule.rewardAddress, "0")
-      .withdrawalScript(rule.code)
-      .withdrawalRedeemerValue(serialiseHex(0n), "CBOR");
-  }
-  for (const o of a.outputs) addOutput(tx, o, a.networkId);
-  for (const k of a.cardanoSigners) tx.requiredSignerHash(k);
-  return tx;
+  return [
+    ...a.utxos.map((u) =>
+      spend.plutus({ utxo: u, script: v3(a.script.code), redeemer: { data: cbor(spendRedeemer) }, label: "account" }),
+    ),
+    ...(changesSettings ? [] : [referenceInput({ utxo: a.settingsUtxo, label: "settings" })]),
+    withdrawal.plutus({
+      rewardAddress: a.script.rewardAddress,
+      amount: 0n,
+      script: v3(a.script.code),
+      redeemer: { data: cbor(redeemer) },
+      label: "execute",
+    }),
+    ...(changesSettings ? [] : (a.rules ?? [])).map((rule) =>
+      withdrawal.plutus({
+        rewardAddress: rule.rewardAddress,
+        amount: 0n,
+        script: v3(rule.code),
+        redeemer: { data: cbor(0n) },
+        label: `spend rule ${rule.hash}`,
+      }),
+    ),
+    ...a.outputs.map((o, i) => outputPart(o, a.networkId, `approved output ${i}`)),
+    ...a.cardanoSigners.map((k) => guard.pubKey({ keyHash: k })),
+  ];
 }
 
 const sameRef = (a: UTxO, b: UTxO) =>
@@ -240,9 +352,8 @@ const sameRef = (a: UTxO, b: UTxO) =>
  * threshold is the control on settings).
  */
 export function smartAccountUpdateSettings(
-  tx: MeshTxBuilder,
   a: Omit<ExecuteArgs, "utxos" | "outputs" | "rules" | "outputsStart"> & { settings: AccountSettings },
-): MeshTxBuilder {
+): TxPart[] {
   const errors = validateSettings(a.settings);
   if (errors.length) throw new Error(`invalid settings: ${errors.join("; ")}`);
   const current = a.settingsUtxo;
@@ -251,28 +362,32 @@ export function smartAccountUpdateSettings(
     (x) => x.unit !== "lovelace" && x.unit !== a.script.hash + SETTINGS_TOKEN_NAME,
   );
   if (others.length) throw new Error("the settings UTxO holds other tokens: move them first");
-  const output = settingsOutput(a.script, fromBech32(current.output.address), a.settings, lovelace);
-  return smartAccountExecute(tx, { ...a, utxos: [current], outputs: [output] });
+  const next = settingsOutput(a.script, fromBech32(current.output.address), a.settings, lovelace);
+  return smartAccountExecute({ ...a, utxos: [current], outputs: [next] });
 }
 
 // --------------------------------------------------------------- payroll
 
 /** Locks one payroll period at `address` (payroll script + creator stake). */
-export function payrollCreate(
-  tx: MeshTxBuilder,
-  a: { address: Address; root: string; terms: PayrollTerms; value: Assets; networkId: 0 | 1 },
-): MeshTxBuilder {
-  addOutput(
-    tx,
-    {
-      address: a.address,
-      assets: a.value,
-      datum: { type: "inline", data: payrollDatum(a.root, a.terms) },
-      referenceScript: null,
-    },
-    a.networkId,
-  );
-  return tx;
+export function payrollCreate(a: {
+  address: Address;
+  root: string;
+  terms: PayrollTerms;
+  value: Assets;
+  networkId: 0 | 1;
+}): TxPart[] {
+  return [
+    outputPart(
+      {
+        address: a.address,
+        assets: a.value,
+        datum: { type: "inline", data: payrollDatum(a.root, a.terms) },
+        referenceScript: null,
+      },
+      a.networkId,
+      "payroll",
+    ),
+  ];
 }
 
 export type ClaimArgs = {
@@ -299,61 +414,65 @@ export type ClaimArgs = {
  * Claim batch: payout outputs at 0..n-1 (tagged with the payroll
  * OutputReference), then the continuing payroll UTxO at n, unless the batch
  * empties the trie. The submitter pays the fees (and the min-ADA of token
- * payouts). Call it on a fresh builder.
+ * payouts). Its output parts must be the first ones of the build.
  */
-export function payrollClaim(tx: MeshTxBuilder, a: ClaimArgs): MeshTxBuilder {
+export function payrollClaim(a: ClaimArgs): TxPart[] {
   const tag = payoutTag(a.payrollRef);
   const empty = /^0+$/.test(a.rootAfter);
-  tx.spendingPlutusScriptV3()
-    .txIn(a.payroll.input.txHash, a.payroll.input.outputIndex, a.payroll.output.amount, a.payroll.output.address)
-    .txInInlineDatumPresent()
-    .txInScript(a.script.code)
-    .txInRedeemerValue(serialiseHex(claimRedeemer(a.planned)), "CBOR");
   const { policyId, assetName } = a.terms;
-  for (const c of a.planned) {
-    addOutput(
-      tx,
-      {
-        address: c.payout.beneficiary,
-        assets: { [policyId]: { [assetName]: c.payout.amount } },
-        datum: { type: "inline", data: tag },
-        referenceScript: null,
-      },
-      a.networkId,
-    );
-  }
-  if (!empty) {
-    addOutput(
-      tx,
-      {
-        address: fromBech32(a.payroll.output.address), // same address, same stake credential
-        assets: a.rest,
-        datum: { type: "inline", data: payrollDatum(a.rootAfter, a.terms) },
-        referenceScript: null,
-      },
-      a.networkId,
-    );
-  }
-  tx.invalidBefore(a.validFromSlot);
-  return tx;
+  return [
+    spend.plutus({
+      utxo: a.payroll,
+      script: v3(a.script.code),
+      redeemer: { data: cbor(claimRedeemer(a.planned)) },
+      label: "payroll",
+    }),
+    ...a.planned.map((c, i) =>
+      outputPart(
+        {
+          address: c.payout.beneficiary,
+          assets: { [policyId]: { [assetName]: c.payout.amount } },
+          datum: { type: "inline", data: tag },
+          referenceScript: null,
+        },
+        a.networkId,
+        `payout ${i}`,
+      ),
+    ),
+    ...(empty
+      ? []
+      : [
+          outputPart(
+            {
+              address: fromBech32(a.payroll.output.address), // same address, same stake credential
+              assets: a.rest,
+              datum: { type: "inline", data: payrollDatum(a.rootAfter, a.terms) },
+              referenceScript: null,
+            },
+            a.networkId,
+            "payroll",
+          ),
+        ]),
+    validity({ invalidBefore: a.validFromSlot }),
+  ];
 }
 
 /**
  * The owner takes a payroll UTxO back, at any time. Authorisation:
  * - owner = native-script multisig: also spend one treasury UTxO in the same
- *   transaction (`treasurySpend`), so its M-of-N signatures are required;
- * - owner = smart account: also run `smartAccountExecute` on one account UTxO;
+ *   transaction (add the `treasurySpend` parts), so its M-of-N signatures
+ *   are required;
+ * - owner = smart account: also add `smartAccountExecute` on one account UTxO;
  * - owner = key: pass `ownerKeyHash`, it must sign.
  */
-export function payrollReclaim(
-  tx: MeshTxBuilder,
-  a: { script: PayrollScript; payroll: UTxO; ownerKeyHash?: string },
-): MeshTxBuilder {
-  tx.spendingPlutusScriptV3()
-    .txIn(a.payroll.input.txHash, a.payroll.input.outputIndex, a.payroll.output.amount, a.payroll.output.address)
-    .txInInlineDatumPresent()
-    .txInScript(a.script.code)
-    .txInRedeemerValue(serialiseHex(reclaimRedeemer), "CBOR");
-  if (a.ownerKeyHash) tx.requiredSignerHash(a.ownerKeyHash);
-  return tx;
+export function payrollReclaim(a: { script: PayrollScript; payroll: UTxO; ownerKeyHash?: string }): TxPart[] {
+  return [
+    spend.plutus({
+      utxo: a.payroll,
+      script: v3(a.script.code),
+      redeemer: { data: cbor(reclaimRedeemer) },
+      label: "payroll",
+    }),
+    ...(a.ownerKeyHash ? [guard.pubKey({ keyHash: a.ownerKeyHash })] : []),
+  ];
 }

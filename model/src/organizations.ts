@@ -15,8 +15,8 @@ import { Chain, SignedProof, UserWallet, WalletAddress } from "./auth.ts";
 import { Address, AssetUnit, IsoDateTime, Quantity, Uuid } from "./common.ts";
 
 /**
- * What someone is in an organization. Independent flags, not one role: an admin who does not
- * sign, or an outside signer who does not run the app, are both valid (PRD §10.1).
+ * What someone is in an organization. Independent flags, except that an admin is always a signer
+ * (PRD §10.1): `isAdmin` implies `isSigner`. An outside signer who does not run the app is valid.
  */
 export const Roles = Type.Object({
   isAdmin: Type.Boolean(),
@@ -40,8 +40,8 @@ const Handle = Type.String({ minLength: 1, maxLength: 80 });
 export const Organization = Type.Object({
   id: Uuid,
   name: Type.String({ minLength: 1 }),
-  /** Address of the treasury (`smart_account`), once created. */
-  treasuryAddress: Type.Union([Address, Type.Null()]),
+  /** How many active treasuries (`smart_account`) the organization has. */
+  treasuryCount: Type.Integer({ minimum: 0 }),
   createdAt: IsoDateTime,
 });
 export type Organization = Static<typeof Organization>;
@@ -54,8 +54,8 @@ export const CreateOrganization = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 120 }),
   /** How the creator, who becomes its first admin, is shown to the others. */
   displayName: DisplayName,
-  /** A wallet already verified by this user; makes the creator a signer too. */
-  signerWallet: Type.Optional(Type.Pick(UserWallet, ["chain", "key"])),
+  /** A wallet already verified by this user: the creator is an admin, so also a signer with it. */
+  signerWallet: Type.Pick(UserWallet, ["chain", "key"]),
 });
 export type CreateOrganization = Static<typeof CreateOrganization>;
 
@@ -97,7 +97,7 @@ export const InvitationStatus = Type.Union([
 ]);
 export type InvitationStatus = Static<typeof InvitationStatus>;
 
-/** Independent roles; omitted isAdmin keeps older invitation requests compatible. */
+/** Roles of an invitation. `isAdmin: true` requires `isSigner: true` (refused with ADMIN_MUST_SIGN). */
 export const InvitedRoles = Type.Object({
   isAdmin: Type.Optional(Type.Boolean()),
   isSigner: Type.Boolean(),

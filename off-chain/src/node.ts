@@ -22,7 +22,7 @@ const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
 // Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
+export const demeterUrl = (network: Network, apiKey: string) =>
   `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
 
 // How this project reaches the chain. The choice is driven entirely by the
@@ -39,6 +39,32 @@ export type ChainProvider = BlockfrostProvider | YaciProvider;
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string };
+
+/** The raw connection settings, as the root `.env` and a backend's environment spell them. */
+export type ConnectionSettings = {
+  network: Network;
+  /** A local devnet's indexer (INDEXER_URL). Set, it wins over Demeter. */
+  indexerUrl?: string;
+  /** The devnet's faucet API (YACI_ADMIN_URL). */
+  yaciAdminUrl?: string;
+  /** A Demeter key, used when there is no indexer. */
+  demeterApiKey?: string;
+};
+
+/**
+ * The provider these settings describe, or null when they describe none (no indexer and no
+ * Demeter key). The same rule as `loadEnv`: the local devnet wins, blank means Demeter.
+ */
+export function providerConfig(settings: ConnectionSettings): ProviderConfig | null {
+  const indexer = (settings.indexerUrl ?? "").trim();
+  if (indexer) {
+    const admin = (settings.yaciAdminUrl ?? "").trim();
+    return { kind: "yaci", url: indexer, adminUrl: admin || undefined };
+  }
+  const key = (settings.demeterApiKey ?? "").trim();
+  if (!key) return null;
+  return { kind: "blockfrost", url: demeterUrl(settings.network, key) };
+}
 
 export type GiftCardEnv = {
   network: Network;
@@ -185,7 +211,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
  * the latest block's time and slot.
  */
 export async function resolveNetwork(
-  env: GiftCardEnv,
+  env: Pick<GiftCardEnv, "network" | "provider">,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;

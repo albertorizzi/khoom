@@ -36,10 +36,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMyInvitations } from "@/hooks/api/use-invitations-api";
 import { useOrganizations } from "@/hooks/api/use-organizations-api";
 import { rememberOrganization } from "@/lib/active-org";
-import { shortAddress } from "@/lib/format";
 
 export default function DashboardPage() {
-  // The guard is here and not in the layout: see `app/(private)/layout.tsx`.
+  // The guard is here and not in the layout: see `app/(private)/(shell)/layout.tsx`.
   return (
     <SessionGate needs="in" redirectTo="/login">
       <Personal />
@@ -127,8 +126,8 @@ function Personal() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{organization.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      {organization.treasuryAddress
-                        ? `Treasury ${shortAddress(organization.treasuryAddress, 10, 6)}`
+                      {organization.treasuryCount > 0
+                        ? `${organization.treasuryCount} ${organization.treasuryCount === 1 ? "treasury" : "treasuries"}`
                         : "No treasury yet"}
                     </span>
                   </span>

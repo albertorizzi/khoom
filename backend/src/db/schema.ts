@@ -2,12 +2,14 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -22,13 +24,25 @@ export const invitationStatus = pgEnum("invitation_status", [
   "declined",
   "revoked",
 ]);
-export const pendingTxStatus = pgEnum("pending_tx_status", [
-  "collecting",
-  "ready",
+export const accountStatus = pgEnum("account_status", ["creating", "active", "failed"]);
+export const transactionKind = pgEnum("transaction_kind", [
+  "account_create",
+  "spend",
+  "settings_change",
+  "payroll_funding",
+  "reward_funding",
+  "swap",
+  "claim",
+  "reclaim",
+]);
+export const transactionStatus = pgEnum("transaction_status", [
+  "awaiting_signatures",
   "submitted",
   "confirmed",
+  "failed",
   "expired",
 ]);
+export const signatureKind = pgEnum("signature_kind", ["external", "cardano_witness"]);
 
 // ------------------------------------------------------------------ identity
 
@@ -101,7 +115,6 @@ export const organizations = pgTable("organizations", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
-  treasuryAddress: text("treasury_address"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -182,28 +195,137 @@ export const invitations = pgTable(
   ],
 );
 
+// ------------------------------------------------------------------ treasuries
+
+/**
+ * A treasury: one `smart_account`. An organization can have several, each with its own
+ * signers and threshold. `settings` holds the ordered signers, the threshold and the spend
+ * rules; the order is fixed at creation and never recomputed from `members`, because witness
+ * indices point into it. `parameters` is the seed output reference the script is built from.
+ */
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind").notNull().default("smart_account"),
+    parameters: jsonb("parameters").notNull(),
+    settings: jsonb("settings").notNull(),
+    scriptHash: text("script_hash").notNull().unique(),
+    address: text("address").notNull().unique(),
+    stake: text("stake").notNull().default("self"),
+    network: text("network").notNull(),
+    status: accountStatus("status").notNull().default("creating"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("accounts_organization_idx").on(t.organizationId, t.status),
+    check("accounts_kind_check", sql`${t.kind} = 'smart_account'`),
+  ],
+);
+
+/** The members that sign for a treasury, at their place in its signer list. */
+export const accountMembers = pgTable(
+  "account_members",
+  {
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    signerIndex: integer("signer_index").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.memberId] }),
+    unique("account_members_index").on(t.accountId, t.signerIndex),
+    index("account_members_member_idx").on(t.memberId),
+  ],
+);
+
 // -------------------------------------------------------------- transactions
 
-export const pendingTransactions = pgTable("pending_transactions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  organizationId: uuid("organization_id")
-    .notNull()
-    .references(() => organizations.id, { onDelete: "cascade" }),
-  description: text("description").notNull(),
-  txCbor: text("tx_cbor").notNull(),
-  txHash: text("tx_hash").notNull().unique(),
-  requiredSigners: jsonb("required_signers").$type<string[]>().notNull(),
-  threshold: integer("threshold").notNull(),
-  status: pendingTxStatus("status").notNull().default("collecting"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+/**
+ * Every treasury transaction: built unsigned by the backend, signed by the members, then
+ * submitted. `digest` is what external signers sign; `intent` is what the transaction does.
+ */
+export const transactions = pgTable(
+  "transactions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    // Every kind belongs to an account except `claim`, the beneficiary's own transaction
+    // (enforced by `transactions_account_check`). An `account_create` row is inserted after
+    // its account, in the same database transaction. RESTRICT: the audit trail of on-chain
+    // transactions must not vanish with an account.
+    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "restrict" }),
+    kind: transactionKind("kind").notNull(),
+    status: transactionStatus("status").notNull().default("awaiting_signatures"),
+    digest: text("digest"),
+    intent: jsonb("intent").notNull(),
+    unsignedCbor: text("unsigned_cbor").notNull(),
+    /**
+     * The built transaction as the builder stores it (JSON of Mesh's `BuiltTx`): the body, what
+     * it spends, and the witnesses collected so far. Witnesses are added to it and it is
+     * submitted from it, never rebuilt.
+     */
+    builtRecord: text("built_record"),
+    /** Key hashes that must witness the body, fixed when it is built. */
+    requiredSigners: jsonb("required_signers").$type<string[]>().notNull().default([]),
+    /** How many members must sign before it is submitted. */
+    threshold: integer("threshold").notNull().default(1),
+    txHash: text("tx_hash"),
+    proposedBy: uuid("proposed_by").references(() => users.id, { onDelete: "set null" }),
+    submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    error: text("error"),
+  },
+  (t) => [
+    index("transactions_organization_idx").on(t.organizationId, t.status),
+    index("transactions_account_idx").on(t.accountId, t.status),
+    index("transactions_tx_hash_idx").on(t.txHash),
+    check("transactions_account_check", sql`${t.kind} = 'claim' OR ${t.accountId} IS NOT NULL`),
+  ],
+);
 
-export const signatures = pgTable("signatures", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  pendingTransactionId: uuid("pending_transaction_id")
-    .notNull()
-    .references(() => pendingTransactions.id, { onDelete: "cascade" }),
-  signerKeyHash: text("signer_key_hash").notNull(),
-  witness: text("witness").notNull(),
-  signedAt: timestamp("signed_at", { withTimezone: true }).notNull().defaultNow(),
-});
+/** A signature collected for a transaction: one per member and kind. */
+export const transactionSignatures = pgTable(
+  "transaction_signatures",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    kind: signatureKind("kind").notNull(),
+    signature: text("signature").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique("transaction_signatures_signer").on(t.transactionId, t.memberId, t.kind)],
+);
+
+/**
+ * The UTxOs a pending transaction spends, as `txHash#index`. The primary key is what stops
+ * two proposals from spending the same one.
+ */
+export const reservedUtxos = pgTable(
+  "reserved_utxos",
+  {
+    utxo: text("utxo").primaryKey(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+  },
+  (t) => [index("reserved_utxos_transaction_idx").on(t.transactionId)],
+);

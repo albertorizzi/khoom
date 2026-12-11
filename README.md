@@ -74,6 +74,8 @@ Xverse**. Use a Legacy or SegWit payment address (P2PKH, P2SH-P2WPKH or P2WPKH);
 Taproot / Ordinals and BIP-322 are not supported yet. Xverse selects its payment address.
 Bitcoin keys only sign messages; treasury transactions and funds remain on Cardano preprod.
 
+**Preprod smoke test.** `just smoke-preprod` builds a treasury creation on preprod through the backend's own code and checks it, without signing anything. `just smoke-preprod submit` goes all the way with a test wallet (`MNEMONIC` in `off-chain/.env.local`, test ADA only): creates a 2-of-3 treasury, confirms it and pays 5 test ADA into it. That treasury is a throwaway: one of its signers ("Bob") is a key nobody holds and another ("Eve") a test key committed in the script. Both need `DEMETER_API_KEY`; neither is part of `just test`.
+
 **Chain provider.** Khoom reads preprod through [Demeter](https://demeter.run)'s Blockfrost-compatible API (free tier available). Blockfrost itself stopped taking new accounts on 1 Dec 2026 and closes preprod on 30 Dec 2026, and names Demeter as its replacement ([announcement](https://blog.blockfrost.io/blockfrost-is-shutting-down/)).
 
 ## Development
@@ -155,7 +157,7 @@ The library is pre-release and not audited: its behavior and script hashes may c
 
 ## Devnet: Yaci DevKit
 
-The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` spins it up, runs an integration smoke test, and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).
+The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test-integration` spins it up, runs an integration smoke test, the off-chain end-to-end tests and the backend's treasury walk-through (`backend/test/devnet.integration.test.ts`: create a treasury through the API, sign, confirm, deposit), and tears it down; `just -f devnet/Justfile dev` starts a persistent devnet that off-chain components connect to automatically (via `.env`).
 
 ```bash
 just test-integration

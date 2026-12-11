@@ -8,15 +8,26 @@
 //   2. payroll owned by the treasury: create, batch claim by a relayer,
 //      take the rest back with the treasury's signatures;
 //   3. multichain smart account (Cardano + Bitcoin + Ethereum): create it
-//      (mint the settings NFT), register its stake credential, deposit,
+//      (mint the settings NFT and register its stake credential in one
+//      transaction), register the spend_limit rule's credential, deposit,
 //      spend 3-of-3 with real BTC/ETH signatures, refuse a missing
 //      signature, approve a DeFi datum, change the settings to 2-of-3 with
 //      a spend_limit rule, then spend within and over the limit.
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { MeshTxBuilder, MeshWallet, type UTxO } from "@meshsdk/core";
-import { DevnetProvider } from "../src/node.js";
+import {
+  MeshWallet,
+  TxBuilder,
+  collateral as collateralPart,
+  collateralReturn,
+  output,
+  type BuiltTx,
+  type Payer,
+  type TxPart,
+  type UTxO,
+} from "@meshsdk/core";
+import { DevnetProvider, resolveNetwork } from "../src/node.js";
 import { ed25519 } from "@noble/curves/ed25519";
 import { blake2b } from "@noble/hashes/blake2b";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -46,6 +57,7 @@ import {
   payrollClaim,
   payrollCreate,
   payrollReclaim,
+  registerScriptStake,
   settingsOutput,
   smartAccountCreate,
   smartAccountExecute,
@@ -72,12 +84,15 @@ const enabled = !!env.INDEXER_URL && !!env.YACI_ADMIN_URL;
 // (10 s) is too short for the faucet top-up and a confirmed transaction.
 const CHAIN_TIMEOUT = 300_000;
 const ADA = 1_000_000n;
-const lovelace = (n: bigint) => [{ unit: "lovelace", quantity: n.toString() }];
 
 type Member = { name: string; wallet: MeshWallet; keyHash: string; address: string };
 
 describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, () => {
   let provider: DevnetProvider;
+  // One builder for every transaction, on the provider the wallets read
+  // through (one cache). It evaluates the scripts locally, on the devnet's
+  // slot clock.
+  let builder: TxBuilder;
   let alice: Member, bob: Member, carol: Member, dave: Member;
 
   async function member(name: string): Promise<Member> {
@@ -92,8 +107,6 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
     await wallet.init();
     return { name, wallet, keyHash, address: await wallet.getChangeAddress() };
   }
-
-  const builder = () => new MeshTxBuilder({ fetcher: provider, submitter: provider, evaluator: provider });
 
   async function waitFor(txHash: string): Promise<void> {
     for (let i = 0; i < 90; i++) {
@@ -114,22 +127,25 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
   const lovelaceOf = (us: UTxO[]) =>
     us.reduce((n, u) => n + BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0"), 0n);
 
-  /** Signs with each member in turn and submits. */
-  async function signAndSubmit(unsigned: string, signers: Member[]): Promise<string> {
-    let tx = unsigned;
-    for (const s of signers) tx = await s.wallet.signTx(tx, true);
-    const hash = await provider.submitTx(tx);
-    await waitFor(hash);
-    return hash;
+  /** Builds with a member's wallet as payer (fees, collateral, change), or another payer. */
+  const build = (parts: TxPart[], payer: Member | Exclude<Payer, string>) =>
+    builder.build(parts, { payer: "keyHash" in payer ? payer.wallet : payer });
+
+  /** The members' witness sets, as wallets give them (signTx(tx, true)). */
+  async function witness(built: BuiltTx, signers: Member[]): Promise<void> {
+    for (const s of signers) await built.addWitnesses(await s.wallet.signTx(built.tx, true));
+  }
+
+  /** Collects the members' witnesses, submits and waits for the block. */
+  async function signAndSubmit(built: BuiltTx, signers: Member[]): Promise<string> {
+    await witness(built, signers);
+    await built.submit();
+    await waitFor(built.txHash);
+    return built.txHash;
   }
 
   async function payFrom(from: Member, to: string, amount: bigint): Promise<string> {
-    const tx = await builder()
-      .txOut(to, lovelace(amount))
-      .changeAddress(from.address)
-      .selectUtxosFrom(await utxosAt(from.address))
-      .complete();
-    return signAndSubmit(tx, [from]);
+    return signAndSubmit(await build([output({ address: to, value: { lovelace: amount } })], from), [from]);
   }
 
   async function collateral(m: Member): Promise<UTxO> {
@@ -139,11 +155,13 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
     return c;
   }
 
-  const withCollateral = (tx: MeshTxBuilder, c: UTxO) =>
-    tx.txInCollateral(c.input.txHash, c.input.outputIndex, c.output.amount, c.output.address);
-
   beforeAll(async () => {
     provider = new DevnetProvider(env.INDEXER_URL, env.YACI_ADMIN_URL);
+    const network = await resolveNetwork(
+      { network: "preprod", networkId: 0, provider: { kind: "yaci", url: env.INDEXER_URL }, mnemonic: [] },
+      provider,
+    );
+    builder = new TxBuilder({ network, provider });
     [alice, bob, carol, dave] = await Promise.all(["alice", "bob", "carol", "dave"].map(member));
     // The faucet fails while another test file uses it (the GiftCard test
     // runs in parallel on the same devnet): retry.
@@ -173,26 +191,41 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
       await payFrom(alice, t.address, 1_000n * ADA);
     }, CHAIN_TIMEOUT);
 
+    // The treasury pays its own fee: change back to it, no other UTxO.
+    const treasuryPayer = () => ({ changeAddress: t.address, utxos: [] });
+
     it("spends with 2 signatures", async () => {
       const before = lovelaceOf(await utxosAt(dave.address));
-      const tx = treasurySpend(builder(), {
-        utxos: (await utxosAt(t.address)).slice(0, 1),
-        scriptCbor: t.scriptCbor!,
-        signers: [alice.keyHash, bob.keyHash],
-      });
-      const unsigned = await tx.txOut(dave.address, lovelace(10n * ADA)).changeAddress(t.address).complete();
-      await signAndSubmit(unsigned, [alice, bob]);
+      const built = await build(
+        [
+          ...treasurySpend({
+            utxos: (await utxosAt(t.address)).slice(0, 1),
+            scriptCbor: t.scriptCbor!,
+            signers: [alice.keyHash, bob.keyHash],
+          }),
+          output({ address: dave.address, value: { lovelace: 10n * ADA } }),
+        ],
+        treasuryPayer(),
+      );
+      await signAndSubmit(built, [alice, bob]);
       expect(lovelaceOf(await utxosAt(dave.address)) - before).toBe(10n * ADA);
     });
 
     it("refuses 1 signature", async () => {
-      const tx = treasurySpend(builder(), {
-        utxos: (await utxosAt(t.address)).slice(0, 1),
-        scriptCbor: t.scriptCbor!,
-        signers: [alice.keyHash],
-      });
-      const unsigned = await tx.txOut(dave.address, lovelace(10n * ADA)).changeAddress(t.address).complete();
-      await expect(signAndSubmit(unsigned, [alice])).rejects.toThrow();
+      const built = await build(
+        [
+          ...treasurySpend({
+            utxos: (await utxosAt(t.address)).slice(0, 1),
+            scriptCbor: t.scriptCbor!,
+            signers: [alice.keyHash],
+          }),
+          output({ address: dave.address, value: { lovelace: 10n * ADA } }),
+        ],
+        treasuryPayer(),
+      );
+      await witness(built, [alice]);
+      // Sent as it is, past the builder's own check: the ledger refuses it.
+      await expect(provider.submitTx(built.partialTx)).rejects.toThrow();
     });
 
     // ------------------------------------------------------------ payroll
@@ -220,12 +253,10 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         const locked = total(payouts) + 2n * ADA;
 
         // 1. The company locks the period.
-        const create = await payrollCreate(builder(), {
-          address, root: rootOf(trie), terms, value: { "": { "": locked } }, networkId: 0,
-        })
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
+        const create = await build(
+          payrollCreate({ address, root: rootOf(trie), terms, value: { "": { "": locked } }, networkId: 0 }),
+          alice,
+        );
         const createHash = await signAndSubmit(create, [alice]);
         const payrollBech32 = toBech32(address, 0);
         const [payroll] = (await utxosAt(payrollBech32)).filter((u) => u.input.txHash === createHash);
@@ -235,19 +266,16 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         const planned = await planBatch(trie, payouts.slice(0, 2));
         const payrollRef = { txHash: payroll!.input.txHash, index: payroll!.input.outputIndex };
         const bobBefore = lovelaceOf(await utxosAt(bob.address));
-        const claim = await withCollateral(
-          payrollClaim(builder(), {
+        const claim = await build(
+          payrollClaim({
             script, payroll: payroll!, payrollRef, terms, planned,
             rootAfter: planned[1]!.rootAfter,
             rest: { "": { "": locked - 50n * ADA } },
             validFromSlot: (await latest()).slot,
             networkId: 0,
           }),
-          await collateral(alice),
-        )
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
+          alice,
+        );
         const claimHash = await signAndSubmit(claim, [alice]);
         expect(lovelaceOf(await utxosAt(bob.address)) - bobBefore).toBe(30n * ADA);
         // The payout carries the tag: inline datum = payroll OutputReference.
@@ -258,14 +286,21 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         //    UTxOs in the same transaction, signed by 2 of 3 members.
         const [rest] = (await utxosAt(payrollBech32)).filter((u) => u.input.txHash === claimHash);
         expect(rest).toBeDefined();
-        const reclaim = payrollReclaim(builder(), { script, payroll: rest! });
-        treasurySpend(reclaim, {
-          utxos: (await utxosAt(t.address)).slice(0, 1),
-          scriptCbor: t.scriptCbor!,
-          signers: [alice.keyHash, bob.keyHash],
-        });
-        const reclaimTx = await withCollateral(reclaim, await collateral(alice)).changeAddress(t.address).complete();
-        await signAndSubmit(reclaimTx, [alice, bob]);
+        //    The change goes to the treasury; Alice lends the collateral.
+        const reclaim = await build(
+          [
+            ...payrollReclaim({ script, payroll: rest! }),
+            ...treasurySpend({
+              utxos: (await utxosAt(t.address)).slice(0, 1),
+              scriptCbor: t.scriptCbor!,
+              signers: [alice.keyHash, bob.keyHash],
+            }),
+            collateralPart({ utxo: await collateral(alice) }),
+            collateralReturn({ address: alice.address }),
+          ],
+          { changeAddress: t.address, utxos: [] },
+        );
+        await signAndSubmit(reclaim, [alice, bob]);
         expect((await utxosAt(payrollBech32)).filter((u) => u.input.txHash === claimHash)).toEqual([]);
       });
 
@@ -274,20 +309,18 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         const terms = { policyId: "", assetName: "", claimAfter: now.timeMs - 60_000n, owner: fromBech32(t.address) };
         const last = [payouts[2]!]; // dave, 10 ADA
         const trie = await buildTrie(last);
-        const create = await payrollCreate(builder(), {
-          address, root: rootOf(trie), terms, value: { "": { "": total(last) + 2n * ADA } }, networkId: 0,
-        })
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
+        const create = await build(
+          payrollCreate({ address, root: rootOf(trie), terms, value: { "": { "": total(last) + 2n * ADA } }, networkId: 0 }),
+          alice,
+        );
         const createHash = await signAndSubmit(create, [alice]);
         const payrollBech32 = toBech32(address, 0);
         const [payroll] = (await utxosAt(payrollBech32)).filter((u) => u.input.txHash === createHash);
 
         const planned = await planBatch(trie, last);
         const daveBefore = lovelaceOf(await utxosAt(dave.address));
-        const claim = await withCollateral(
-          payrollClaim(builder(), {
+        const claim = await build(
+          payrollClaim({
             script, payroll: payroll!,
             payrollRef: { txHash: payroll!.input.txHash, index: payroll!.input.outputIndex },
             terms, planned,
@@ -296,11 +329,8 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
             validFromSlot: (await latest()).slot,
             networkId: 0,
           }),
-          await collateral(alice),
-        )
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
+          alice,
+        );
         const claimHash = await signAndSubmit(claim, [alice]);
         expect(lovelaceOf(await utxosAt(dave.address)) - daveBefore).toBe(10n * ADA);
         // Closed: nothing new at the payroll address.
@@ -311,19 +341,16 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         const now = await latest();
         const terms = { policyId: "", assetName: "", claimAfter: now.timeMs, owner: fromBech32(t.address) };
         const trie = await buildTrie(payouts);
-        const create = await payrollCreate(builder(), {
-          address, root: rootOf(trie), terms, value: { "": { "": 70n * ADA } }, networkId: 0,
-        })
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
+        const create = await build(
+          payrollCreate({ address, root: rootOf(trie), terms, value: { "": { "": 70n * ADA } }, networkId: 0 }),
+          alice,
+        );
         const createHash = await signAndSubmit(create, [alice]);
         const [payroll] = (await utxosAt(toBech32(address, 0))).filter((u) => u.input.txHash === createHash);
-        const attempt = withCollateral(payrollReclaim(builder(), { script, payroll: payroll! }), await collateral(alice))
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
-        await expect(attempt).rejects.toThrow(/evaluation/i);
+        // Refused by the payroll script when the build evaluates it.
+        await expect(build(payrollReclaim({ script, payroll: payroll! }), alice)).rejects.toMatchObject({
+          code: "EVALUATION_FAILED",
+        });
       });
     });
   });
@@ -337,22 +364,12 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
     let accountBech32: string;
     let settings: AccountSettings;
 
-    /** Registers a script's stake credential; already registered is fine (the devnet keeps state). */
-    async function registerStake(s: { code: string; rewardAddress: string }, redeemer: string) {
+    /** Registers a rule's stake credential; already registered is fine (a persistent devnet keeps it). */
+    async function registerRule(rule: ReturnType<typeof ruleScript>) {
       try {
-        const register = await withCollateral(
-          builder()
-            .registerStakeCertificate(s.rewardAddress)
-            .certificateScript(s.code, "V3")
-            .certificateRedeemerValue(redeemer, "CBOR"),
-          await collateral(alice),
-        )
-          .changeAddress(alice.address)
-          .selectUtxosFrom(await utxosAt(alice.address))
-          .complete();
-        await signAndSubmit(register, [alice]);
+        await signAndSubmit(await build(registerScriptStake({ script: rule, redeemer: 0n }), alice), [alice]);
       } catch (error) {
-        const text = `${(error as Error)?.message ?? ""} ${JSON.stringify(error)}`;
+        const text = `${(error as Error)?.message ?? ""} ${JSON.stringify(error)} ${String((error as Error)?.cause ?? "")}`;
         if (!/StakeKeyRegistered/.test(text)) throw error;
       }
     }
@@ -375,7 +392,10 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
       ];
       settings = { signers, threshold: 3, spendRules: [] };
 
-      // 1. Alice creates the account: a fresh UTxO of hers is the seed.
+      // 1. Alice creates the account: a fresh UTxO of hers is the seed. The
+      //    same transaction registers its stake credential Script(h): every
+      //    spend runs a withdraw-zero from it, so the spends below fail if
+      //    the registration is missing (nothing else registers it).
       const seedHash = await payFrom(alice, alice.address, 5n * ADA);
       const seed = (await utxosAt(alice.address)).find(
         (u) => u.input.txHash === seedHash && lovelaceOf([u]) === 5n * ADA,
@@ -383,20 +403,18 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
       script = smartAccountScript({ txHash: seed.input.txHash, index: seed.input.outputIndex }, 0);
       const address = smartAccountAddress(script.hash, "self");
       accountBech32 = toBech32(address, 0);
-      const create = await withCollateral(
-        smartAccountCreate(builder(), { script, seed, settings, address, creator: alice.keyHash, networkId: 0 }),
-        await collateral(alice),
-      )
-        .changeAddress(alice.address)
-        .selectUtxosFrom((await utxosAt(alice.address)).filter((u) => u.input.txHash !== seedHash))
-        .complete();
+      const create = await build(
+        smartAccountCreate({ script, seed, settings, address, creator: alice.keyHash, registerStake: true, networkId: 0 }),
+        alice,
+      );
+      // One transaction, one signature: the creator's.
+      expect(create.signers.keyHashes).toEqual([alice.keyHash]);
       await signAndSubmit(create, [alice]);
 
-      // 2. Register the stake credentials of the account and of the
-      //    spend_limit rule: every spend runs them as withdraw-zero.
-      await registerStake(script, serialiseHex(constr(2)));
+      // 2. Register the spend_limit rule's stake credential: once a rule is
+      //    in the settings, every spend runs it as withdraw-zero.
       limit = ruleScript("spend_limit", 0);
-      await registerStake(limit, serialiseHex(0n));
+      await registerRule(limit);
 
       // 3. Deposit: a plain payment to the account address.
       await payFrom(alice, accountBech32, 50n * ADA);
@@ -422,22 +440,21 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         },
       ];
       const refs = [{ txHash: utxo!.input.txHash, index: utxo!.input.outputIndex }];
-      const tx = smartAccountExecute(builder(), {
-        script,
-        settingsUtxo: await settingsUtxo(),
-        signers,
-        rules: settings.spendRules.length ? [limit] : [],
-        utxos: [utxo!],
-        outputs,
-        witnesses: sign(witnessTypes, spendDigest(script.hash, refs, outputs)),
-        cardanoSigners: [alice.keyHash],
-        networkId: 0,
-      });
-      const unsigned = await withCollateral(tx, await collateral(alice))
-        .changeAddress(alice.address)
-        .selectUtxosFrom(await utxosAt(alice.address))
-        .complete();
-      return signAndSubmit(unsigned, [alice]);
+      const built = await build(
+        smartAccountExecute({
+          script,
+          settingsUtxo: await settingsUtxo(),
+          signers,
+          rules: settings.spendRules.length ? [limit] : [],
+          utxos: [utxo!],
+          outputs,
+          witnesses: sign(witnessTypes, spendDigest(script.hash, refs, outputs)),
+          cardanoSigners: [alice.keyHash],
+          networkId: 0,
+        }),
+        alice,
+      );
+      return signAndSubmit(built, [alice]);
     }
 
     it("the settings NFT sits at the account with the settings datum", async () => {
@@ -447,7 +464,7 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
 
     it("refuses a spend with only the Bitcoin signature (3-of-3)", async () => {
       // Rejected by the script (evaluation), not by anything else.
-      await expect(execute(["bitcoin"])).rejects.toThrow(/evaluation/i);
+      await expect(execute(["bitcoin"])).rejects.toMatchObject({ code: "EVALUATION_FAILED" });
     });
 
     it("spends with Cardano + Bitcoin + Ethereum signatures", async () => {
@@ -472,22 +489,21 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         threshold: 2,
         spendRules: [{ script: limit.hash, config: spendLimitConfig({ lovelace: 15n * ADA }) }],
       };
-      const output = settingsOutput(script, fromBech32(accountBech32), next, lovelaceOf([current]));
+      const settingsOut = settingsOutput(script, fromBech32(accountBech32), next, lovelaceOf([current]));
       const refs = [{ txHash: current.input.txHash, index: current.input.outputIndex }];
-      const tx = smartAccountUpdateSettings(builder(), {
-        script,
-        settingsUtxo: current,
-        signers,
-        settings: next,
-        witnesses: sign(["bitcoin", "ethereum"], spendDigest(script.hash, refs, [output])),
-        cardanoSigners: [alice.keyHash],
-        networkId: 0,
-      });
-      const unsigned = await withCollateral(tx, await collateral(alice))
-        .changeAddress(alice.address)
-        .selectUtxosFrom(await utxosAt(alice.address))
-        .complete();
-      await signAndSubmit(unsigned, [alice]);
+      const built = await build(
+        smartAccountUpdateSettings({
+          script,
+          settingsUtxo: current,
+          signers,
+          settings: next,
+          witnesses: sign(["bitcoin", "ethereum"], spendDigest(script.hash, refs, [settingsOut])),
+          cardanoSigners: [alice.keyHash],
+          networkId: 0,
+        }),
+        alice,
+      );
+      await signAndSubmit(built, [alice]);
       settings = next;
       expect((await settingsUtxo()).output.plutusData).toBe(serialiseHex(accountSettingsData(next)));
     });
@@ -499,7 +515,9 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
     });
 
     it("with the new settings: 20 ADA is over the spend limit", async () => {
-      await expect(execute(["bitcoin", "ethereum"], { amount: 20n * ADA })).rejects.toThrow(/evaluation/i);
+      await expect(execute(["bitcoin", "ethereum"], { amount: 20n * ADA })).rejects.toMatchObject({
+        code: "EVALUATION_FAILED",
+      });
     });
   });
 });

@@ -88,6 +88,15 @@ _env:
       exit 1
     fi
 
+# Builds a treasury creation on preprod through the backend's own code, for the wallet of a
+# funded preprod address (found in the latest blocks, or given), and checks it: fee, settings
+# output over its min-ADA, stake registration. Never signs, never submits. `submit` instead
+# runs the whole creation with the test wallet of off-chain/.env.local (MNEMONIC): sign, confirm,
+# deposit 5 test ADA, read the balance. Needs a Demeter key (DEMETER_API_KEY in backend/.env or
+# the environment). Not part of `just test`.
+smoke-preprod arg="": _install build-on-chain build-off-chain
+    @npm run --silent smoke:preprod -w backend -- {{arg}}
+
 # Hashes and addresses (blueprint/addresses.json), after a build.
 addresses: build-on-chain
     @just -f off-chain/Justfile addresses

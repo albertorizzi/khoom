@@ -20,6 +20,7 @@ import {
 import {
   outputsHash,
   publishDigest,
+  registerStakeRedeemer,
   spendDigest,
   spendIntentData,
   type Signer,
@@ -144,6 +145,13 @@ export async function renderVectors(): Promise<string> {
   out.push(hexConst("spend_digest", bytesToHex(spend)));
   out.push(hexConst("publish_digest", bytesToHex(publish)));
   out.push(hexConst("pool", POOL), intConst("deadline", DEADLINE));
+  out.push(
+    dataConst(
+      "register_stake_redeemer_cbor",
+      registerStakeRedeemer,
+      "Redeemer of the certificate that registers the account's stake credential",
+    ),
+  );
   const labels = { bitcoin: "btc", ethereum: "eth", secp256k1: "secp", schnorr: "schnorr", ed25519: "ed25519" } as const;
   for (const [type, label] of Object.entries(labels) as [keyof typeof labels, string][]) {
     out.push(hexConst(`spend_sig_${type}`, signDigest(type, privateKey(label), spend)));

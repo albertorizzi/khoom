@@ -195,9 +195,9 @@ Bitcoin sign-in, wallet linking and signer invitations are included now (decided
 - [ ] A signature by another key, a wrong or expired challenge, or a challenge already used is rejected.
 - [ ] Logging out deletes the session; an expired session is refused.
 
-**R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin and, by default in the creation form, a signer using a wallet already verified at sign-in. The creator can opt out of signing; admin and signer remain independent roles. Members join by **wallet invitation**:
+**R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin and, because an admin is always a signer, a signer too, using a wallet already verified at sign-in (required: an organization cannot be created without one). Signer and employee stay independent roles; admin implies signer. Members join by **wallet invitation**:
 
-1. The admin invites a wallet address with one or more independent roles (`admin`, `signer`, `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum or supported Bitcoin payment address; Bitcoin invitations match the exact canonical address (Bech32 lowercase, Base58 case sensitive). Employees are invited by a Cardano address, which is where payroll pays them. Selecting Admin also selects Signer by default; the admin can turn Signer off. Admin-only invitees accept after signing in, without a second signature; signer invitations still require signing the invitation text.
+1. The admin invites a wallet address with one or more independent roles (`admin`, `signer`, `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum or supported Bitcoin payment address; Bitcoin invitations match the exact canonical address (Bech32 lowercase, Base58 case sensitive). Employees are invited by a Cardano address, which is where payroll pays them. Selecting Admin selects Signer and fixes it on: an invitation with Admin and without Signer is refused (`ADMIN_MUST_SIGN`). Every admin or signer invitee signs the invitation text on accepting, which proves the key that will enter the M-of-N.
 2. Khoom gives a share link (`/invite/<id>`) the admin sends over chat; we don't collect emails.
 3. The invitee connects that wallet and signs in (R1); their pending invites are shown and they accept or decline. **Signers accept by signing the invite text** (CIP-8 or `personal_sign`): that proves they control the key before it goes into the M-of-N, so a typo can never lock the treasury. For Ethereum signers, the public key needed on-chain is recovered from that signature.
 4. Only accepted members count: signers in the treasury (R3), employees in payroll (R6). Reward recipients (R7) need no invite: they connect and claim.
@@ -216,7 +216,7 @@ Bitcoin sign-in, wallet linking and signer invitations are included now (decided
 1. **Intent.** The proposer describes the spend (outputs, amounts) through the API. The backend picks the treasury UTxOs to spend, computes `spendDigest(h, utxos, outputs)` with `@khoom/off-chain` and stores it. Those UTxOs are now reserved.
 2. **External approvals.** Ethereum and Bitcoin signers sign the digest (`hex(digest)`, 64 uppercase hex characters) with `personal_sign` or the Bitcoin wallet's `signMessage`; the backend checks each signature, normalises it and stores it.
 3. **Final transaction.** When the external approvals plus the Cardano signers expected to sign reach M, the proposer asks the backend for the final transaction, sending its wallet's change address, UTxOs and collateral (CIP-30 `getChangeAddress`, `getUtxos`, `getCollateral`). The backend builds it with `smartAccountExecute` (the settings UTxO as a reference input, the `Execute` withdrawal carrying the external signatures, a withdrawal for each spend rule, the Cardano signers as required signers), stores it and returns the unsigned CBOR. The proposer's wallet pays the fee and the collateral.
-4. **Cardano witnesses.** Each Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness, merges them (`addVKeyWitnessSetToTransaction` from `@meshsdk/core-cst`) and, at the threshold, submits.
+4. **Cardano witnesses.** Each Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness against the body, merges it into the stored transaction (Mesh's `BuiltTx.addWitnesses`) and, once no required key is missing, submits.
 
 A settings change follows the same flow over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the **current** settings; it moves no funds.
 
@@ -281,7 +281,7 @@ devnet/    Yaci DevKit, end-to-end tests
 - **Transactions are built and submitted by the backend only**, with `@khoom/off-chain`. The frontend sends what the user wants plus its wallet's address, UTxOs and collateral, receives unsigned CBOR, signs it with CIP-30 `signTx(cbor, true)` and returns the witness set. Submitting from the server means every transaction, its signers and its submitter are recorded.
 - Libraries per job:
   - **ContractsLibrary**: `contracts-library-aiken` imported by our validators (smart-wallet checks, withdraw-zero registration); `@contracts-library/meshjs` for the gift card's Settings until the gift card is removed.
-  - **Mesh SDK**: `TxBuilder` (inputs, fee, collateral, `requiredSignerHash`), CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8, `addVKeyWitnessSetToTransaction` to merge witnesses.
+  - **Mesh SDK**: `TxBuilder` building the parts our builders return (inputs, mints, certificates, collateral, required signers) for a payer's UTxOs; the built transaction's stored record, `restore` / `addWitnesses` / `submit`, to merge witnesses and submit; CIP-30 wallet (`signTx` with partial signing, `signData`), `checkSignature` for CIP-8.
   - **Merkle Patricia Forestry** (`aiken-lang/merkle-patricia-forestry` on-chain, its JS package off-chain) for payroll roots and proofs.
   - **Ethereum and Bitcoin**: an EIP-1193 provider (MetaMask) for `personal_sign`, a Bitcoin wallet for `signMessage`; `@khoom/off-chain` (`@noble/curves`) verifies and normalises both approvals and sign-in (R1), and recovers the public keys the account lists.
 - The backend never holds keys. It builds transactions, stores digests, external signatures, unsigned transactions and witnesses, keeps payroll tries and builds claims, and submits once the threshold is met.
@@ -312,7 +312,8 @@ payroll_removed_leaves  APPEND-ONLY: every leaf removed by a claim
 transactions            id, org_id, account_id, kind (account_create | spend | settings_change | payroll_funding |
                         reward_funding | swap | claim | reclaim), status (awaiting_signatures | submitted |
                         confirmed | failed | expired), digest, intent (jsonb: utxos + outputs),
-                        unsigned_cbor, tx_hash, proposed_by, submitted_by,
+                        unsigned_cbor, built_record (the builder's JSON: body + witnesses so far),
+                        required_signers, threshold, tx_hash, proposed_by, submitted_by,
                         created_at, submitted_at, confirmed_at, error
 transaction_signatures  transaction_id, user_id, member_id, kind (external | cardano_witness), signature, created_at
 reserved_utxos          utxo (primary key), transaction_id
@@ -334,7 +335,7 @@ invitations             org_id, chain, key, roles, salary fields, status, accept
 `members` and `accounts` get an `org_id`, and a member links to the user who accepted the invitation (`user_id`), with `is_admin`, `is_signer`, `is_employee` and the salary fields.
 
 - **No "projects"**: an organization is the only grouping.
-- **Admin ≠ signer.** They usually coincide, but an admin who doesn't sign, or an outside signer who doesn't run the app, are both valid.
+- **Admin ⇒ signer.** An admin is always an eligible signer: `is_admin` implies `is_signer`, with a signing key proved at sign-in or by signing the invitation. Being eligible is not being in a treasury: who enters a given account's settings is chosen when it is created (`account_members.signer_index`). An outside signer who doesn't run the app is still valid. The consequence is accepted: there is no purely operational admin, and whoever administers must hold a Cardano, Ethereum or Bitcoin wallet.
 - **The signer set is a snapshot.** `accounts.settings` mirrors the settings NFT datum and changes only after an approved settings change confirms; `is_signer` is what the admin wants. A mismatch is shown as "pending signer change".
 - **Payroll snapshots.** A payroll run copies each selected employee's address and amount into `payroll_leaves`; later salary changes don't touch funded months.
 - **One table for every transaction.** A treasury spend collects M signatures; a claim has one. Status, signers, proposer, submitter and timestamps live in `transactions` and `transaction_signatures`, so the history of everything Khoom put on chain is in one place.
@@ -403,6 +404,6 @@ All times UTC. Feature freeze leaves the last 6 hours for deployment, the README
 | 13 Dec, 12:00–18:00 | Preprod deployment, addresses in the README, final checks, submit the commit SHA |
 | 15 Dec, 18:00 | Pitch PDF in the repo (or recorded call if shortlisted) |
 
-**Ownership:** Raul: on-chain (`khoom_signers`, `distribution`, ContractsLibrary integration). Lorenzo: frontend and off-chain builders. Alberto: backend, infrastructure, CI.
+**Ownership:** Raul: on-chain (`smart_account`, `payroll`, ContractsLibrary integration). Lorenzo: frontend and off-chain builders. Alberto: backend, infrastructure, CI.
 
 **Cut order if we fall behind:** R8 down to a single hard-coded pair; external signers (R4) down to Cardano-only signers, keeping the contract; R4 auto-submit replaced by a manual "submit" button.

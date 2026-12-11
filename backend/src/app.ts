@@ -2,18 +2,28 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import Fastify from "fastify";
+import type { Chain } from "./chain/provider.ts";
 import type { Db } from "./db/client.ts";
 import type { Env } from "./env.ts";
 import { registerErrorHandler } from "./errors.ts";
+import { registerChain } from "./plugins/chain.ts";
 import { registerSession } from "./plugins/session.ts";
+import { accountRoutes } from "./routes/accounts.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { invitationRoutes } from "./routes/invitations.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
+import { transactionRoutes } from "./routes/transactions.ts";
 
 export type AppOptions = {
   env: Pick<Env, "CORS_ORIGINS" | "CARDANO_NETWORK">;
   db: Db;
+  /**
+   * The chain routes build and submit with. Null (or left out) when no provider is configured:
+   * the app boots anyway and the routes that need the chain answer 503 CHAIN_NOT_CONFIGURED.
+   * Tests pass a fake one.
+   */
+  chain?: Chain | null;
 };
 
 /**
@@ -31,7 +41,7 @@ function site(corsOrigins: string[]) {
 }
 
 /** Builds the app without listening, so tests can use `app.inject`. */
-export async function buildApp({ env, db }: AppOptions) {
+export async function buildApp({ env, db, chain = null }: AppOptions) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== "test",
   }).withTypeProvider<TypeBoxTypeProvider>();
@@ -45,11 +55,14 @@ export async function buildApp({ env, db }: AppOptions) {
   await app.register(cookie);
 
   app.decorate("db", db);
+  registerChain(app, chain);
   registerSession(app, { secure: secureCookie });
 
   await app.register(healthRoutes, { network: env.CARDANO_NETWORK });
   await app.register(authRoutes, { network: env.CARDANO_NETWORK, domain, secureCookie });
   await app.register(organizationRoutes, { network: env.CARDANO_NETWORK, domain });
   await app.register(invitationRoutes, { domain });
+  await app.register(accountRoutes, { network: env.CARDANO_NETWORK });
+  await app.register(transactionRoutes);
   return app;
 }

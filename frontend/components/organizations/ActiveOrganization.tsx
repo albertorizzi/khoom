@@ -1,11 +1,11 @@
 "use client";
 
-// The organization of the page, resolved once by `app/(private)/o/[orgId]/layout.tsx` and
+// The organization of the page, resolved once by `OrganizationGate` (`components/organizations/`) and
 // read by everything under it.
 //
 // It is a context and not a store because it is derived state: the URL says which
 // organization, the query cache says what it is. Nothing here is a second source of truth —
-// `roles` and `treasuryAddress` come from `GET /api/organizations/:id` and change when the
+// `roles` and `treasuryCount` come from `GET /api/organizations/:id` and change when the
 // API says they changed.
 
 import type { OrganizationSummary } from "@khoom/model";
@@ -35,7 +35,7 @@ export function ActiveOrganizationProvider({
 export function useActiveOrganization(): OrganizationSummary {
   const organization = useContext(ActiveOrganizationContext);
   if (!organization) {
-    throw new Error("useActiveOrganization is only valid inside app/(private)/o/[orgId]");
+    throw new Error("useActiveOrganization is only valid under an OrganizationGate");
   }
   return organization;
 }

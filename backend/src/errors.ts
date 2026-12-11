@@ -2,6 +2,7 @@
 // turns it into one error type (`frontend/network/errors.ts`) and shows `message`.
 import type { ApiError } from "@khoom/model";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { ChainError } from "./chain/errors.ts";
 
 /** Codes for the failures that are not a domain rule of ours, by status. */
 const CODE_BY_STATUS: Record<number, string> = {
@@ -41,7 +42,9 @@ export function registerErrorHandler(app: FastifyInstance) {
 
   app.setErrorHandler((error: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
     const statusCode = error.statusCode ?? 500;
-    if (statusCode >= 500) {
+    // A chain failure is described to the caller even when it is a 5xx: the chain being
+    // unreachable is not a secret, and the dApp shows the sentence.
+    if (statusCode >= 500 && !(error instanceof ChainError)) {
       request.log.error({ err: error }, "request failed");
       const body: ApiError = { code: "INTERNAL_ERROR", message: "Internal server error." };
       reply.code(statusCode).send(body);

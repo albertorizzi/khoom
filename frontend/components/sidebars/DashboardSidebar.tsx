@@ -1,8 +1,8 @@
 "use client";
 
-// The navigation, and it is driven by what the user is: `roles` and whether the treasury
-// exists. A page that would answer 403 is never offered, so the sidebar and the API agree
-// instead of the user discovering the difference by clicking.
+// The navigation, and it is driven by what the user is: their `roles`. A page that would
+// answer 403 is never offered, so the sidebar and the API agree instead of the user
+// discovering the difference by clicking.
 //
 // Above it sits the switcher, which is also the way back to the personal home: an
 // organization is not the top of the app (`components/organizations/OrganizationSwitcher`).
@@ -50,7 +50,7 @@ const PERSONAL: Item[] = [
 
 /** An organization's pages, filtered by what this member may see. */
 function organizationItems(organization: OrganizationSummary): Item[] {
-  const { id, roles, treasuryAddress } = organization;
+  const { id, roles } = organization;
   return [
     {
       href: `/o/${id}`,
@@ -59,13 +59,17 @@ function organizationItems(organization: OrganizationSummary): Item[] {
       tooltip: "What is set up and what is missing",
     },
     { href: `/o/${id}/members`, label: "Members", icon: Users, tooltip: "People and invitations" },
-    ...(treasuryAddress || roles.isAdmin
+    // One entry, whatever the count: an empty treasury page explains itself, the menu does not
+    // switch labels. Shown to admins and signers. Who signs for *which* treasury is per
+    // account, and the summary does not carry it, so a signer of the organization sees the
+    // entry even before any treasury lists them (an admin is always a signer as well).
+    ...(roles.isAdmin || roles.isSigner
       ? [
           {
             href: `/o/${id}/treasury`,
-            label: treasuryAddress ? "Treasury" : "Create treasury",
+            label: "Treasury",
             icon: Landmark,
-            tooltip: "The multisig smart account",
+            tooltip: "Multisig smart accounts",
           } as Item,
         ]
       : []),
@@ -100,7 +104,7 @@ function organizationItems(organization: OrganizationSummary): Item[] {
 
 /**
  * The organization of the page, read from the URL, which is where it lives (§ the plan): the
- * shell in `app/(private)/layout.tsx` stays a server component and plumbs nothing.
+ * shell in `app/(private)/(shell)/layout.tsx` stays a server component and plumbs nothing.
  */
 function organizationFromPath(pathname: string): string | undefined {
   return /^\/o\/([^/]+)/.exec(pathname)?.[1];

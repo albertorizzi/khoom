@@ -42,6 +42,57 @@ const API_TITLE: Record<string, string> = {
   ADDRESS_MISMATCH: "Signed by another key",
   UNSUPPORTED_CHAIN: "Not available yet",
   WALLET_TAKEN: "That wallet is taken",
+  // Treasuries and the transaction pipeline (backend/src/accounts, backend/src/transactions).
+  NOT_AN_ADMIN: "Only an admin can do this",
+  NO_SIGNERS: "No signers chosen",
+  UNKNOWN_SIGNER: "That signer cannot be chosen",
+  NO_CARDANO_SIGNER: "A Cardano signer is needed",
+  CREATOR_NOT_A_SIGNER: "Not your signing wallet",
+  THRESHOLD_OUT_OF_RANGE: "That threshold does not fit",
+  DUPLICATE_SIGNER_KEY: "Two signers share a key",
+  INVALID_SETTINGS: "Those settings are not valid",
+  INVALID_WALLET: "The wallet sent something unreadable",
+  NO_SEED_UTXO: "Nothing in the wallet to start from",
+  WALLET_TOO_POOR: "Not enough ADA in the wallet",
+  CREATION_IN_PROGRESS: "Already being created",
+  ACCOUNT_NOT_FOUND: "No such treasury",
+  TRANSACTION_NOT_FOUND: "No such transaction",
+  WITNESS_NOT_A_SIGNER: "Your key is not needed here",
+  ALREADY_SIGNED: "Already signed",
+  INVALID_WITNESS: "That signature does not fit",
+  TRANSACTION_CLOSED: "This transaction is closed",
+  // The chain, as the API reports it (backend/src/chain/errors.ts).
+  CHAIN_NOT_CONFIGURED: "Not connected to Cardano",
+  CHAIN_UNAVAILABLE: "Cardano is not answering",
+  INSUFFICIENT_FUNDS: "Not enough funds",
+  INSUFFICIENT_COLLATERAL: "No collateral",
+  OUTPUT_BELOW_MIN_COIN: "An output is below the minimum ADA",
+  SCRIPT_FAILED: "The contract refused it",
+  UTXO_NOT_FOUND: "An input is gone",
+  TX_TOO_LARGE: "Transaction too large",
+  MISSING_SIGNATURES: "Signatures still missing",
+  NOT_YET_VALID: "Not valid yet",
+  TX_EXPIRED: "The transaction expired",
+  TX_REJECTED: "The network refused it",
+  INVALID_TRANSACTION: "The transaction could not be built",
+};
+
+/**
+ * Sentences for the codes whose API message is not enough on its own: they say what to do
+ * next. Any other code shows the API's own sentence.
+ */
+const API_SENTENCE: Record<string, string> = {
+  // Raised by organization and invitation routes too, so it names no feature.
+  NOT_AN_ADMIN:
+    "This is for the organization's admins. Ask one of them to do it, or to make you an admin.",
+  WITNESS_NOT_A_SIGNER:
+    "The wallet that signed is not one this transaction needs. Switch to the account whose key is in the signer list, then sign again.",
+  CREATION_IN_PROGRESS:
+    "A treasury is already being created from this wallet. Open it from the Treasury page and sign it there, instead of starting again.",
+  TRANSACTION_CLOSED:
+    "This transaction no longer takes signatures: it was submitted, replaced by a newer creation, or it failed. The page now shows where it stands.",
+  CHAIN_NOT_CONFIGURED:
+    "This Khoom server is not connected to the Cardano network, so it cannot read balances or build transactions. Nothing was changed. Whoever runs the server has to give it a chain provider.",
 };
 
 /** A wallet refusing, missing or sitting on the wrong network is its own kind of failure. */
@@ -70,8 +121,9 @@ export function errorNotice(error: unknown): ErrorNotice {
     if (isClientCode(error.code)) return CLIENT_NOTICE[error.code];
     return {
       title: API_TITLE[error.code] ?? "That did not go through",
-      // The API writes a full sentence for the user; the code is only for us.
-      description: error.message,
+      // The API writes a full sentence for the user; the code is only for us. A few codes
+      // carry a sentence of ours that also says what to do.
+      description: API_SENTENCE[error.code] ?? error.message,
     };
   }
 

@@ -1,10 +1,11 @@
 // A whole API on a throwaway database: PGlite in memory, with the migrations applied. No
 // Docker, no DATABASE_URL, nothing shared between test files.
 import { buildApp } from "../../src/app.ts";
+import type { Chain } from "../../src/chain/provider.ts";
 import { createDb } from "../../src/db/client.ts";
 
 export async function testApp(
-  env: { CORS_ORIGINS?: string; CARDANO_NETWORK?: "preprod" | "mainnet" } = {},
+  env: { CORS_ORIGINS?: string; CARDANO_NETWORK?: "preprod" | "mainnet"; chain?: Chain } = {},
 ) {
   const { db, migrate, close } = createDb({ dataDir: "memory://" });
   await migrate();
@@ -14,6 +15,7 @@ export async function testApp(
       CARDANO_NETWORK: env.CARDANO_NETWORK ?? "preprod",
     },
     db,
+    chain: env.chain ?? null,
   });
   return {
     app,

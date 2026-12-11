@@ -4,7 +4,7 @@
 //
 // It is a checklist rather than a wizard because the steps genuinely span days and other
 // people: inviting co-signers is done when *they* accept, which is not something a wizard can
-// wait for. Each step reads from data the page already has — roles, the treasury address, the
+// wait for. Each step reads from data the page already has — roles, the treasury count, the
 // members and the pending invitations — so nothing here is a stored "onboarding step" that
 // could drift from the truth.
 
@@ -12,7 +12,6 @@ import type { Member, OrganizationSummary } from "@khoom/model";
 import { Check, Coins, Landmark, type LucideIcon, Receipt, Users } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
-import { useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { RoleChips } from "@/components/organizations/RoleChips";
@@ -21,7 +20,6 @@ import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMembers, useOrganizationInvitations } from "@/hooks/api/use-organizations-api";
-import { shortAddress } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Step = {
@@ -38,7 +36,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
   const signers = members?.filter((member) => member.roles.isSigner) ?? [];
   const employees = members?.filter((member) => member.roles.isEmployee) ?? [];
   const hasSigners = signers.length > 0;
-  const hasTreasury = Boolean(organization.treasuryAddress);
+  const hasTreasury = organization.treasuryCount > 0;
   const admin = organization.roles.isAdmin;
   const at = (page: string) => `/o/${organization.id}/${page}`;
 
@@ -56,11 +54,11 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
       icon: Landmark,
       title: "Create the treasury",
       description: hasTreasury
-        ? `A multisig smart account at ${shortAddress(organization.treasuryAddress ?? "", 12, 8)}.`
+        ? `${organization.treasuryCount} multisig smart ${organization.treasuryCount === 1 ? "account" : "accounts"}.`
         : "A multisig smart account: you choose how many of the signers must approve, and no outflow leaves without them. Deposits are plain payments to its address.",
       done: hasTreasury,
       blocked: !hasSigners,
-      href: admin || hasTreasury ? at("treasury") : undefined,
+      href: admin || organization.roles.isSigner ? at("treasury") : undefined,
     },
     {
       icon: Receipt,
@@ -91,11 +89,10 @@ export default function OrganizationPage() {
   const { data: invitations } = useOrganizationInvitations(organization.id, {
     enabled: organization.roles.isAdmin,
   });
-  const [copied, setCopied] = useState(false);
 
   const pending = invitations?.filter((one) => one.status === "pending") ?? [];
   const list = steps(organization, members);
-  const treasury = organization.treasuryAddress;
+  const treasuryCount = organization.treasuryCount;
   const done = list.filter((step) => step.done).length;
 
   return (
@@ -168,26 +165,23 @@ export default function OrganizationPage() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <Section>
-            <SectionHeader icon={Landmark} title="Treasury" />
+            <SectionHeader
+              icon={Landmark}
+              title="Treasury"
+              action={
+                organization.roles.isAdmin || organization.roles.isSigner ? (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href={`/o/${organization.id}/treasury`}>Open</Link>
+                  </Button>
+                ) : undefined
+              }
+            />
             <SectionPanel divided={false} className="p-3.5">
-              {treasury ? (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(treasury).then(() => {
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1400);
-                      });
-                    }}
-                    className="w-full truncate rounded-2xl border border-border bg-input px-3 py-2 text-left font-mono text-xs transition-colors hover:bg-muted/50"
-                  >
-                    {shortAddress(treasury, 16, 10)}
-                  </button>
-                  <p className="text-xs text-muted-foreground">
-                    {copied ? "Copied." : "Anyone can pay into it: a deposit is a plain payment."}
-                  </p>
-                </div>
+              {treasuryCount > 0 ? (
+                <p className="text-xs text-pretty text-muted-foreground">
+                  {treasuryCount} {treasuryCount === 1 ? "treasury" : "treasuries"}. Anyone can pay
+                  into one: a deposit is a plain payment to its address.
+                </p>
               ) : (
                 <p className="text-xs text-pretty text-muted-foreground">
                   Not created yet. It is a multisig smart account whose signers can sign from

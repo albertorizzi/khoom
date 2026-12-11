@@ -77,8 +77,10 @@ not move funds and does not change the address.
 
 The stake credential `Script(h)` must be registered on chain in both cases,
 because every spend uses a 0-ADA withdrawal from it. Registration is free for
-anyone (the registrant pays the deposit). The same holds for every spend
-rule's script.
+anyone (the registrant pays the deposit). The creation transaction registers
+it too (`smartAccountCreate` with `registerStake`), so an account is usable
+from the transaction that creates it, with one signature. The same holds for
+every spend rule's script, registered on its own (`registerScriptStake`).
 
 Funds are ordinary UTxOs at the address, any number of them, with or
 without datum (CIP-69). A deposit is a plain payment: no script runs and
@@ -195,7 +197,9 @@ Moves the account's staking rewards back into the account. Needs:
 
 ### publish
 
-- `RegisterCredential`: anyone.
+- `RegisterCredential`: anyone. The redeemer is not read, but it must still
+  decode as an `AccountRedeemer`; the builders use `Publish { [], 0 }`
+  (`registerStakeRedeemer`).
 - Any other certificate (delegate to a pool or a DRep, unregister, DRep
   actions) needs `Publish { witnesses, deadline }`, the transaction must end
   no later than `deadline`, and `is_authorised` (current settings) over
@@ -228,7 +232,7 @@ spend, and change them back: each step needs the threshold and is visible
 as a settings change.
 
 Native-script-only accounts (a Cardano-only M-of-N native script, see
-[treasury.md](treasury.md)) are kept in the code but not developed further
+[native-script.md](native-script.md)) are kept in the code but not developed further
 for now: the smart account covers that case and adds external signers and
 spend rules.
 
@@ -236,8 +240,8 @@ spend rules.
 
 | Action | Built with | Members sign |
 | --- | --- | --- |
-| Create the account | `smartAccountScript(seed, networkId)` + `smartAccountCreate` | the creator (a Cardano member of the settings) signs the body |
-| Register the stake credential (account and each rule) | `registerStakeCertificate` + `certificateScript` (any redeemer) | nothing |
+| Create the account and register its stake credential | `smartAccountScript(seed, networkId)` + `smartAccountCreate` with `registerStake: true` | the creator (a Cardano member of the settings) signs the body and pays the stake deposit |
+| Register a spend rule's stake credential (once per rule, for every account) | `registerScriptStake` (any redeemer) | nothing |
 | Deposit | any payment to the address | the payer |
 | Spend / DeFi action | `smartAccountExecute` (settings UTxO as reference input, rule withdrawals) | external members sign `spendDigest(h, utxos, outputs)`; one Cardano member signs the body |
 | Change settings | `smartAccountUpdateSettings` | as a spend, with the **current** settings, over the settings UTxO and its new output |
@@ -321,7 +325,8 @@ Script sizes: smart account about 6.0 KB, `unlock_after` 1.2 KB,
 - Aiken: [`smart_account.test.ak`](../on-chain/validators/smart_account/smart_account.test.ak),
   with real signatures from [`off-chain/src/vectors.ts`](../off-chain/src/vectors.ts)
   (generated into `lib/khoom/test_vectors.ak`, checked for staleness).
-  Covers on-chain/off-chain encoding agreement, every signer type,
+  Covers on-chain/off-chain encoding agreement (intents, approved outputs,
+  the stake registration redeemer), every signer type,
   threshold, settings rules, replay, tampered outputs and datums, the spend
   handler, compound and publish; account creation (once, one NFT, a
   Cardano member signs, valid settings, right address, no burn); settings
@@ -335,7 +340,8 @@ Script sizes: smart account about 6.0 KB, `unlock_after` 1.2 KB,
 - Off chain: [`smart-account.test.ts`](../off-chain/test/smart-account.test.ts),
   [`builders.test.ts`](../off-chain/test/builders.test.ts).
 - Devnet: [`devnet.integration.test.ts`](../off-chain/test/devnet.integration.test.ts):
-  create the account (mint the settings NFT), register stake credentials,
+  create the account (mint the settings NFT and register its stake
+  credential in one transaction), register the rule's stake credential,
   deposit, Cardano + Bitcoin + Ethereum 3-of-3 spends, an output with an
   inline datum, a refused Bitcoin-only spend, a settings change to 2-of-3
   with a `spend_limit` rule, then a spend within the limit and a refused

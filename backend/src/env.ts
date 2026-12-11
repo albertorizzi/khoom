@@ -11,6 +11,10 @@ const Env = Type.Object({
   DATA_DIR: Type.String({ default: "./.data" }),
   CARDANO_NETWORK: Network,
   DEMETER_API_KEY: Type.String({ default: "" }),
+  /** A local devnet's indexer (Yaci). Set, it wins over Demeter; blank means Demeter. */
+  INDEXER_URL: Type.String({ default: "" }),
+  /** The devnet's admin API (faucet); only read together with INDEXER_URL. */
+  YACI_ADMIN_URL: Type.String({ default: "" }),
 });
 export type Env = Static<typeof Env>;
 

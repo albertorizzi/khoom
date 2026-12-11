@@ -16,6 +16,7 @@ import { invitationMatchKey } from "../auth/address.ts";
 import { invitations, members, organizations, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
+import { treasuryCounts } from "../organizations/treasuries.ts";
 import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
 
@@ -49,19 +50,18 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
     async (request) => {
       const userId = sessionUserId(request);
       const { signerWallet } = request.body;
-      const [wallet] = signerWallet
-        ? await db
-            .select()
-            .from(userWallets)
-            .where(
-              and(
-                eq(userWallets.chain, signerWallet.chain),
-                eq(userWallets.key, signerWallet.key),
-                eq(userWallets.userId, userId),
-              ),
-            )
-        : [];
-      if (signerWallet && !wallet) {
+      // The creator is an admin, and an admin is always a signer: the schema requires the wallet.
+      const [wallet] = await db
+        .select()
+        .from(userWallets)
+        .where(
+          and(
+            eq(userWallets.chain, signerWallet.chain),
+            eq(userWallets.key, signerWallet.key),
+            eq(userWallets.userId, userId),
+          ),
+        );
+      if (!wallet) {
         throw apiError(403, "WALLET_NOT_LINKED", "Choose one of your verified wallets to sign.");
       }
       return db.transaction(async (tx) => {
@@ -77,13 +77,13 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
             userId,
             displayName: request.body.displayName,
             isAdmin: true,
-            isSigner: !!wallet,
-            signerType: wallet?.chain ?? null,
-            signerKey: wallet?.key ?? null,
+            isSigner: true,
+            signerType: wallet.chain,
+            signerKey: wallet.key,
           })
           .returning();
         if (!member) throw new Error("the admin was not created");
-        return toSummary(organization, member);
+        return toSummary(organization, member, 0);
       });
     },
   );
@@ -98,7 +98,13 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         .innerJoin(organizations, eq(organizations.id, members.organizationId))
         .where(eq(members.userId, sessionUserId(request)))
         .orderBy(organizations.createdAt);
-      return rows.map((r) => toSummary(r.organization, r.member));
+      const counts = await treasuryCounts(
+        db,
+        rows.map((r) => r.organization.id),
+      );
+      return rows.map((r) =>
+        toSummary(r.organization, r.member, counts.get(r.organization.id) ?? 0),
+      );
     },
   );
 
@@ -111,7 +117,8 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         request.params.id,
         sessionUserId(request),
       );
-      return toSummary(organization, member);
+      const counts = await treasuryCounts(db, [organization.id]);
+      return toSummary(organization, member, counts.get(organization.id) ?? 0);
     },
   );
 
@@ -141,6 +148,13 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         admin: true,
       });
       const { body } = request;
+      if (body.roles.isAdmin && !body.roles.isSigner) {
+        throw apiError(
+          400,
+          "ADMIN_MUST_SIGN",
+          "An admin is always a signer: invite them with both roles.",
+        );
+      }
       const matchKey = invitationMatchKey(body.chain, body.address, body.roles, opts.network);
       checkSalary(body);
 

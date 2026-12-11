@@ -673,7 +673,24 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
 
 - Size is the limit to watch (55–62% of 16,384 B for funding); reference scripts would cut it.
   The token run spends one more treasury UTxO, hence one more treasury script run.
-- Left: a reclaim on the devnet, and the preprod runs with their links (M7.6).
+- Preprod, 11 Dec, `just payroll-preprod submit` (`backend/scripts/payroll-preprod.ts`): a 2-of-2
+  treasury (the test wallet on Cardano, an Ethereum test key), 2 months × 2 employees at 5 tADA
+  with the Khoom fee, Ann's claim from her own wallet, both months taken back, the treasury's
+  funds back to the test wallet. Every proposal approved by both keys.
+
+| Transaction (preprod) | Size | Fee | Link |
+|---|---:|---:|---|
+| Treasury creation, 2 of 2 | 6,641 B | 0.472182 ADA | [`72c19641…`](https://preprod.cardanoscan.io/transaction/72c196419c052b9aad4bd19ba17ffafb62f89736ad481f7fc9555d733af6bc71) |
+| Payroll run, 2 × 2, with fee (10.67 tADA, 4.80 USD) | 7,157 B | 0.543697 ADA | [`a48849d7…`](https://preprod.cardanoscan.io/transaction/a48849d7d26ad55991551263a83cf4aee17ddb8ed08f7b5e1c7c601ac4748e5c) |
+| Claim, month 1 (Ann) | 6,286 B | 0.466368 ADA | [`308f0756…`](https://preprod.cardanoscan.io/transaction/308f0756fe6cff618f02344cb69cced86f8e21599d9e2950fc30de0bf6f80b80) |
+| Reclaim, month 1 (Ben's leaf left) | 12,199 B | 0.765969 ADA | [`618c4f94…`](https://preprod.cardanoscan.io/transaction/618c4f9404165fe13e03f6987a31400ffb6d4e916dc63699b09542aeede83f7c) |
+| Reclaim, month 2 (untouched) | 12,199 B | 0.765331 ADA | [`4aa27541…`](https://preprod.cardanoscan.io/transaction/4aa275414bd81acd9655fe88ab0e450c76982abe25a6ee08f5733cf12d45277a) |
+| Treasury pays 29.33 tADA back | 6,686 B | 0.516347 ADA | [`ca130786…`](https://preprod.cardanoscan.io/transaction/ca1307867d965c333ebe88b076bb8babb38718281fbe074e405f378e2fd17264) |
+
+- A reclaim is the largest transaction: 12.2 kB, 74% of the 16,384 B limit, because it carries
+  both the treasury script and the payroll script. Reference scripts would bring it down; nothing
+  else in M5 comes close.
+- Left: a run in a test token on preprod (M7.4).
 
 ### 8.0.8 P9 notes
 

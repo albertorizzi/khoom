@@ -12,6 +12,7 @@
     "test:devnet": "vitest run test/devnet.integration.test.ts",
     "measure:devnet": "PAYROLL_MEASURE=1 vitest run test/payroll-measure.integration.test.ts",
     "smoke:preprod": "tsx --env-file-if-exists=../.env --env-file-if-exists=../off-chain/.env.local --env-file-if-exists=.env scripts/smoke-preprod.ts",
+    "payroll:preprod": "tsx --env-file-if-exists=../.env --env-file-if-exists=../off-chain/.env.local --env-file-if-exists=.env scripts/payroll-preprod.ts",
     "register-rules:preprod": "tsx --env-file-if-exists=../.env --env-file-if-exists=../off-chain/.env.local --env-file-if-exists=.env scripts/register-rules.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",

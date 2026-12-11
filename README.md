@@ -74,7 +74,7 @@ Xverse**. Use a Legacy or SegWit payment address (P2PKH, P2SH-P2WPKH or P2WPKH);
 Taproot / Ordinals and BIP-322 are not supported yet. Xverse selects its payment address.
 Bitcoin keys only sign messages; treasury transactions and funds remain on Cardano preprod.
 
-**Preprod smoke test.** `just smoke-preprod` builds a treasury creation on preprod through the backend's own code and checks it, without signing anything. `just smoke-preprod submit` goes all the way with a test wallet (`MNEMONIC` in `off-chain/.env.local`, test ADA only): creates a 2-of-3 treasury, confirms it and pays 5 test ADA into it. Both need `DEMETER_API_KEY`; neither is part of `just test`.
+**Preprod smoke test.** `just smoke-preprod` builds a treasury creation on preprod through the backend's own code and checks it, without signing anything. `just smoke-preprod submit` goes all the way with a test wallet (`MNEMONIC` in `off-chain/.env.local`, test ADA only): creates a 2-of-3 treasury, confirms it and pays 5 test ADA into it. That treasury is a throwaway: one of its signers ("Bob") is a key nobody holds and another ("Eve") a test key committed in the script. Both need `DEMETER_API_KEY`; neither is part of `just test`.
 
 **Chain provider.** Khoom reads preprod through [Demeter](https://demeter.run)'s Blockfrost-compatible API (free tier available). Blockfrost itself stopped taking new accounts on 1 Dec 2026 and closes preprod on 30 Dec 2026, and names Demeter as its replacement ([announcement](https://blog.blockfrost.io/blockfrost-is-shutting-down/)).
 

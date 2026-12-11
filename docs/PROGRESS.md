@@ -134,8 +134,9 @@ Nothing else can be scoped to a user until this exists.
 > How M3 was built, and the creation flow it settled (one transaction, one signature, the
 > backend builds and submits): [`TREASURY-PLAN.md`](TREASURY-PLAN.md), spec in
 > [`spec/treasury.md`](../spec/treasury.md). `just smoke-preprod submit` has created a 2-of-3
-> treasury on preprod with the team's test wallet and paid into it; the run with the three of us
-> (two Cardano wallets, one MetaMask) is what is left.
+> treasury on preprod with the team's test wallet and paid into it; that treasury is a throwaway
+> (one signer, "Bob", is a key nobody holds, another, "Eve", a test key committed in the
+> script). The run with the three of us (two Cardano wallets, one MetaMask) is what is left.
 
 ---
 

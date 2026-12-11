@@ -22,7 +22,7 @@ them (S0) is the only genuine unknown in the whole milestone.
 | `createProvider`, `DevnetProvider` (it parses `withdraw` evaluations, which `YaciProvider` refuses), `waitForTx` | [`off-chain/src/node.ts`](../off-chain/src/node.ts), exported from `@khoom/off-chain/node` |
 | Members whose `signerType` / `signerKey` are already in the exact form `smart_account` lists: payment key hash on Cardano, 33-byte compressed public key on Ethereum and Bitcoin, each proved by the signature that accepted the invitation | [`backend/src/db/schema.ts`](../backend/src/db/schema.ts), [`backend/src/routes/invitations.ts`](../backend/src/routes/invitations.ts) |
 | Wallet layer for three chains with `signMessage`, Cardano `signTx` (partial), and `useSigningWallet` ("make sure *this* key is connected, then sign") | [`frontend/lib/wallets/`](../frontend/lib/wallets/), [`frontend/hooks/use-signing-wallet.ts`](../frontend/hooks/use-signing-wallet.ts) |
-| An organization shell with a checklist and a sidebar that already link to `/o/:id/treasury` | [`frontend/app/(private)/o/[orgId]/`](<../frontend/app/(private)/o/[orgId]/>), [`frontend/components/sidebars/DashboardSidebar.tsx`](../frontend/components/sidebars/DashboardSidebar.tsx) |
+| An organization shell with a checklist and a sidebar that already link to `/o/:id/treasury` | [`frontend/app/(private)/(shell)/o/[orgId]/`](<../frontend/app/(private)/(shell)/o/[orgId]/>), [`frontend/components/sidebars/DashboardSidebar.tsx`](../frontend/components/sidebars/DashboardSidebar.tsx) |
 
 **M3.6 is therefore all but done** — the devnet end-to-end test of a spend with mixed-chain
 approvals exists and passes. `PROGRESS.md` still shows it as not started; fix that in the first PR
@@ -231,21 +231,33 @@ Three files and one pattern, so that M4 to M8 add a file instead of a code path.
 
 ```
 backend/src/chain/
-  provider.ts   createChain(env) → { provider, networkId, submit, confirm }   (M0.12)
-  builder.ts    newTxBuilder(), applyWalletContext(tx, ctx), parseUtxos(), finish(tx)
+  provider.ts   createChain(env) → { provider, network, networkId, builder, confirm, utxosAt }   (M0.12)
+  builder.ts    build(chain, parts, ctx), addWitnesses(chain, record, witnessSet),
+                submitRecord(chain, record), addWitnessesAndMaybeSubmit(…)
+  errors.ts     ChainError: Mesh's errors as API codes, `retryable` when the chain (not the
+                transaction) failed
   recipes/
-    account-create.ts      (rows + WalletContext) → { unsignedCbor, txHash, meta }
+    account-create.ts      (rows + WalletContext) → { unsignedCbor, txHash, record, missing, meta }
     account-settings.ts    ← M4.7
     spend.ts               ← M4.2
     payroll-funding.ts     ← M5.3
 ```
 
-A recipe's contract is always the same: typed input from the database plus a `WalletContext`, out a
-`{ unsignedCbor, txHash, meta }`. No I/O inside — the provider is injected, so every recipe is
-testable against a fake one. `transactions/service.ts` does not know which recipe ran: it receives
-an unsigned CBOR, stores it, collects witnesses, merges them with
-`addVKeyWitnessSetToTransaction`, submits at the threshold and follows the transaction to
-`confirmed`. That indifference is the whole point.
+`builder` is the one Mesh `TxBuilder` of the process, over the one provider. The off-chain
+builders return parts (`TxPart[]`); `build` adds the wallet's collateral and calls
+`chain.builder.build(parts, { payer: { changeAddress, utxos } })`, which selects coins, evaluates
+the scripts and balances. The `BuiltTx` it returns serialises to a JSON **record**, stored with
+the transaction row: `chain.builder.restore(record)` gives it back, `addWitnesses(witnessSet)`
+verifies a CIP-30 witness set against the body and merges it, `submit()` sends the same bytes.
+
+A recipe's contract is always the same: typed input from the database plus a `WalletContext`, out
+the unsigned CBOR, its hash, the record, the keys still missing and its own `meta`. No I/O inside
+but through the injected chain, so every recipe is testable against a fake one
+(`backend/test/helpers/chain.ts`). `transactions/service.ts` does not know which recipe ran: it
+stores the record, restores it for each witness, submits once no required key is missing, and
+follows the transaction to `confirmed` when it is read (`transactions/effects.ts` says what a
+kind's confirmation or failure does to the rest of the database). That indifference is the whole
+point.
 
 `accounts/settings.ts` is the other half: `members` rows → an ordered `Signer[]`, through
 `validateSettings` from `@khoom/off-chain`, and back out as the `AccountSettingsView` the API
@@ -256,10 +268,13 @@ returns. It is where §4.1's ordering rule lives, and it is pure: unit-testable 
 ### 6.1 Routes and the network layer
 
 ```
-app/(private)/o/[orgId]/treasury/page.tsx                  the list — or the single card
-app/(private)/o/[orgId]/treasury/new/page.tsx              the wizard, full page, no sidebar
-app/(private)/o/[orgId]/treasury/[accountId]/page.tsx      the detail
+app/(private)/(shell)/o/[orgId]/treasury/page.tsx               the list — or the single card
+app/(private)/(focus)/o/[orgId]/treasury/new/page.tsx           the wizard, full page, no sidebar
+app/(private)/(shell)/o/[orgId]/treasury/[accountId]/page.tsx   the detail
 ```
+
+`(shell)` holds the pages with the sidebar and header, `(focus)` the full-page flows without them
+(see [`frontend/AGENTS.md`](../frontend/AGENTS.md)).
 
 Exactly the five layers of [`frontend/AGENTS.md`](../frontend/AGENTS.md), two new domains:
 

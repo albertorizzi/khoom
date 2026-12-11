@@ -16,6 +16,7 @@ describe("errorNotice", () => {
       "INVALID_WALLET",
       "NO_SEED_UTXO",
       "WALLET_TOO_POOR",
+      "CREATION_IN_PROGRESS",
       "ACCOUNT_NOT_FOUND",
       "TRANSACTION_NOT_FOUND",
       "WITNESS_NOT_A_SIGNER",

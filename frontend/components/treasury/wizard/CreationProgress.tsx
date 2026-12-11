@@ -34,6 +34,7 @@ import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
+import { isSending, witnessWasKept } from "@/lib/transactions";
 import { ApiRequestError } from "@/network/errors";
 import { SummaryPanel } from "./SummaryPanel";
 import { WizardFrame } from "./WizardFrame";
@@ -107,6 +108,9 @@ export function CreationProgress({
   const txHash = transaction.data?.txHash ?? data.txHash;
   const done = data.status === "active" || status === "confirmed";
   const failed = data.status === "failed" || status === "failed" || status === "expired";
+  // Signed, but Cardano has not taken it yet: the API sends it again on every read, and the
+  // query polls while this holds. Nothing is left to sign.
+  const sending = transaction.data !== undefined && isSending(transaction.data);
 
   const sign = async () => {
     const body = transaction.data;
@@ -118,12 +122,13 @@ export function CreationProgress({
       setPhase("sending");
       await addWitness.mutateAsync({ witness });
     } catch (e) {
-      setSignError(errorMessage(e));
-      // Someone else's witness got there first, or it expired: show where it really stands.
-      if (e instanceof ApiRequestError && e.code === "TRANSACTION_CLOSED") {
+      // Whatever the API answered, its state is the truth: the witness may be stored (the
+      // chain was unreachable, or it was sent twice), or the transaction closed meanwhile.
+      if (e instanceof ApiRequestError) {
         void transaction.refetch();
         void account.refetch();
       }
+      if (!witnessWasKept(e)) setSignError(errorMessage(e));
     } finally {
       setPhase("idle");
     }
@@ -136,9 +141,11 @@ export function CreationProgress({
       ? "The creation did not go through."
       : status === "submitted"
         ? "Submitted, waiting for the chain."
-        : status === "awaiting_signatures"
-          ? "Waiting for a signature."
-          : "";
+        : sending
+          ? "Signed. Sending it to Cardano."
+          : status === "awaiting_signatures"
+            ? "Waiting for a signature."
+            : "";
 
   return (
     <WizardFrame organization={organization} step={4} summary={summary}>
@@ -203,6 +210,12 @@ export function CreationProgress({
                   </Button>
                 )}
               </Outcome>
+            ) : sending ? (
+              <Outcome
+                icon={<Loader2 aria-hidden="true" className="size-5 animate-spin text-primary" />}
+                title="Signed, sending it to Cardano"
+                text="Every signature is in, but Cardano is not answering yet. Khoom keeps trying; this page updates on its own, and you can close it."
+              />
             ) : status === "awaiting_signatures" && nothingToSign ? (
               <Outcome
                 icon={<PenLine aria-hidden="true" className="size-5 text-muted-foreground" />}

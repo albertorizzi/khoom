@@ -73,11 +73,11 @@ the creator's collateral and builds with the creator's wallet as payer.
 | Part | Content |
 | --- | --- |
 | Inputs | the seed; other creator UTxOs as the build needs them for fee and deposit |
-| Collateral | one ADA-only UTxO of the creator, at least 5 ADA, never the seed. Not spent unless a script fails |
+| Collateral | the wallet's collateral as CIP-30 `getCollateral` returns it (commonly one ADA-only UTxO of 5 ADA), never the seed: the backend adds it as given, without checks of its own. Not spent unless a script fails |
 | Mint | 1 settings NFT under `h`, redeemer `CreateAccount` |
 | Output 0 | the settings output: the NFT and the settings lovelace at the treasury address, inline datum `AccountSettings` |
 | Certificate | Conway registration (kind 7, with deposit) of `Script(h)`, redeemer `registerStakeRedeemer` |
-| Required signer | the creator's payment key hash |
+| Required signer | the creator's payment key hash (any other wallet key whose UTxOs the build spends must sign too) |
 | Change | back to the creator's change address |
 
 Whatever `M` is, the creation needs only the creator's witness: the
@@ -106,7 +106,8 @@ From the wallet's UTxOs minus its collateral, largest first:
 2. failing that, one whose treasury of **this** organization never reached
    the chain (abandoned before signing, or refused): the same seed gives the
    same address, so that treasury row is **taken over**: its signers are
-   replaced and its old creation transaction becomes `expired`;
+   replaced, and its old creation transaction becomes `expired` if it was
+   still `awaiting_signatures` (a `failed` one stays `failed`);
 3. never a UTxO whose creation was submitted, or may have been (fully
    signed with a submit whose outcome is unknown), nor one that seeds
    another organization's treasury. With nothing left: `NO_SEED_UTXO`.
@@ -148,7 +149,7 @@ Schema: [`backend/src/db/schema.ts`](../backend/src/db/schema.ts), migration
 | --- | --- |
 | `accounts` | `organization_id`, `name`, `kind = 'smart_account'`, `parameters = { seed }`, `settings` (the ordered signers with `memberId`, `chain`, `key`; `threshold`; `spendRules`), `script_hash` (unique), `address` (unique), `stake`, `network`, `status`, `created_by` |
 | `account_members` | one per signer: `account_id`, `member_id`, `signer_index` (its place in `settings.signers`; unique per account) |
-| `transactions` | the creation: `kind = 'account_create'`, `status`, `intent = { seed, settings, lovelace }`, `unsigned_cbor`, `built_record` (the builder's record, with the witnesses collected so far), `required_signers = [creator key]`, `threshold = 1`, `tx_hash`, `proposed_by`, `submitted_by`, `submitted_at`, `confirmed_at`, `error` |
+| `transactions` | the creation: `kind = 'account_create'`, `status`, `intent = { seed, settings, lovelace }`, `unsigned_cbor`, `built_record` (the builder's record, with the witnesses collected so far), `required_signers` (every key the body waits for when built: the creator's key, plus any other wallet key whose UTxOs the build spends), `threshold = 1`, `tx_hash`, `proposed_by`, `submitted_by`, `submitted_at`, `confirmed_at`, `error` |
 | `transaction_signatures` | the creator's witness set: `kind = 'cardano_witness'`, `member_id`, `user_id`, `signature` |
 | `reserved_utxos` | not used by the creation (it spends the creator's UTxOs, not the treasury's); spends reserve the treasury UTxOs they consume |
 
@@ -175,11 +176,13 @@ Refusals, each with a message the dApp shows as is:
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `NO_SIGNERS`, `UNKNOWN_SIGNER`, `DUPLICATE_SIGNER_KEY`, `NO_CARDANO_SIGNER`, `THRESHOLD_OUT_OF_RANGE`, `INVALID_SETTINGS` | the chosen signers or threshold |
+| 400 | `BAD_REQUEST` | the body does not match the schema, an empty `signerMemberIds` or a threshold under 1 included (the model's minima are checked before anything else) |
+| 400 | `NO_SIGNERS`, `UNKNOWN_SIGNER`, `DUPLICATE_SIGNER_KEY`, `NO_CARDANO_SIGNER`, `THRESHOLD_OUT_OF_RANGE`, `INVALID_SETTINGS` | the chosen signers or threshold (`THRESHOLD_OUT_OF_RANGE`: above the number of signers) |
 | 400 | `CREATOR_NOT_A_SIGNER` | the creator is not among the signers with a Cardano key, or the wallet is not that key's |
 | 400 | `INVALID_WALLET` | a UTxO or the change address cannot be read |
 | 403 | `NOT_AN_ADMIN` | preview, create, rename by a non-admin |
-| 404 | `ACCOUNT_NOT_FOUND`, `TRANSACTION_NOT_FOUND` | unknown, or not in the caller's organizations |
+| 403 | `NOT_A_MEMBER` | a route under `/api/organizations/:id/` called by someone who is not a member of it (whether or not it exists) |
+| 404 | `ACCOUNT_NOT_FOUND`, `TRANSACTION_NOT_FOUND` | `/api/accounts/*` and `/api/transactions/*`: unknown, or not in the caller's organizations |
 | 409 | `CREATION_IN_PROGRESS` | the same creation (same seed, so same address) is being stored by another request |
 | 422 | `WALLET_TOO_POOR` | under the total, or fewer than two UTxOs; the message states each amount |
 | 422 | `NO_SEED_UTXO` | no usable seed (only collateral, or every UTxO seeds a live creation) |
@@ -210,7 +213,7 @@ on confirmation, never on submission.
 | `submitted` | sent. Each `GET` asks the chain; it counts as on chain once the indexer lists its outputs at the treasury address, so a balance read right after already shows them. Still missing after `RESUBMIT_AFTER_MS` (2 minutes), the same bytes are sent again |
 | `confirmed` | on chain; the treasury is `active` |
 | `failed` | the ledger refused it (`409 TX_REJECTED`, `422 SCRIPT_FAILED`, `409 UTXO_NOT_FOUND`, `409 TX_EXPIRED`, …); the treasury is `failed`. A failure of the chain or of the provider (`503 CHAIN_UNAVAILABLE`, a refused provider key included) never fails a transaction: its outcome is unknown, so it is kept and sent again |
-| `expired` | a newer creation from the same seed took the treasury over before this one was sent |
+| `expired` | a newer creation from the same seed took the treasury over while this one was still waiting for its signature |
 
 There is no background worker: reading a transaction (or a treasury being
 created, or starting a creation that a pending one blocks) is what moves it
@@ -249,7 +252,10 @@ sent again on reads.
 - Backend, [`backend/test/accounts.test.ts`](../backend/test/accounts.test.ts)
   on a fake chain (the real builder, a stub provider): preview, creation,
   every refusal, takeover, the pipeline (witness, submit, confirm), a submit
-  that cannot reach the chain and its retry, a stale submission resent.
+  that cannot reach the chain (or whose provider refuses our credentials)
+  and its retry, a second witness from the same member, a creation
+  followed when a new one is started and when the treasury is read, a
+  stale submission resent.
 - Devnet, [`backend/test/devnet.integration.test.ts`](../backend/test/devnet.integration.test.ts):
   the walk-through through the API on a Yaci devnet: preview, create a
   2-of-3 treasury (two Cardano keys, one Ethereum key), sign with
@@ -262,3 +268,5 @@ sent again on reads.
   preprod through the backend's code for a funded address and checks it,
   without signing; `just smoke-preprod submit` runs the whole creation and
   a deposit with the team's test wallet (`MNEMONIC` in `off-chain/.env.local`).
+  Its treasury is a throwaway: one signer ("Bob") is a key nobody holds and
+  another ("Eve") a test key committed in the script.

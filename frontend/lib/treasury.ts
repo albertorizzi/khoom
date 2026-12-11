@@ -86,14 +86,39 @@ export const ada = (lovelace: string, fractionDigits = 2) =>
 export const estimatedCreationDebit = (cost: AccountCost) =>
   (BigInt(cost.settingsOutput) + BigInt(cost.stakeDeposit) + BigInt(cost.estimatedFee)).toString();
 
+/** CRC-8 (polynomial 0x07, initial 0), the checksum of a CIP-67 asset name label. */
+function crc8(bytes: readonly number[]): number {
+  let crc = 0;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = crc & 0x80 ? ((crc << 1) ^ 0x07) & 0xff : (crc << 1) & 0xff;
+    }
+  }
+  return crc;
+}
+
+/**
+ * The asset name without its CIP-67 label, when it has one: four bytes `0` + label (16 bits) +
+ * CRC-8 of the label + `0`, as USDM's `0014df10` (label 333, fungible token) before "USDM".
+ */
+function withoutCip67Label(nameHex: string): string {
+  const prefix = nameHex.slice(0, 8).toLowerCase();
+  if (!/^0[0-9a-f]{6}0$/.test(prefix)) return nameHex;
+  const label = Number.parseInt(prefix.slice(1, 5), 16);
+  const checksum = Number.parseInt(prefix.slice(5, 7), 16);
+  return crc8([label >> 8, label & 0xff]) === checksum ? nameHex.slice(8) : nameHex;
+}
+
 /**
  * An asset as a person reads it. ADA by name; a native token by its name when the hex decodes
- * to printable text, otherwise by its policy, shortened. Quantities of tokens are shown raw:
- * their decimals are registered off-chain, and a wrong guess is worse than none.
+ * to printable text, after any CIP-67 label, otherwise by its policy, shortened. Quantities of
+ * tokens are shown raw: their decimals are registered off-chain, and a wrong guess is worse than
+ * none.
  */
 export function assetLabel(unit: string): string {
   if (unit === "lovelace") return "ADA";
-  const nameHex = unit.slice(56);
+  const nameHex = withoutCip67Label(unit.slice(56));
   const name = nameHex.match(/../g)?.map((byte) => Number.parseInt(byte, 16)) ?? [];
   const printable = name.length > 0 && name.every((code) => code >= 0x20 && code < 0x7f);
   return printable ? String.fromCharCode(...name) : `${unit.slice(0, 8)}…${unit.slice(52, 56)}`;

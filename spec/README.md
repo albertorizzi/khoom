@@ -29,7 +29,10 @@ against: if the code and the spec disagree, one of them is wrong.
 - [`payroll-backend.md`](payroll-backend.md): what the backend stores for
   the smart account and payroll, and what it checks
   ([`payroll-backend.sql`](payroll-backend.sql): reference schema).
-- [`treasury.md`](treasury.md): Cardano-only native-script multisig (not
-  developed further for now).
+- [`treasury.md`](treasury.md): the treasury as Khoom builds it: a smart
+  account created by the backend in one transaction, its database rows,
+  API routes and states.
+- [`native-script.md`](native-script.md): Cardano-only native-script
+  multisig (not developed further for now).
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
   generated project. Replace it with your own protocol's spec.

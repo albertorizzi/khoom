@@ -1,10 +1,10 @@
-# Treasury: Cardano-only multisig (native script)
+# Native-script multisig: Cardano-only M-of-N
 
-> **Not developed further for now.** The [smart account](smart-account.md)
-> is the company treasury: it covers Cardano-only M-of-N and adds external
-> signers, settings that change without moving funds, and spend rules. The
-> native-script code below is kept and tested, but new features go to the
-> smart account.
+> **Not developed further for now.** The [treasury](treasury.md) is a
+> [smart account](smart-account.md): it covers Cardano-only M-of-N and adds
+> external signers, settings that change without moving funds, and spend
+> rules. The native-script code below is kept and tested, but new features
+> go to the smart account.
 
 Code: [`off-chain/src/treasury/native-script.ts`](../off-chain/src/treasury/native-script.ts),
 CLI [`off-chain/src/treasury-cli.ts`](../off-chain/src/treasury-cli.ts),

@@ -1,12 +1,14 @@
-# Native scripts: the Cardano-only multisig treasury
+# Native scripts: the Cardano-only multisig
 
-The company treasury is a **native script** (no Plutus, no Aiken):
+A Cardano-only M-of-N multisig as a **native script** (no Plutus, no Aiken).
+It is kept and tested but not developed further: Khoom's treasury is a
+[smart account](../../spec/treasury.md).
 
 ```
 atLeast(M, [sig(member_1), …, sig(member_N)])
 ```
 
-- It is the **payment** credential of the treasury address.
+- It is the **payment** credential of the multisig address.
 - By default it is also the **stake** credential: delegating and withdrawing
   rewards need the same M-of-N signatures. Optionally the stake credential is
   the stake key of the member who creates the treasury.
@@ -33,4 +35,4 @@ cardano-cli address build --payment-script-file my-treasury.json \
   --stake-script-file my-treasury.json --testnet-magic 42
 ```
 
-See [spec/treasury.md](../../spec/treasury.md).
+See [spec/native-script.md](../../spec/native-script.md).

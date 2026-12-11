@@ -232,7 +232,7 @@ spend, and change them back: each step needs the threshold and is visible
 as a settings change.
 
 Native-script-only accounts (a Cardano-only M-of-N native script, see
-[treasury.md](treasury.md)) are kept in the code but not developed further
+[native-script.md](native-script.md)) are kept in the code but not developed further
 for now: the smart account covers that case and adds external signers and
 spend rules.
 

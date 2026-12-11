@@ -14,6 +14,7 @@ import { healthRoutes } from "./routes/health.ts";
 import { invitationRoutes } from "./routes/invitations.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
 import { transactionRoutes } from "./routes/transactions.ts";
+import { startReconciler } from "./transactions/reconcile.ts";
 
 export type AppOptions = {
   env: Pick<Env, "CORS_ORIGINS" | "CARDANO_NETWORK">;
@@ -24,6 +25,11 @@ export type AppOptions = {
    * Tests pass a fake one.
    */
   chain?: Chain | null;
+  /**
+   * How often pending transactions are brought up to date with the chain in the background, in
+   * ms; 0 turns it off (tests run passes themselves). Default 15 s when there is a chain.
+   */
+  reconcileIntervalMs?: number;
 };
 
 /**
@@ -41,7 +47,12 @@ function site(corsOrigins: string[]) {
 }
 
 /** Builds the app without listening, so tests can use `app.inject`. */
-export async function buildApp({ env, db, chain = null }: AppOptions) {
+export async function buildApp({
+  env,
+  db,
+  chain = null,
+  reconcileIntervalMs = 15_000,
+}: AppOptions) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== "test",
   }).withTypeProvider<TypeBoxTypeProvider>();
@@ -64,5 +75,12 @@ export async function buildApp({ env, db, chain = null }: AppOptions) {
   await app.register(invitationRoutes, { domain });
   await app.register(accountRoutes, { network: env.CARDANO_NETWORK });
   await app.register(transactionRoutes);
+  if (chain && reconcileIntervalMs > 0) {
+    let stop: (() => void) | undefined;
+    app.addHook("onReady", async () => {
+      stop = startReconciler(db, chain, app.log, reconcileIntervalMs);
+    });
+    app.addHook("onClose", async () => stop?.());
+  }
   return app;
 }

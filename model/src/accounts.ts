@@ -6,6 +6,7 @@
 //   GET   /api/accounts/:accountId                 → TreasuryAccount              (members)
 //   GET   /api/accounts/:accountId/balance         → AccountBalance               (members)
 //   PATCH /api/accounts/:accountId                 UpdateAccount → TreasuryAccount (admins)
+//   DELETE /api/accounts/:accountId                → 204, unsigned drafts only (admins)
 import { type Static, Type } from "typebox";
 import { Chain } from "./auth.ts";
 import {
@@ -86,11 +87,20 @@ export const AccountUtxo = Type.Object({
   assets: Type.Array(AssetAmount),
   /** Whether it holds the treasury's settings NFT: that one is never spent as funds. */
   holdsSettings: Type.Boolean(),
+  /** The pending transaction that will spend it whole, if any. */
+  reservedByTransactionId: Type.Union([Uuid, Type.Null()]),
 });
 export type AccountUtxo = Static<typeof AccountUtxo>;
 
 export const AccountBalance = Type.Object({
+  /** Everything at the address, the settings NFT and its ADA included. */
   assets: Type.Array(AssetAmount),
+  /** What a new payment can use: no settings UTxO, no reserved UTxO. */
+  availableAssets: Type.Array(AssetAmount),
+  /** Held whole by pending transactions, until they confirm, fail or expire. */
+  reservedAssets: Type.Array(AssetAmount),
+  /** What the settings UTxO holds (the NFT and its min-ADA): never payment funds. */
+  settingsAssets: Type.Array(AssetAmount),
   utxoCount: Type.Integer({ minimum: 0 }),
   utxos: Type.Array(AccountUtxo),
 });

@@ -5,9 +5,10 @@ import type { AccountCost, Chain } from "@khoom/model";
 import { ClipboardList } from "lucide-react";
 import type { ReactNode } from "react";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { shortAddress } from "@/lib/format";
-import { ada, thresholdSentence } from "@/lib/treasury";
+import { ada, estimatedCreationDebit, thresholdSentence } from "@/lib/treasury";
 import { toWalletChain } from "@/network/api/chains";
 
 export type SummarySigner = {
@@ -37,12 +38,14 @@ export function SummaryPanel({
   threshold,
   cost,
   address,
+  loading = false,
 }: {
   name: string;
   signers: readonly SummarySigner[];
   threshold: number | null;
   cost?: AccountCost;
   address?: string;
+  loading?: boolean;
 }) {
   return (
     <Section>
@@ -57,7 +60,13 @@ export function SummaryPanel({
         </Line>
 
         <Line label={signers.length > 0 ? `Signers · ${signers.length}` : "Signers"}>
-          {signers.length === 0 ? (
+          {loading ? (
+            <div className="flex flex-col gap-1.5" aria-busy="true">
+              {signers.map((one) => (
+                <Skeleton key={one.key} className="h-5 w-3/4" />
+              ))}
+            </div>
+          ) : signers.length === 0 ? (
             <Later>Not chosen yet</Later>
           ) : (
             <ul className="space-y-1.5">
@@ -86,30 +95,50 @@ export function SummaryPanel({
 
         {/* Once the treasury exists the cost is history: the transaction says what it was. */}
         {address && !cost ? null : (
-          <Line label="Cost to your wallet">
-            {cost ? (
-              <dl className="space-y-1 text-xs">
-                <div className="flex justify-between gap-2">
-                  <dt className="text-muted-foreground">Fee, estimated</dt>
-                  <dd className="tabular-nums">{ada(cost.estimatedFee)}</dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-muted-foreground">Locked with the settings</dt>
-                  <dd className="tabular-nums">{ada(cost.settingsOutput)}</dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-muted-foreground">Stake deposit, refundable</dt>
-                  <dd className="tabular-nums">{ada(cost.stakeDeposit)}</dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-muted-foreground">Collateral, not spent</dt>
-                  <dd className="tabular-nums">{ada(cost.collateral)}</dd>
-                </div>
-                <div className="flex justify-between gap-2 border-t border-border/60 pt-1 font-medium">
-                  <dt>Your wallet must hold</dt>
-                  <dd className="tabular-nums">{ada(cost.total)}</dd>
-                </div>
-              </dl>
+          <Line label="Creation cost">
+            {loading ? (
+              <div className="flex flex-col gap-2" aria-busy="true">
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+              </div>
+            ) : cost ? (
+              <div className="flex flex-col gap-1 text-xs">
+                <dl className="flex flex-col gap-1">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">Fee, estimated</dt>
+                    <dd className="tabular-nums">{ada(cost.estimatedFee)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">Locked with the settings</dt>
+                    <dd className="tabular-nums">{ada(cost.settingsOutput)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">Stake deposit, refundable</dt>
+                    <dd className="tabular-nums">{ada(cost.stakeDeposit)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="font-medium">Estimated debit</dt>
+                    <dd className="font-medium tabular-nums">
+                      {ada(estimatedCreationDebit(cost))}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">Collateral, not spent</dt>
+                    <dd className="tabular-nums">{ada(cost.collateral)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 border-t border-border/60 pt-1 font-medium">
+                    <dt>Minimum balance required</dt>
+                    <dd className="tabular-nums">{ada(cost.total)}</dd>
+                  </div>
+                </dl>
+                <p className="pt-1 text-muted-foreground">
+                  The minimum balance includes collateral. It is not the amount you pay.
+                </p>
+              </div>
             ) : (
               <Later>Worked out at the review</Later>
             )}

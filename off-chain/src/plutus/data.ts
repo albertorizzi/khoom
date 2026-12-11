@@ -106,6 +106,101 @@ export function serialiseHex(d: PData): string {
   return bytesToHex(serialise(d));
 }
 
+// ------------------------------------------------------------------ decoding
+
+/**
+ * Plutus Data from its CBOR: the inverse of `serialise` for what it writes
+ * (definite or indefinite lists, maps, tags 121–127, 1280–1400 and 102,
+ * chunked byte strings, big integers). Used to load data stored as CBOR, so
+ * `serialise(deserialise(x))` gives `x` back byte for byte.
+ */
+export function deserialise(input: Uint8Array): PData {
+  let at = 0;
+  const byte = () => {
+    if (at >= input.length) throw new Error("CBOR ends early");
+    return input[at++]!;
+  };
+  const uint = (info: number): bigint => {
+    if (info < 24) return BigInt(info);
+    const size = info === 24 ? 1 : info === 25 ? 2 : info === 26 ? 4 : info === 27 ? 8 : 0;
+    if (size === 0) throw new Error(`unsupported CBOR length ${info}`);
+    let n = 0n;
+    for (let i = 0; i < size; i++) n = (n << 8n) | BigInt(byte());
+    return n;
+  };
+  const bytesOf = (info: number): Uint8Array => {
+    if (info === 31) {
+      const chunks: number[] = [];
+      for (;;) {
+        const h = byte();
+        if (h === 0xff) break;
+        if (h >> 5 !== 2) throw new Error("a chunked byte string holds a non-byte chunk");
+        chunks.push(...bytesOf(h & 31));
+      }
+      return Uint8Array.from(chunks);
+    }
+    const n = Number(uint(info));
+    if (at + n > input.length) throw new Error("CBOR ends early");
+    const out = input.slice(at, at + n);
+    at += n;
+    return out;
+  };
+  const items = (info: number): PData[] => {
+    const out: PData[] = [];
+    if (info === 31) {
+      while (input[at] !== 0xff) out.push(item());
+      at++;
+      return out;
+    }
+    const n = Number(uint(info));
+    for (let i = 0; i < n; i++) out.push(item());
+    return out;
+  };
+  const toBig = (b: Uint8Array) => b.reduce((n, x) => (n << 8n) | BigInt(x), 0n);
+  function item(): PData {
+    const h = byte();
+    const major = h >> 5;
+    const info = h & 31;
+    switch (major) {
+      case 0:
+        return uint(info);
+      case 1:
+        return -1n - uint(info);
+      case 2:
+        return bytesOf(info);
+      case 4:
+        return items(info);
+      case 5: {
+        const entries: [PData, PData][] = [];
+        const n = Number(uint(info));
+        for (let i = 0; i < n; i++) entries.push([item(), item()]);
+        return { map: entries };
+      }
+      case 6: {
+        const tag = Number(uint(info));
+        if (tag === 2) return toBig(item() as Uint8Array);
+        if (tag === 3) return -1n - toBig(item() as Uint8Array);
+        if (tag >= 121 && tag <= 127) return constr(tag - 121, item() as PData[]);
+        if (tag >= 1280 && tag <= 1400) return constr(tag - 1280 + 7, item() as PData[]);
+        if (tag === 102) {
+          const [index, fields] = item() as [bigint, PData[]];
+          return constr(Number(index), fields);
+        }
+        throw new Error(`unsupported CBOR tag ${tag}`);
+      }
+      default:
+        throw new Error(`unsupported CBOR major type ${major}`);
+    }
+  }
+  const out = item();
+  if (at !== input.length) throw new Error("trailing bytes after the CBOR item");
+  return out;
+}
+
+export function deserialiseHex(hex: string): PData {
+  return deserialise(hexToBytes(hex));
+}
+
 // --------------------------------------------------------------- hex helpers
 
 export function hexToBytes(hex: string): Uint8Array {

@@ -1,10 +1,24 @@
-// The two facts a treasury is recognised by at a glance: how many must approve, and whether it
-// exists on the chain yet. Shared by the list, the detail and the wizard so they read the same.
+"use client";
 
-import type { AccountStatus } from "@khoom/model";
-import { KeyRound, Loader2 } from "lucide-react";
+// Approval threshold, creation status and the current user's role in a treasury.
+
+import type { AccountStatus, TreasuryAccount } from "@khoom/model";
+import { Clock, KeyRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { useSession } from "@/hooks/api/use-auth-api";
 import { cn } from "@/lib/utils";
+
+export function TreasuryMembershipBadge({ account }: { account: TreasuryAccount }) {
+  const { data: session } = useSession();
+  const isSigner = account.settings.signers.some((signer) =>
+    session?.wallets.some(
+      (wallet) =>
+        wallet.chain === signer.chain && wallet.key.toLowerCase() === signer.key.toLowerCase(),
+    ),
+  );
+
+  return isSigner ? <Badge variant="outline">You are a signer</Badge> : null;
+}
 
 /** `2 of 3`: the threshold over the signer count. */
 export function ThresholdBadge({
@@ -29,7 +43,7 @@ export function ThresholdBadge({
 }
 
 const STATUS: Record<AccountStatus, { label: string; className: string }> = {
-  creating: { label: "Being created", className: "border-border text-muted-foreground" },
+  creating: { label: "Creation pending", className: "border-border text-muted-foreground" },
   active: { label: "Active", className: "bg-primary/10 text-primary" },
   failed: { label: "Not created", className: "bg-destructive/10 text-destructive" },
 };
@@ -38,7 +52,7 @@ export function StatusBadge({ status }: { status: AccountStatus }) {
   const { label, className } = STATUS[status];
   return (
     <Badge variant="outline" className={className}>
-      {status === "creating" ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+      {status === "creating" ? <Clock aria-hidden="true" /> : null}
       {label}
     </Badge>
   );

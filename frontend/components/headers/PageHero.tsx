@@ -15,11 +15,13 @@ export function PageHero({
   title,
   description,
   actions,
+  back,
   className,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  back?: ReactNode;
   className?: string;
 }) {
   return (
@@ -33,6 +35,7 @@ export function PageHero({
       )}
     >
       <div className="min-w-0 space-y-1">
+        {back ? <div className="mb-3">{back}</div> : null}
         <h1 className="font-heading text-2xl font-semibold tracking-tight text-balance">{title}</h1>
         {description ? (
           <p className="max-w-prose text-sm text-pretty text-muted-foreground">{description}</p>

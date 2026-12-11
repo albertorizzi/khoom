@@ -1,55 +1,142 @@
 "use client";
 
 // The pipeline every treasury transaction goes through. Thin hooks over
-// `network/queries/transactions.ts`.
+// `network/queries/transactions.ts`. Every mutation is silent (the page shows the refusal next
+// to the action that caused it) and never retried: a signature or a spend sent twice is not
+// harmless.
 
-import type { AddWitness } from "@khoom/model";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  AddApproval,
+  AddWitness,
+  BuildTransaction,
+  CreateTransaction,
+  PreviewTransaction,
+  TransactionDetail,
+} from "@khoom/model";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { isTerminal } from "@/lib/transactions";
 import { client } from "@/network/client";
 import { queries } from "@/network/queries";
+import { TRANSACTION_POLL_MS, type TransactionPage } from "@/network/queries/transactions";
 
 /**
- * One transaction, polled while it is in flight. When a treasury creation confirms, the
- * treasuries and the organizations (their `treasuryCount`) are read again, once.
+ * Stores the answer of a mutation as the transaction's detail, then reads every transaction
+ * list again. With `funds`, the treasuries too: a reservation or a release changed a balance.
+ */
+async function settle(queryClient: QueryClient, detail: TransactionDetail, { funds = false } = {}) {
+  queryClient.setQueryData(queries.transactions.detail(detail.id).queryKey, detail);
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queries.transactions.all }),
+    funds ? queryClient.invalidateQueries({ queryKey: queries.accounts.all }) : null,
+  ]);
+}
+
+/**
+ * One transaction, polled while it is in flight. When it settles, what it changed is read
+ * again once: the treasuries (balances, reservations, a creation turning active), the
+ * organizations for a creation (`treasuryCount`) or a settings change (membership).
  */
 export function useTransaction(transactionId: string | undefined) {
   const queryClient = useQueryClient();
   const query = useQuery({
-    ...queries.transactions.get(transactionId ?? ""),
+    ...queries.transactions.detail(transactionId ?? ""),
     enabled: Boolean(transactionId),
   });
 
   const { kind, status } = query.data ?? {};
-  const settled = useRef<string | undefined>(undefined);
+  // The status first seen, so opening an old confirmed transaction invalidates nothing.
+  const seen = useRef<{ id: string; status: string } | undefined>(undefined);
   useEffect(() => {
-    if (kind !== "account_create" || status !== "confirmed" || settled.current === transactionId) {
-      return;
-    }
-    settled.current = transactionId;
+    if (!transactionId || !status || !kind) return;
+    const before = seen.current?.id === transactionId ? seen.current.status : undefined;
+    seen.current = { id: transactionId, status };
+    const settledNow = isTerminal(status) && before !== undefined && before !== status;
+    // The creation flow has always refreshed on a confirmed creation, seen first or not.
+    const creationDone = kind === "account_create" && status === "confirmed" && before !== status;
+    if (!settledNow && !creationDone) return;
     void queryClient.invalidateQueries({ queryKey: queries.accounts.all });
-    void queryClient.invalidateQueries({ queryKey: queries.organizations.all });
+    void queryClient.invalidateQueries({ queryKey: queries.transactions.all });
+    if (kind === "account_create" || kind === "settings_change") {
+      void queryClient.invalidateQueries({ queryKey: queries.organizations.all });
+    }
   }, [kind, status, transactionId, queryClient]);
 
   return query;
 }
 
 /**
- * Sends a signer's witness set. No retry: a second send is a 409. A 503 after the witness was
- * stored is not a loss either (`witnessWasKept`); the page reads the transaction again, so no
- * toast on top of it.
+ * One page of a treasury's transactions. With `poll`, read again every few seconds while it
+ * is shown: pass it for the pending list, which other browsers move.
+ */
+export const useAccountTransactions = (
+  accountId: string | undefined,
+  page: TransactionPage,
+  { poll = false } = {},
+) =>
+  useQuery({
+    ...queries.transactions.list(accountId ?? "", page),
+    enabled: Boolean(accountId),
+    refetchInterval: poll ? TRANSACTION_POLL_MS : false,
+    meta: { silent: true },
+  });
+
+/** Previews a proposal. Nothing is stored or reserved. */
+export const useTransactionPreview = (accountId: string) =>
+  useMutation({
+    mutationFn: (body: PreviewTransaction) => client.transactions.preview(accountId, body),
+    meta: { silent: true },
+  });
+
+/** Publishes a reviewed proposal: its treasury UTxOs are reserved, so balances change. */
+export function useCreateTransaction(accountId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateTransaction) => client.transactions.create(accountId, body),
+    meta: { silent: true },
+    onSuccess: (detail) => settle(queryClient, detail, { funds: true }),
+  });
+}
+
+/** An external signer's approval of the digest. */
+export function useApproveTransaction(transactionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AddApproval) => client.transactions.approve(transactionId, body),
+    meta: { silent: true },
+    onSuccess: (detail) => settle(queryClient, detail),
+  });
+}
+
+/** The proposer's final build: their wallet's fee inputs are reserved too. */
+export function useBuildTransaction(transactionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: BuildTransaction) => client.transactions.build(transactionId, body),
+    meta: { silent: true },
+    onSuccess: (detail) => settle(queryClient, detail, { funds: true }),
+  });
+}
+
+/**
+ * Sends a signer's witness set. A 503 after the witness was stored is not a loss
+ * (`witnessWasKept`): the page reads the transaction again instead.
  */
 export function useAddWitness(transactionId: string) {
   const queryClient = useQueryClient();
-
   return useMutation({
     mutationFn: (body: AddWitness) => client.transactions.addWitness(transactionId, body),
     meta: { silent: true },
-    onSuccess: (transaction) => {
-      queryClient.setQueryData(queries.transactions.get(transactionId).queryKey, transaction);
-      return queryClient.invalidateQueries({
-        queryKey: queries.transactions.get(transactionId).queryKey,
-      });
-    },
+    onSuccess: (detail) => settle(queryClient, detail, { funds: isTerminal(detail.status) }),
+  });
+}
+
+/** Withdraws an unbuilt proposal: its reserved funds are released. */
+export function useDiscardTransaction(transactionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.transactions.discard(transactionId),
+    meta: { silent: true },
+    onSuccess: (detail) => settle(queryClient, detail, { funds: true }),
   });
 }

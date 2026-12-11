@@ -1,9 +1,10 @@
 // What a transaction's outcome does to the rest of the database, by kind. The pipeline calls
 // these and knows nothing else about the kinds: a new kind of transaction adds an entry here.
 import type { TransactionKind } from "@khoom/model";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
-import { accounts, type transactions } from "../db/schema.ts";
+import { accountMembers, accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
+import type { SettingsChangeIntent } from "./intents.ts";
 
 type Row = typeof transactions.$inferSelect;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -57,8 +58,56 @@ const accountCreate: TransactionEffects = {
   },
 };
 
+/**
+ * A settings change replaces the treasury's settings and signer rows only once it is on chain,
+ * and voids the other pending proposals of the treasury: they were approved against the old
+ * settings. One whose submit may have gone out is left to its own chain outcome.
+ */
+const settingsChange: TransactionEffects = {
+  async confirmed(tx, row) {
+    if (!row.accountId) return;
+    const intent = row.intent as SettingsChangeIntent;
+    await tx
+      .update(accounts)
+      .set({ settings: intent.nextSettings })
+      .where(eq(accounts.id, row.accountId));
+    await tx.delete(accountMembers).where(eq(accountMembers.accountId, row.accountId));
+    await tx.insert(accountMembers).values(
+      intent.nextSettings.signers.map((s, signerIndex) => ({
+        accountId: row.accountId!,
+        memberId: s.memberId,
+        signerIndex,
+      })),
+    );
+    const voided = await tx
+      .update(transactions)
+      .set({
+        status: "expired",
+        errorCode: "SETTINGS_CHANGED",
+        error: "The treasury's settings changed after it was proposed.",
+      })
+      .where(
+        and(
+          eq(transactions.accountId, row.accountId),
+          ne(transactions.id, row.id),
+          inArray(transactions.kind, ["spend", "settings_change"]),
+          inArray(transactions.status, ["awaiting_approvals", "awaiting_signatures"]),
+          isNull(transactions.error),
+          isNull(transactions.submittedAt),
+        ),
+      )
+      .returning({ id: transactions.id });
+    const ids = voided.map((v) => v.id);
+    if (ids.length > 0) {
+      await tx.delete(reservedUtxos).where(inArray(reservedUtxos.transactionId, ids));
+      await tx.delete(approvals).where(inArray(approvals.transactionId, ids));
+    }
+  },
+};
+
 const EFFECTS: Partial<Record<TransactionKind, TransactionEffects>> = {
   account_create: accountCreate,
+  settings_change: settingsChange,
 };
 
 export function effectsOf(kind: TransactionKind): TransactionEffects {

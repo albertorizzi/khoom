@@ -117,10 +117,13 @@ describe("model", () => {
     expect(Value.Check(TreasuryAccount, { ...account, creationTransactionId: "tx-1" })).toBe(false);
   });
 
-  it("lists a balance's UTxOs next to its totals, marking the settings one", () => {
+  it("lists a balance's UTxOs next to its totals, marking the settings one and any reservation", () => {
     const nft = { unit: `${"ab".repeat(28)}73657474696e6773`, quantity: "1" };
     const balance = {
       assets: [{ unit: "lovelace", quantity: "12000000" }, nft],
+      availableAssets: [{ unit: "lovelace", quantity: "10000000" }],
+      reservedAssets: [],
+      settingsAssets: [{ unit: "lovelace", quantity: "2000000" }, nft],
       utxoCount: 2,
       utxos: [
         {
@@ -129,6 +132,7 @@ describe("model", () => {
           lovelace: "2000000",
           assets: [{ unit: "lovelace", quantity: "2000000" }, nft],
           holdsSettings: true,
+          reservedByTransactionId: null,
         },
         {
           txHash: "ef".repeat(32),
@@ -136,6 +140,7 @@ describe("model", () => {
           lovelace: "10000000",
           assets: [{ unit: "lovelace", quantity: "10000000" }],
           holdsSettings: false,
+          reservedByTransactionId: null,
         },
       ],
     };

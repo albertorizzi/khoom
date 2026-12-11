@@ -1,34 +1,34 @@
 "use client";
 
-// One treasury: what it holds, who signs, and — from M4 on — what is waiting for them.
-//
-// The sections are in the order a person asks: where is it and what is in it (the address and
-// the balance), who controls it (the signers, with the index an approval refers to), and then
-// the two lists M4 fills — the UTxOs, where a reserved one will be marked, and the
-// transactions. They are here already, with a sentence, so the page does not change shape
-// when spending arrives.
+// One treasury: a compact header (name, threshold, whether you sign, the address, Deposit and
+// New payment) over three tabs, one job each: Transactions, Assets, Settings
+// (`components/treasury/detail/TreasuryTabs.tsx`). A treasury still being created, or one that
+// failed, keeps its notice above the tabs.
 
-import { ArrowDownToLine, Landmark, Loader2 } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, ExternalLink, Loader2, Plus } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
+import { ProposeButton } from "@/components/transactions/ProposeButton";
 import { DepositDialog } from "@/components/treasury/DepositDialog";
-import { BalanceSection } from "@/components/treasury/detail/BalanceSection";
-import { RenameTreasury } from "@/components/treasury/detail/RenameTreasury";
-import { SignersSection } from "@/components/treasury/detail/SignersSection";
-import { TransactionsSection } from "@/components/treasury/detail/TransactionsSection";
-import { UtxosSection } from "@/components/treasury/detail/UtxosSection";
-import { TreasuryAddress } from "@/components/treasury/TreasuryAddress";
-import { StatusBadge, ThresholdBadge } from "@/components/treasury/TreasuryBadges";
+import { TreasuryTabs } from "@/components/treasury/detail/TreasuryTabs";
+import { CopyButton } from "@/components/treasury/TreasuryAddress";
+import {
+  StatusBadge,
+  ThresholdBadge,
+  TreasuryMembershipBadge,
+} from "@/components/treasury/TreasuryBadges";
 import { Button } from "@/components/ui/button";
-import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
+import { Section, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccount } from "@/hooks/api/use-accounts-api";
 import { errorMessage } from "@/lib/errors";
-import { creationHref, thresholdSentence } from "@/lib/treasury";
+import { explorerAddress } from "@/lib/explorer";
+import { shortAddress } from "@/lib/format";
+import { creationHref, newPaymentHref } from "@/lib/treasury";
 
 export default function TreasuryDetailPage() {
   // The id comes from the URL, which has no value while the static shell prerenders.
@@ -82,22 +82,56 @@ function Detail() {
 
   const { signers, threshold } = account.settings;
   const active = account.status === "active";
+  const path = { organizationId: organization.id, accountId: account.id };
 
   return (
     <div className="flex flex-col gap-6">
       <PageHero
         title={account.name}
-        description={`A multisig smart account. ${thresholdSentence(threshold, signers.length)}`}
+        back={
+          <Button variant="ghost" size="sm" asChild>
+            <Link href={`/o/${organization.id}/treasury`}>
+              <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+              Treasuries
+            </Link>
+          </Button>
+        }
+        description={
+          <span className="flex flex-col gap-2">
+            <span className="flex flex-wrap items-center gap-1.5">
+              <ThresholdBadge threshold={threshold} signers={signers.length} />
+              <TreasuryMembershipBadge account={account} />
+              {active ? null : <StatusBadge status={account.status} />}
+            </span>
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-xs text-foreground" title={account.address}>
+                {shortAddress(account.address, 14, 6)}
+              </span>
+              <CopyButton value={account.address} label="the address" className="size-7" />
+              <Button variant="ghost" size="xs" asChild>
+                <a
+                  href={explorerAddress(account.address, account.network)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <ExternalLink data-icon="inline-start" aria-hidden="true" />
+                  Explorer
+                </a>
+              </Button>
+            </span>
+          </span>
+        }
         actions={
-          <>
-            <ThresholdBadge threshold={threshold} signers={signers.length} />
-            {active ? null : <StatusBadge status={account.status} />}
-            {organization.roles.isAdmin ? <RenameTreasury account={account} /> : null}
-            <Button onClick={() => setDepositing(true)} disabled={!active}>
+          <span className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => setDepositing(true)} disabled={!active}>
               <ArrowDownToLine data-icon="inline-start" aria-hidden="true" />
               Deposit
             </Button>
-          </>
+            <ProposeButton account={account} href={newPaymentHref(path)}>
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              New payment
+            </ProposeButton>
+          </span>
         }
       />
 
@@ -129,24 +163,7 @@ function Detail() {
           </Section>
         ) : null}
 
-        <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
-          <Section className="min-w-0">
-            <SectionHeader
-              icon={Landmark}
-              title="Address"
-              description="Fixed for the life of the treasury: signers and threshold change without moving funds."
-            />
-            <SectionPanel divided={false} className="p-3.5">
-              <TreasuryAddress address={account.address} network={account.network} />
-            </SectionPanel>
-          </Section>
-
-          <BalanceSection account={account} />
-        </div>
-
-        <SignersSection account={account} />
-        <UtxosSection account={account} />
-        <TransactionsSection account={account} />
+        <TreasuryTabs account={account} />
       </motion.div>
 
       <DepositDialog account={account} open={depositing} onOpenChange={setDepositing} />

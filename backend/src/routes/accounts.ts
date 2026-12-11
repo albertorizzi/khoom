@@ -15,7 +15,7 @@ import {
 } from "@khoom/model";
 import { SETTINGS_TOKEN_NAME } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { Type } from "typebox";
 import { createAccount, previewAccount } from "../accounts/create.ts";
 import {
@@ -24,34 +24,60 @@ import {
   toTreasuryAccount,
   toTreasuryAccounts,
 } from "../accounts/views.ts";
-import { accounts, transactions } from "../db/schema.ts";
+import { accounts, reservedUtxos, transactionSignatures, transactions } from "../db/schema.ts";
+import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
 import { sessionUserId } from "../plugins/session.ts";
-import { type Log, refreshTransaction } from "../transactions/service.ts";
+import { reconcileTransaction } from "../transactions/reconcile.ts";
+import type { Log } from "../transactions/service.ts";
 
 /**
  * Totals and UTxOs at a treasury's address: every asset, the settings NFT included, lovelace
  * first. The UTxO holding the NFT is marked, being the treasury's settings and not its funds.
  */
-export function balanceOf(utxos: readonly UTxO[], scriptHash: string): AccountBalance {
+export function balanceOf(
+  utxos: readonly UTxO[],
+  scriptHash: string,
+  reservedBy: ReadonlyMap<string, string> = new Map(),
+): AccountBalance {
   const nft = scriptHash + SETTINGS_TOKEN_NAME;
-  const totals = new Map<string, bigint>([["lovelace", 0n]]);
+  const fresh = () => new Map<string, bigint>([["lovelace", 0n]]);
+  const totals = fresh();
+  const available = fresh();
+  const reserved = fresh();
+  const settings = fresh();
+  const addTo = (m: Map<string, bigint>, unit: string, q: bigint) =>
+    m.set(unit, (m.get(unit) ?? 0n) + q);
+  const view = (m: Map<string, bigint>) =>
+    [...m]
+      .filter(([unit, q]) => unit === "lovelace" || q !== 0n)
+      .map(([unit, quantity]) => ({ unit, quantity: quantity.toString() }));
   const list = utxos.map((u) => {
-    const own = new Map<string, bigint>([["lovelace", 0n]]);
-    for (const a of u.output.amount) {
-      own.set(a.unit, (own.get(a.unit) ?? 0n) + BigInt(a.quantity));
-      totals.set(a.unit, (totals.get(a.unit) ?? 0n) + BigInt(a.quantity));
+    const own = fresh();
+    for (const a of u.output.amount) addTo(own, a.unit, BigInt(a.quantity));
+    const holdsSettings = (own.get(nft) ?? 0n) > 0n;
+    const holder = reservedBy.get(`${u.input.txHash}#${u.input.outputIndex}`) ?? null;
+    // A reserved UTxO is held whole, not only the part a payment takes.
+    const bucket = holdsSettings ? settings : holder ? reserved : available;
+    for (const [unit, q] of own) {
+      addTo(totals, unit, q);
+      addTo(bucket, unit, q);
     }
     return {
       txHash: u.input.txHash,
       outputIndex: u.input.outputIndex,
       lovelace: (own.get("lovelace") ?? 0n).toString(),
       assets: [...own].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() })),
-      holdsSettings: (own.get(nft) ?? 0n) > 0n,
+      holdsSettings,
+      reservedByTransactionId: holder,
     };
   });
   return {
-    assets: [...totals].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() })),
+    assets: view(totals),
+    availableAssets: view(available),
+    // Nothing held by a pending spend is an empty list, not "0 lovelace reserved".
+    reservedAssets: view(reserved).filter((a) => a.quantity !== "0"),
+    settingsAssets: view(settings),
     utxoCount: utxos.length,
     utxos: list,
   };
@@ -70,7 +96,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
 }> = async (app, opts) => {
   const db = app.db;
   const now = opts.now ?? Date.now;
-  const balances = new Map<string, { at: number; balance: AccountBalance }>();
+  const balances = new Map<string, { at: number; utxos: UTxO[] }>();
   app.addHook("preHandler", app.requireSession);
 
   /**
@@ -87,7 +113,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
       .orderBy(desc(transactions.createdAt))
       .limit(1);
     if (!creation) return account;
-    const after = await refreshTransaction(db, app.chain, creation, log);
+    const after = await reconcileTransaction(db, app.chain, creation, log);
     if (after.status === creation.status) return account;
     const [current] = await db.select().from(accounts).where(eq(accounts.id, account.id));
     return current ?? account;
@@ -183,11 +209,22 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         sessionUserId(request),
       );
       const cached = balances.get(account.id);
-      if (cached && now() - cached.at < BALANCE_TTL_MS) return cached.balance;
-      const utxos = await app.requireChain().utxosAt(account.address);
-      const balance = balanceOf(utxos, account.scriptHash);
-      balances.set(account.id, { at: now(), balance });
-      return balance;
+      const utxos =
+        cached && now() - cached.at < BALANCE_TTL_MS
+          ? cached.utxos
+          : await app.requireChain().utxosAt(account.address);
+      if (!cached || cached.utxos !== utxos) balances.set(account.id, { at: now(), utxos });
+      // Reservations are read every time: they change with proposals, not with the chain.
+      const keys = utxos.map((u) => `${u.input.txHash}#${u.input.outputIndex}`);
+      const held =
+        keys.length === 0
+          ? []
+          : await db.select().from(reservedUtxos).where(inArray(reservedUtxos.utxo, keys));
+      return balanceOf(
+        utxos,
+        account.scriptHash,
+        new Map(held.map((r) => [r.utxo, r.transactionId])),
+      );
     },
   );
 
@@ -209,6 +246,77 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         .where(eq(accounts.id, account.id))
         .returning();
       return toTreasuryAccount(db, renamed ?? account);
+    },
+  );
+
+  app.delete(
+    "/api/accounts/:accountId",
+    { schema: { params: AccountParams, response: { 204: Type.Null() } } },
+    async (request, reply) => {
+      const { account } = await requireAccount(
+        db,
+        request.params.accountId,
+        sessionUserId(request),
+        { admin: true },
+      );
+      try {
+        await db.transaction(async (tx) => {
+          const [current] = await tx
+            .select()
+            .from(accounts)
+            .where(eq(accounts.id, account.id))
+            .for("update", { noWait: true });
+          if (!current) throw apiError(404, "ACCOUNT_NOT_FOUND", "There is no such treasury.");
+          // The witness endpoint locks these same rows before storing a signature or submitting.
+          const drafts = await tx
+            .select()
+            .from(transactions)
+            .where(eq(transactions.accountId, account.id))
+            .orderBy(transactions.id)
+            .for("update", { noWait: true });
+          const ids = drafts.map((draft) => draft.id);
+          const signatures =
+            ids.length === 0
+              ? []
+              : await tx
+                  .select({ id: transactionSignatures.id })
+                  .from(transactionSignatures)
+                  .where(inArray(transactionSignatures.transactionId, ids))
+                  .limit(1);
+          if (
+            current.status !== "creating" ||
+            signatures.length > 0 ||
+            drafts.some(
+              (draft) =>
+                draft.kind !== "account_create" ||
+                !["awaiting_signatures", "expired"].includes(draft.status) ||
+                draft.error !== null ||
+                draft.submittedBy !== null ||
+                draft.submittedAt !== null ||
+                draft.confirmedAt !== null,
+            )
+          ) {
+            throw apiError(
+              409,
+              "ACCOUNT_NOT_DELETABLE",
+              "Only an unsigned treasury draft can be deleted. A signed or submitted creation must be kept.",
+            );
+          }
+          await tx.delete(transactions).where(eq(transactions.accountId, account.id));
+          await tx.delete(accounts).where(eq(accounts.id, account.id));
+        });
+      } catch (error) {
+        const pg = error as { code?: string; cause?: { code?: string } } | null;
+        if (pg?.code === "55P03" || pg?.cause?.code === "55P03") {
+          throw apiError(
+            409,
+            "ACCOUNT_BUSY",
+            "This treasury is being updated or signed. Refresh its creation status before trying again.",
+          );
+        }
+        throw error;
+      }
+      return reply.code(204).send(null);
     },
   );
 };

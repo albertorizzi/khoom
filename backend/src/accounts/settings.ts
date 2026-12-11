@@ -3,7 +3,16 @@
 // point into it), checked with the validator's own rules, and come back out as the view the API
 // returns. Pure: no database, no chain.
 import type { AccountSettingsView, Chain } from "@khoom/model";
-import { type AccountSettings, type Signer, validateSettings } from "@khoom/off-chain";
+import {
+  type AccountSettings,
+  accountSettingsData,
+  accountSettingsFromData,
+  deserialiseHex,
+  type Signer,
+  type SpendRule,
+  serialiseHex,
+  validateSettings,
+} from "@khoom/off-chain";
 import { apiError } from "../errors.ts";
 
 /** A member of the organization as a possible signer of a treasury. */
@@ -19,11 +28,19 @@ export type SignerCandidate = {
 /** One signer as stored in `accounts.settings`, at its index in `signers`. */
 export type StoredSigner = { memberId: string; chain: Chain; key: string };
 
+/** A spend rule as stored: its script hash and its configuration's CBOR. */
+export type StoredRule = { script: string; config: string };
+
 /**
  * `accounts.settings`: the on-chain settings plus who each signer is. Spend rules are not
- * attached at creation, so the list is empty until a settings change adds one.
+ * attached at creation, so the list is empty until a settings change adds one; a settings
+ * change keeps them as they are.
  */
-export type StoredSettings = { signers: StoredSigner[]; threshold: number; spendRules: unknown[] };
+export type StoredSettings = {
+  signers: StoredSigner[];
+  threshold: number;
+  spendRules: StoredRule[];
+};
 
 /**
  * The on-chain order: Cardano keys first (the ones that also witness transaction bodies), then
@@ -44,9 +61,35 @@ export function toSigner(s: StoredSigner): Signer {
     : { type: s.chain, publicKey: s.key };
 }
 
-/** The settings the validator reads. Spend rules are not supported yet: none are attached. */
+/** The settings the validator reads. */
 export function toAccountSettings(stored: StoredSettings): AccountSettings {
-  return { signers: stored.signers.map(toSigner), threshold: stored.threshold, spendRules: [] };
+  return {
+    signers: stored.signers.map(toSigner),
+    threshold: stored.threshold,
+    spendRules: (stored.spendRules ?? []).map(
+      (r): SpendRule => ({ script: r.script, config: deserialiseHex(r.config) }),
+    ),
+  };
+}
+
+/** A spend rule as stored. */
+export function toStoredRule(rule: SpendRule): StoredRule {
+  return { script: rule.script.toLowerCase(), config: serialiseHex(rule.config) };
+}
+
+/** The settings held by a settings UTxO's inline datum, or null when it holds none we read. */
+export function settingsOfDatum(plutusData: string | undefined): AccountSettings | null {
+  if (!plutusData) return null;
+  try {
+    return accountSettingsFromData(deserialiseHex(plutusData));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two settings are the same on chain: same datum bytes. */
+export function sameSettings(a: AccountSettings, b: AccountSettings): boolean {
+  return serialiseHex(accountSettingsData(a)) === serialiseHex(accountSettingsData(b));
 }
 
 /** The API view of stored settings. A signer whose member has left keeps their key, unnamed. */
@@ -77,8 +120,12 @@ export type SettingsRequest = {
    * The member creating the treasury, and the Cardano key their wallet pays and signs with
    * (null in a preview, which has no wallet). The creator signs the creation transaction, so
    * they must be one of the chosen signers, with a Cardano key: that key when one is given.
+   * Left out for a settings change: its proposer is authorised by the current settings and need
+   * not stay in the next ones.
    */
-  creator: { memberId: string; cardanoKey: string | null };
+  creator?: { memberId: string; cardanoKey: string | null };
+  /** Spend rules to keep (a settings change keeps the current ones). */
+  spendRules?: StoredRule[];
 };
 
 /**
@@ -133,27 +180,29 @@ export function resolveSettings(request: SettingsRequest): {
       `The threshold must be between 1 and the number of signers (${chosen.length}).`,
     );
   }
-  const me = chosen.find((s) => s.memberId === creator.memberId);
-  if (me?.chain !== "cardano") {
-    throw apiError(
-      400,
-      "CREATOR_NOT_A_SIGNER",
-      "You create the treasury with your Cardano wallet: include yourself among the signers.",
-    );
-  }
-  if (creator.cardanoKey !== null && creator.cardanoKey.toLowerCase() !== me.key) {
-    throw apiError(
-      400,
-      "CREATOR_NOT_A_SIGNER",
-      "The connected wallet is not the Cardano wallet you sign with in this organization.",
-    );
+  if (creator) {
+    const me = chosen.find((s) => s.memberId === creator.memberId);
+    if (me?.chain !== "cardano") {
+      throw apiError(
+        400,
+        "CREATOR_NOT_A_SIGNER",
+        "You create the treasury with your Cardano wallet: include yourself among the signers.",
+      );
+    }
+    if (creator.cardanoKey !== null && creator.cardanoKey.toLowerCase() !== me.key) {
+      throw apiError(
+        400,
+        "CREATOR_NOT_A_SIGNER",
+        "The connected wallet is not the Cardano wallet you sign with in this organization.",
+      );
+    }
   }
 
   const ordered = orderSigners(chosen);
   const stored: StoredSettings = {
     signers: ordered.map(({ memberId, chain, key }) => ({ memberId, chain, key })),
     threshold,
-    spendRules: [],
+    spendRules: request.spendRules ?? [],
   };
   const settings = toAccountSettings(stored);
   const errors = validateSettings(settings);

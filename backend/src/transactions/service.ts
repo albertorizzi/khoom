@@ -10,9 +10,16 @@ import { addWitnesses, type BuiltTransaction, submitRecord } from "../chain/buil
 import { ChainError } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
-import { members, transactionSignatures, transactions } from "../db/schema.ts";
+import {
+  approvals,
+  members,
+  reservedUtxos,
+  transactionSignatures,
+  transactions,
+} from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { effectsOf } from "./effects.ts";
+import type { BuildInfo } from "./intents.ts";
 
 export type TransactionRow = typeof transactions.$inferSelect;
 /** The database, or a database transaction: the queries below run in either. */
@@ -76,7 +83,7 @@ export function toUnsignedTransaction(row: TransactionRow, collected: number): U
     kind: row.kind,
     status: row.status,
     txHash: row.txHash,
-    unsignedCbor: row.unsignedCbor,
+    unsignedCbor: row.unsignedCbor ?? "",
     requiredCardanoSigners: row.requiredSigners,
     threshold: row.threshold,
     collected,
@@ -113,8 +120,17 @@ export async function requireTransaction(db: DbOrTx, transactionId: string, user
  */
 export const RESUBMIT_AFTER_MS = 2 * 60_000;
 
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Outcome = { row: TransactionRow; failure: ChainError | null };
+
+/**
+ * Releases what a transaction held once it ended: the UTxOs it reserved and its working
+ * approvals. Its intent, signatures and outcome stay as history.
+ */
+export async function releaseHolds(tx: DbOrTx, transactionId: string): Promise<void> {
+  await tx.delete(reservedUtxos).where(eq(reservedUtxos.transactionId, transactionId));
+  await tx.delete(approvals).where(eq(approvals.transactionId, transactionId));
+}
 
 /**
  * Whether the transaction is on chain: true, false, or null when the chain cannot be reached
@@ -157,17 +173,23 @@ async function markConfirmed(tx: Tx, row: TransactionRow): Promise<TransactionRo
     const [current] = await tx.select().from(transactions).where(eq(transactions.id, row.id));
     return current ?? row;
   }
+  await releaseHolds(tx, confirmed.id);
   await effectsOf(row.kind).confirmed?.(tx, confirmed);
   return confirmed;
 }
 
-async function markFailed(tx: Tx, row: TransactionRow, record: string, error: ChainError) {
+export { markConfirmed };
+
+export async function markFailed(tx: Tx, row: TransactionRow, record: string, error: ChainError) {
   const [failed] = await tx
     .update(transactions)
-    .set({ builtRecord: record, status: "failed", error: error.message })
+    .set({ builtRecord: record, status: "failed", error: error.message, errorCode: error.code })
     .where(eq(transactions.id, row.id))
     .returning();
-  if (failed) await effectsOf(failed.kind).failed?.(tx, failed);
+  if (failed) {
+    await releaseHolds(tx, failed.id);
+    await effectsOf(failed.kind).failed?.(tx, failed);
+  }
   return failed ?? row;
 }
 
@@ -260,6 +282,20 @@ export async function refreshTransaction(
     row.submittedAt !== null &&
     Date.now() - row.submittedAt.getTime() > RESUBMIT_AFTER_MS;
   if (!retry && !stale) return row;
+  return resend(db, chain, row, log);
+}
+
+/**
+ * Sends the stored bytes of a complete transaction again, under its row lock, unless someone
+ * moved it meanwhile. For a submit whose outcome was unknown, or a submitted one that went
+ * missing from the mempool.
+ */
+export async function resend(
+  db: Db,
+  chain: Chain,
+  row: TransactionRow,
+  log?: Log,
+): Promise<TransactionRow> {
   const outcome = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select()
@@ -292,7 +328,7 @@ export async function addWitness(
   db: Db,
   chain: Chain,
   input: { transactionId: string; userId: string; witness: string },
-): Promise<UnsignedTransaction> {
+): Promise<TransactionRow> {
   const outcome = await db.transaction(async (tx) => {
     const { transaction: row, member } = await requireTransaction(
       tx,
@@ -308,6 +344,13 @@ export async function addWitness(
     if (!locked) throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such transaction.");
     if (locked.status !== "awaiting_signatures" || !locked.builtRecord) {
       throw apiError(409, "TRANSACTION_CLOSED", "This transaction no longer takes signatures.");
+    }
+    if (locked.validUntil && locked.validUntil.getTime() <= Date.now()) {
+      throw apiError(
+        409,
+        "TRANSACTION_EXPIRED",
+        "The time to sign this transaction is over. Start a new proposal from the same request.",
+      );
     }
     const key = member.signerType === "cardano" ? member.signerKey?.toLowerCase() : undefined;
     if (!key || !locked.requiredSigners.includes(key)) {
@@ -348,20 +391,28 @@ export async function addWitness(
       signature: input.witness,
     });
 
+    const build = locked.build ? { ...(locked.build as BuildInfo), missing: state.missing } : null;
     if (state.missing.length > 0) {
       const [updated] = await tx
         .update(transactions)
-        .set({ builtRecord: state.record })
+        .set({ builtRecord: state.record, ...(build ? { build } : {}) })
         .where(eq(transactions.id, locked.id))
         .returning();
       return { row: updated ?? locked, failure: null } as Outcome;
     }
+    const [complete] = build
+      ? await tx
+          .update(transactions)
+          .set({ build })
+          .where(eq(transactions.id, locked.id))
+          .returning()
+      : [locked];
 
     // Submitted while the row is locked: a second witness or a poll arriving meanwhile waits
     // for the outcome instead of sending the same transaction twice or reading a stale status.
-    return sendStored(tx, chain, locked, state.record, input.userId);
+    return sendStored(tx, chain, complete ?? locked, state.record, input.userId);
   });
   // Thrown after the commit, so the failed state and the witness are stored.
   if (outcome.failure) throw outcome.failure;
-  return transactionView(db, outcome.row);
+  return outcome.row;
 }

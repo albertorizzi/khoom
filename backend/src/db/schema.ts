@@ -36,6 +36,7 @@ export const transactionKind = pgEnum("transaction_kind", [
   "reclaim",
 ]);
 export const transactionStatus = pgEnum("transaction_status", [
+  "awaiting_approvals",
   "awaiting_signatures",
   "submitted",
   "confirmed",
@@ -269,7 +270,8 @@ export const transactions = pgTable(
     status: transactionStatus("status").notNull().default("awaiting_signatures"),
     digest: text("digest"),
     intent: jsonb("intent").notNull(),
-    unsignedCbor: text("unsigned_cbor").notNull(),
+    /** Null for a proposal whose final transaction is not built yet (`awaiting_approvals`). */
+    unsignedCbor: text("unsigned_cbor"),
     /**
      * The built transaction as the builder stores it (JSON of Mesh's `BuiltTx`): the body, what
      * it spends, and the witnesses collected so far. Witnesses are added to it and it is
@@ -278,8 +280,21 @@ export const transactions = pgTable(
     builtRecord: text("built_record"),
     /** Key hashes that must witness the body, fixed when it is built. */
     requiredSigners: jsonb("required_signers").$type<string[]>().notNull().default([]),
-    /** How many members must sign before it is submitted. */
+    /**
+     * For a proposal, the treasury's threshold (M); for a creation, how many keys must sign it.
+     */
     threshold: integer("threshold").notNull().default(1),
+    /**
+     * What the final build fixed, beside the record: fee, the payer's inputs, the validity slot,
+     * the account keys that sign. Null until the proposal is built.
+     */
+    build: jsonb("build"),
+    /** An unbuilt proposal stops being usable then. */
+    proposalExpiresAt: timestamp("proposal_expires_at", { withTimezone: true }),
+    /** The final transaction's validity limit, as encoded in its body. */
+    validUntil: timestamp("valid_until", { withTimezone: true }),
+    /** Why it failed or expired, for the dApp to switch on (`INPUTS_SPENT`, `DISCARDED`…). */
+    errorCode: text("error_code"),
     txHash: text("tx_hash"),
     proposedBy: uuid("proposed_by").references(() => users.id, { onDelete: "set null" }),
     submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
@@ -293,6 +308,13 @@ export const transactions = pgTable(
     index("transactions_account_idx").on(t.accountId, t.status),
     index("transactions_tx_hash_idx").on(t.txHash),
     check("transactions_account_check", sql`${t.kind} = 'claim' OR ${t.accountId} IS NOT NULL`),
+    // An unbuilt proposal has a digest and no body yet; a transaction being signed or sent has
+    // its body. Compared as text: the enum value is added in the same migration.
+    check(
+      "transactions_shape_check",
+      sql`(${t.status}::text <> 'awaiting_approvals' OR (${t.digest} IS NOT NULL AND ${t.unsignedCbor} IS NULL AND ${t.builtRecord} IS NULL))
+        AND (${t.status}::text NOT IN ('awaiting_signatures', 'submitted', 'confirmed') OR ${t.unsignedCbor} IS NOT NULL)`,
+    ),
   ],
 );
 
@@ -313,6 +335,37 @@ export const transactionSignatures = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique("transaction_signatures_signer").on(t.transactionId, t.memberId, t.kind)],
+);
+
+/**
+ * The external approvals of a pending proposal: the working set (`spec/payroll-backend.sql`),
+ * one per signer index and digest. Removed when the proposal ends; the permanent evidence is in
+ * `transaction_signatures`.
+ */
+export const approvals = pgTable(
+  "approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    digest: text("digest").notNull(),
+    /** Index in the treasury's signer list, as in the `Execute` redeemer. */
+    signerIndex: integer("signer_index").notNull(),
+    chain: chain("chain").notNull(),
+    /** 64-byte r‖s, low S, hex: what the redeemer carries. */
+    signature: text("signature").notNull(),
+    memberId: uuid("member_id").references(() => members.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("approvals_digest_signer").on(t.digest, t.signerIndex),
+    index("approvals_transaction_idx").on(t.transactionId),
+  ],
 );
 
 /**

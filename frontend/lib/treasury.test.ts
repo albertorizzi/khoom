@@ -8,6 +8,7 @@ import {
   eligibleSigners,
   fundAssets,
   majority,
+  proposeBlocker,
   thresholdSentence,
 } from "./treasury";
 
@@ -114,5 +115,42 @@ describe("fundAssets", () => {
 
   it("keeps every other asset", () => {
     expect(fundAssets([ada, usdm], script)).toEqual([ada, usdm]);
+  });
+});
+
+describe("proposeBlocker", () => {
+  const account = {
+    status: "active" as const,
+    settings: {
+      threshold: 1,
+      spendRules: [],
+      signers: [
+        { memberId: "a", displayName: "A", chain: "cardano" as const, key: "aa", index: 0 },
+        { memberId: "b", displayName: "B", chain: "ethereum" as const, key: "02bb", index: 1 },
+      ],
+    },
+  };
+
+  it("lets an admin with a Cardano signer key of this treasury propose", () => {
+    expect(
+      proposeBlocker({ isAdmin: true, account, wallets: [{ chain: "cardano", key: "AA" }] }),
+    ).toBeNull();
+  });
+
+  it("explains every other case", () => {
+    expect(
+      proposeBlocker({
+        isAdmin: true,
+        account: { ...account, status: "creating" },
+        wallets: [{ chain: "cardano", key: "aa" }],
+      }),
+    ).toBe("not-active");
+    expect(
+      proposeBlocker({ isAdmin: false, account, wallets: [{ chain: "cardano", key: "aa" }] }),
+    ).toBe("not-admin");
+    // A signer of the treasury, but through Ethereum: it cannot prepare the transaction.
+    expect(
+      proposeBlocker({ isAdmin: true, account, wallets: [{ chain: "ethereum", key: "02bb" }] }),
+    ).toBe("not-cardano-signer");
   });
 });

@@ -22,11 +22,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
-import { ConnectCardanoWallet } from "@/components/treasury/ConnectCardanoWallet";
+import { DeleteDraftDialog } from "@/components/treasury/DeleteDraftDialog";
 import { TreasuryAddress } from "@/components/treasury/TreasuryAddress";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ConnectCardanoWallet } from "@/components/wallets/ConnectSigningWallet";
 import { useAccount } from "@/hooks/api/use-accounts-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useAddWitness, useTransaction } from "@/hooks/api/use-transactions-api";
@@ -108,17 +109,18 @@ export function CreationProgress({
   const txHash = transaction.data?.txHash ?? data.txHash;
   const done = data.status === "active" || status === "confirmed";
   const failed = data.status === "failed" || status === "failed" || status === "expired";
-  // Signed, but Cardano has not taken it yet: the API sends it again on every read, and the
-  // query polls while this holds. Nothing is left to sign.
+  // Signed, but Cardano has not taken it yet: the API sends it again, and the query polls
+  // until the transaction settles. Nothing is left to sign. Read from the phase, never from a
+  // count of witnesses.
   const sending = transaction.data !== undefined && isSending(transaction.data);
 
   const sign = async () => {
-    const body = transaction.data;
+    const body = transaction.data?.unsignedCbor;
     if (!body) return;
     setSignError(null);
     setPhase("signing");
     try {
-      const witness = await signing.signTx(body.unsignedCbor);
+      const witness = await signing.signTx(body);
       setPhase("sending");
       await addWitness.mutateAsync({ witness });
     } catch (e) {
@@ -292,6 +294,19 @@ export function CreationProgress({
                 <span className="sr-only">Reading the transaction…</span>
               </div>
             )}
+
+            {organization.roles.isAdmin &&
+            data.status === "creating" &&
+            !sending &&
+            ((status === "awaiting_signatures" && transaction.data?.collected === 0) ||
+              !transactionId) ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+                <p className="text-xs text-muted-foreground">
+                  Not ready? Keep this draft to sign later, or delete it.
+                </p>
+                <DeleteDraftDialog account={data} disabled={phase !== "idle"} />
+              </div>
+            ) : null}
 
             {txHash ? (
               <div className="flex flex-wrap items-center gap-2 px-3.5 py-3 text-xs">

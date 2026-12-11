@@ -1,7 +1,8 @@
 // Every treasury transaction goes through one pipeline: the backend builds it unsigned and
-// stores it, signers send their witnesses, and the backend submits it at the threshold.
-//   GET  /api/transactions/:id             → UnsignedTransaction
-//   POST /api/transactions/:id/witnesses   AddWitness → UnsignedTransaction
+// stores it, signers send their witnesses, and the backend submits it once complete. Proposals
+// (payments, settings changes) and their routes are in `proposals.ts`; reading a transaction and
+// adding a witness answer `TransactionDetail` there. `UnsignedTransaction` is what creating a
+// treasury returns.
 import { type Static, Type } from "typebox";
 import { Address, CborHex, Hash28, TxHash, Uuid } from "./common.ts";
 
@@ -31,6 +32,8 @@ export const TransactionKind = Type.Union([
 export type TransactionKind = Static<typeof TransactionKind>;
 
 export const TransactionStatus = Type.Union([
+  /** A proposal whose final transaction is not built yet: external approvals are collected. */
+  Type.Literal("awaiting_approvals"),
   Type.Literal("awaiting_signatures"),
   Type.Literal("submitted"),
   Type.Literal("confirmed"),

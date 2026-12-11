@@ -1,31 +1,41 @@
+import type { Participant, UserWallet } from "@khoom/model";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@/network/errors";
-import { awaitsOutcome, isSending, witnessWasKept } from "./transactions";
-
-const tx = (
-  status: "awaiting_signatures" | "submitted" | "confirmed" | "failed",
-  collected = 0,
-) => ({
-  status,
-  collected,
-  threshold: 1,
-});
+import {
+  adaToLovelace,
+  addressesFor,
+  awaitsOutcome,
+  baseUnits,
+  isMine,
+  isSending,
+  lovelaceToAdaInput,
+  missingPayerKeys,
+  names,
+  parseAmount,
+  stateLabel,
+  waitingFor,
+  witnessWasKept,
+} from "./transactions";
 
 describe("awaitsOutcome", () => {
-  it("follows a submitted transaction", () => {
-    expect(awaitsOutcome(tx("submitted", 1))).toBe(true);
+  it("follows everything not settled, approvals and signatures included", () => {
+    expect(awaitsOutcome({ status: "awaiting_approvals" })).toBe(true);
+    expect(awaitsOutcome({ status: "awaiting_signatures" })).toBe(true);
+    expect(awaitsOutcome({ status: "submitted" })).toBe(true);
   });
 
-  it("follows one with every signature whose submit has not gone through yet", () => {
-    expect(isSending(tx("awaiting_signatures", 1))).toBe(true);
-    expect(awaitsOutcome(tx("awaiting_signatures", 1))).toBe(true);
-  });
-
-  it("leaves alone one still waiting for signatures, and one that is settled", () => {
-    expect(awaitsOutcome(tx("awaiting_signatures", 0))).toBe(false);
-    expect(awaitsOutcome(tx("confirmed", 1))).toBe(false);
-    expect(awaitsOutcome(tx("failed", 1))).toBe(false);
+  it("leaves settled ones alone", () => {
+    expect(awaitsOutcome({ status: "confirmed" })).toBe(false);
+    expect(awaitsOutcome({ status: "failed" })).toBe(false);
+    expect(awaitsOutcome({ status: "expired" })).toBe(false);
     expect(awaitsOutcome(undefined)).toBe(false);
+  });
+});
+
+describe("isSending", () => {
+  it("reads the phase, never a count of signatures", () => {
+    expect(isSending({ phase: "sending" })).toBe(true);
+    expect(isSending({ phase: "cardano_signatures" })).toBe(false);
   });
 });
 
@@ -42,5 +52,146 @@ describe("witnessWasKept", () => {
     expect(witnessWasKept(new ApiRequestError(409, "TX_REJECTED", "refused"))).toBe(false);
     expect(witnessWasKept(new ApiRequestError(403, "WITNESS_NOT_A_SIGNER", "no"))).toBe(false);
     expect(witnessWasKept(new Error("wallet closed"))).toBe(false);
+  });
+});
+
+describe("adaToLovelace", () => {
+  it("moves digits instead of multiplying a float", () => {
+    expect(adaToLovelace("12.5")).toBe("12500000");
+    expect(adaToLovelace("0.1")).toBe("100000");
+    expect(adaToLovelace("0.000001")).toBe("1");
+    expect(adaToLovelace("120")).toBe("120000000");
+    expect(adaToLovelace(" 3,25 ")).toBe("3250000");
+    expect(adaToLovelace(".5")).toBe("500000");
+    // Past what a double holds exactly.
+    expect(adaToLovelace("45000000000.123456")).toBe("45000000000123456");
+  });
+
+  it("refuses what is not a positive amount with at most six decimals", () => {
+    expect(adaToLovelace("")).toBeNull();
+    expect(adaToLovelace(".")).toBeNull();
+    expect(adaToLovelace("0")).toBeNull();
+    expect(adaToLovelace("0.0000001")).toBeNull();
+    expect(adaToLovelace("-1")).toBeNull();
+    expect(adaToLovelace("1e6")).toBeNull();
+    expect(adaToLovelace("1.2.3")).toBeNull();
+  });
+
+  it("round-trips with the text a field shows", () => {
+    expect(lovelaceToAdaInput("12500000")).toBe("12.5");
+    expect(lovelaceToAdaInput("1")).toBe("0.000001");
+    expect(lovelaceToAdaInput("120000000")).toBe("120");
+  });
+});
+
+describe("baseUnits", () => {
+  it("takes whole positive numbers only", () => {
+    expect(baseUnits("42")).toBe("42");
+    expect(baseUnits("007")).toBe("7");
+    expect(baseUnits("1.5")).toBeNull();
+    expect(baseUnits("0")).toBeNull();
+    expect(parseAmount("lovelace", "1")).toBe("1000000");
+    expect(parseAmount(`${"ab".repeat(28)}74`, "1")).toBe("1");
+  });
+});
+
+const participant = (over: Partial<Participant>): Participant => ({
+  memberId: "m",
+  displayName: "Alice",
+  chain: "cardano",
+  key: "aa",
+  index: 0,
+  isProposer: false,
+  state: "waiting_transaction",
+  ...over,
+});
+
+const wallet = (chain: UserWallet["chain"], key: string, address: string): UserWallet => ({
+  chain,
+  key,
+  address,
+  createdAt: "2026-12-01T00:00:00.000Z",
+});
+
+describe("who is who", () => {
+  it("matches a signer by chain and key, whatever the case of the session's key", () => {
+    const wallets = [wallet("ethereum", "02AB", "0xabc")];
+    expect(isMine(participant({ chain: "ethereum", key: "02ab" }), wallets)).toBe(true);
+    expect(isMine(participant({ chain: "bitcoin", key: "02ab" }), wallets)).toBe(false);
+  });
+
+  it("lists the addresses holding the required keys", () => {
+    const wallets = [
+      wallet("cardano", "aa", "addr_test1a"),
+      wallet("cardano", "bb", "addr_test1b"),
+    ];
+    expect(addressesFor(wallets, "cardano", ["bb"])).toEqual(["addr_test1b"]);
+    expect(addressesFor(wallets, "ethereum", ["bb"])).toEqual([]);
+  });
+
+  it("joins names", () => {
+    expect(names(["Bob"])).toBe("Bob");
+    expect(names(["Bob", "Carol", "Dan"])).toBe("Bob, Carol and Dan");
+  });
+});
+
+describe("waitingFor", () => {
+  it("names the external signers still to approve", () => {
+    expect(
+      waitingFor({
+        phase: "external_approvals",
+        participants: [
+          participant({ isProposer: true }),
+          participant({ displayName: "Bob", chain: "ethereum", state: "waiting_approval" }),
+        ],
+      }),
+    ).toBe("Waiting for Bob's Ethereum approval.");
+  });
+
+  it("names the proposer once every approval is in", () => {
+    expect(
+      waitingFor({ phase: "ready_to_build", participants: [participant({ isProposer: true })] }),
+    ).toContain("Waiting for Alice to prepare");
+  });
+
+  it("names the Cardano signers still to sign", () => {
+    expect(
+      waitingFor({
+        phase: "cardano_signatures",
+        participants: [
+          participant({ state: "signed" }),
+          participant({ displayName: "Carol", state: "waiting_signature" }),
+        ],
+      }),
+    ).toBe("Waiting for Carol to sign the transaction.");
+  });
+});
+
+describe("progress", () => {
+  it("separates a fee-input key from the treasury's signers", () => {
+    const built = {
+      cbor: "00",
+      txHash: "0".repeat(64),
+      fee: "200000",
+      validUntil: null,
+      requiredKeys: [],
+      missingKeys: [
+        { keyHash: "a".repeat(56), roles: ["account"] },
+        { keyHash: "b".repeat(56), roles: ["payer"] },
+      ],
+      canSubmit: false,
+    };
+    const participants = [participant({ key: "a".repeat(56) })];
+    expect(missingPayerKeys({ built, participants }).map((one) => one.keyHash)).toEqual([
+      "b".repeat(56),
+    ]);
+    expect(missingPayerKeys({ built: null, participants })).toEqual([]);
+  });
+
+  it("names a withdrawn proposal", () => {
+    expect(stateLabel({ phase: "expired", error: { code: "DISCARDED", message: "" } })).toBe(
+      "Withdrawn",
+    );
+    expect(stateLabel({ phase: "expired", error: null })).toBe("Expired");
   });
 });

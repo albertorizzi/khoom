@@ -5,13 +5,16 @@
 // signed-in user who reloads a private page is never bounced to the login screen.
 //
 // While the answer is on its way the page shows a skeleton, not a redirect: a redirect would
-// lose the page the user asked for.
+// lose the page the user asked for. A signed-out visitor sent to the login page takes that page
+// along (`?next=`), and the login page sends a signed-in user back to it.
 
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
+import { SessionWalletNotice } from "@/components/auth/SessionWalletNotice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { errorMessage } from "@/lib/errors";
+import { loginHref, returnPathFrom } from "@/lib/return-to";
 
 function Loading() {
   return (
@@ -39,8 +42,12 @@ export function SessionGate({
 
   useEffect(() => {
     if (isPending || isError || allowed) return;
-    router.replace(redirectTo);
-  }, [allowed, isError, isPending, redirectTo, router]);
+    const { pathname, search, hash } = window.location;
+    if (needs === "in" && redirectTo === "/login")
+      router.replace(loginHref(`${pathname}${search}${hash}`));
+    else if (needs === "out") router.replace(returnPathFrom(search) ?? redirectTo);
+    else router.replace(redirectTo);
+  }, [allowed, isError, isPending, needs, redirectTo, router]);
 
   // The API could not be reached: say so, rather than treating it as "signed out".
   if (isError) {
@@ -53,5 +60,10 @@ export function SessionGate({
     );
   }
   if (isPending || !allowed) return <Loading />;
-  return children;
+  return (
+    <>
+      {needs === "in" && session ? <SessionWalletNotice session={session} /> : null}
+      {children}
+    </>
+  );
 }

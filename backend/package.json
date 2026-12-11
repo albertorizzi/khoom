@@ -10,7 +10,7 @@
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "test:devnet": "vitest run test/devnet.integration.test.ts",
-    "smoke:preprod": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/smoke-preprod.ts",
+    "smoke:preprod": "tsx --env-file-if-exists=../.env --env-file-if-exists=../off-chain/.env.local --env-file-if-exists=.env scripts/smoke-preprod.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "lint": "biome check ."

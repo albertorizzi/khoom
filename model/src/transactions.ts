@@ -1,51 +1,61 @@
-// Treasury transactions waiting for signatures. The backend stores the
-// unsigned body and every witness collected so far; once the threshold is
-// met, anyone can assemble and submit.
-//   GET  /api/organizations/:id/transactions   → PendingTransaction[]
-//   POST /api/organizations/:id/transactions   CreatePendingTransaction → PendingTransaction
-//   POST /api/transactions/:id/signatures      AddSignature → PendingTransaction
+// Every treasury transaction goes through one pipeline: the backend builds it unsigned and
+// stores it, signers send their witnesses, and the backend submits it at the threshold.
+//   GET  /api/transactions/:id             → UnsignedTransaction
+//   POST /api/transactions/:id/witnesses   AddWitness → UnsignedTransaction
 import { type Static, Type } from "typebox";
-import { CborHex, Hash28, IsoDateTime, TxHash, Uuid } from "./common.ts";
+import { Address, CborHex, Hash28, TxHash, Uuid } from "./common.ts";
 
-export const PendingTransactionStatus = Type.Union([
-  Type.Literal("collecting"),
-  Type.Literal("ready"),
+/**
+ * The wallet's side of every build request, read through CIP-30: the dApp sends it, the
+ * backend builds against it. The same shape for every transaction.
+ */
+export const WalletContext = Type.Object({
+  changeAddress: Address,
+  /** The wallet's UTxOs, CBOR hex. */
+  utxos: Type.Array(CborHex),
+  /** UTxOs the wallet offers as collateral, CBOR hex. */
+  collateral: Type.Array(CborHex),
+});
+export type WalletContext = Static<typeof WalletContext>;
+
+export const TransactionKind = Type.Union([
+  Type.Literal("account_create"),
+  Type.Literal("spend"),
+  Type.Literal("settings_change"),
+  Type.Literal("payroll_funding"),
+  Type.Literal("reward_funding"),
+  Type.Literal("swap"),
+  Type.Literal("claim"),
+  Type.Literal("reclaim"),
+]);
+export type TransactionKind = Static<typeof TransactionKind>;
+
+export const TransactionStatus = Type.Union([
+  Type.Literal("awaiting_signatures"),
   Type.Literal("submitted"),
   Type.Literal("confirmed"),
+  Type.Literal("failed"),
   Type.Literal("expired"),
 ]);
-export type PendingTransactionStatus = Static<typeof PendingTransactionStatus>;
+export type TransactionStatus = Static<typeof TransactionStatus>;
 
-export const Signature = Type.Object({
-  signerKeyHash: Hash28,
-  /** The vkey witness, CBOR hex. */
-  witness: CborHex,
-  signedAt: IsoDateTime,
-});
-export type Signature = Static<typeof Signature>;
-
-export const PendingTransaction = Type.Object({
+export const UnsignedTransaction = Type.Object({
   id: Uuid,
-  organizationId: Uuid,
-  description: Type.String(),
-  /** Unsigned transaction, CBOR hex. */
-  txCbor: CborHex,
-  txHash: TxHash,
-  requiredSigners: Type.Array(Hash28),
+  kind: TransactionKind,
+  status: TransactionStatus,
+  txHash: Type.Union([TxHash, Type.Null()]),
+  /** The body every signer signs, CBOR hex. */
+  unsignedCbor: CborHex,
+  /** Key hashes expected to witness the body. */
+  requiredCardanoSigners: Type.Array(Hash28),
   threshold: Type.Integer({ minimum: 1 }),
-  signatures: Type.Array(Signature),
-  status: PendingTransactionStatus,
-  createdAt: IsoDateTime,
+  /** Witnesses collected so far. */
+  collected: Type.Integer({ minimum: 0 }),
 });
-export type PendingTransaction = Static<typeof PendingTransaction>;
+export type UnsignedTransaction = Static<typeof UnsignedTransaction>;
 
-export const CreatePendingTransaction = Type.Object({
-  description: Type.String(),
-  txCbor: CborHex,
-});
-export type CreatePendingTransaction = Static<typeof CreatePendingTransaction>;
-
-export const AddSignature = Type.Object({
+/** A signer's vkey witness set, CBOR hex, as `signTx(cbor, true)` returns it. */
+export const AddWitness = Type.Object({
   witness: CborHex,
 });
-export type AddSignature = Static<typeof AddSignature>;
+export type AddWitness = Static<typeof AddWitness>;

@@ -9,6 +9,8 @@
 // `backend/src/routes/organizations.ts`), restated here as a disabled control or a sentence
 // rather than discovered as a 400.
 //
+//   · An admin is always a signer, so Signer is on and fixed while Admin is on
+//     (`ADMIN_MUST_SIGN`).
 //   · Ethereum and Bitcoin invitations can be admins or signers: payroll pays on Cardano
 //     (`EMPLOYEE_NEEDS_CARDANO`).
 //   · A salary belongs to an employee, is required for one and refused for anyone else
@@ -105,10 +107,12 @@ export function InviteMemberDialog({
   const employeePossible = chain === "cardano";
   const employee = isEmployee && employeePossible;
   const quantity = employee ? toQuantity(salary, SALARY_ASSET.decimals) : null;
+  // An admin is always a signer: Signer is fixed on while Admin is on.
+  const signer = isAdmin || isSigner;
   const ready =
     address.trim().length > 0 &&
     displayName.trim().length > 0 &&
-    (isAdmin || isSigner || employee) &&
+    (signer || employee) &&
     (!employee || quantity !== null);
 
   /** A dialog that closes and reopens starts clean, the link included. */
@@ -131,7 +135,7 @@ export function InviteMemberDialog({
     const body: CreateInvitation = {
       chain: toApiChain(toWalletChain(chain)),
       address: address.trim(),
-      roles: { isAdmin, isSigner, isEmployee: employee },
+      roles: { isAdmin, isSigner: signer, isEmployee: employee },
       displayName: displayName.trim(),
       ...(employee && quantity ? { salary: { unit: SALARY_ASSET.unit, quantity } } : {}),
     };
@@ -261,23 +265,23 @@ export function InviteMemberDialog({
                     <FieldLabel htmlFor={adminId}>Admin</FieldLabel>
                     <FieldDescription>Manages the team and prepares payments.</FieldDescription>
                   </FieldContent>
-                  <Switch
-                    id={adminId}
-                    checked={isAdmin}
-                    onCheckedChange={(checked) => {
-                      setIsAdmin(checked);
-                      if (checked) setIsSigner(true);
-                    }}
-                  />
+                  <Switch id={adminId} checked={isAdmin} onCheckedChange={setIsAdmin} />
                 </Field>
-                <Field orientation="horizontal" className="py-3">
+                <Field orientation="horizontal" className="py-3" data-disabled={isAdmin}>
                   <FieldContent>
                     <FieldLabel htmlFor={signerId}>Signer</FieldLabel>
                     <FieldDescription>
-                      Approves treasury operations with this wallet.
+                      {isAdmin
+                        ? "Admins always sign: every admin holds a key in the treasury's M-of-N."
+                        : "Approves treasury operations with this wallet."}
                     </FieldDescription>
                   </FieldContent>
-                  <Switch id={signerId} checked={isSigner} onCheckedChange={setIsSigner} />
+                  <Switch
+                    id={signerId}
+                    checked={signer}
+                    disabled={isAdmin}
+                    onCheckedChange={setIsSigner}
+                  />
                 </Field>
                 <Field orientation="horizontal" className="py-3" data-disabled={!employeePossible}>
                   <FieldContent>

@@ -73,6 +73,12 @@ export type ConnectedWallet = {
   signMessage(message: string): Promise<SignedProof>;
   /** Cardano only: partial signing, returns a witness set (hex). */
   signTx?(txCbor: string): Promise<string>;
+  /** Cardano only: the wallet's UTxOs exactly as CIP-30 `getUtxos()` returns them (CBOR hex). */
+  getUtxos?(): Promise<string[]>;
+  /** Cardano only: the UTxOs set aside as collateral (CBOR hex); empty when none is set. */
+  getCollateral?(): Promise<string[]>;
+  /** Cardano only: the wallet's change address, bech32. */
+  getChangeAddress?(): Promise<string>;
   /** What the wallet holds, when it can say. The dApp shows it; nothing depends on it. */
   balance?(): Promise<WalletBalance>;
 };

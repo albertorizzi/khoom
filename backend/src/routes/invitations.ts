@@ -130,10 +130,13 @@ export const invitationRoutes: FastifyPluginAsyncTypebox<{ domain: string }> = a
       if (invitation.status !== "pending") throw CLOSED();
       const wallet = await inviteeWallet(db, userId, invitation);
 
-      // A signer proves the key by signing the invitation's text with it.
+      // A signer proves the key by signing the invitation's text with it. An admin is always a
+      // signer, so a stored admin invitation without the signer flag (from before that rule)
+      // asks for the signature too.
+      const signs = invitation.isSigner || invitation.isAdmin;
       let signerKey: string | null = null;
       const { proof } = request.body;
-      if (invitation.isSigner) {
+      if (signs) {
         if (!proof) {
           throw apiError(
             400,
@@ -174,7 +177,7 @@ export const invitationRoutes: FastifyPluginAsyncTypebox<{ domain: string }> = a
             status: "accepted",
             decidedBy: userId,
             decidedAt: new Date(),
-            acceptanceSignature: invitation.isSigner ? proof : null,
+            acceptanceSignature: signs ? proof : null,
           })
           .where(and(eq(invitations.id, invitation.id), eq(invitations.status, "pending")))
           .returning();
@@ -198,7 +201,7 @@ export const invitationRoutes: FastifyPluginAsyncTypebox<{ domain: string }> = a
 
         const roles = {
           ...(invitation.isAdmin && { isAdmin: true }),
-          ...(invitation.isSigner && { isSigner: true, signerType: invitation.chain, signerKey }),
+          ...(signs && { isSigner: true, signerType: invitation.chain, signerKey }),
           ...(invitation.isEmployee && {
             isEmployee: true,
             payoutAddress: invitation.address,
@@ -214,7 +217,7 @@ export const invitationRoutes: FastifyPluginAsyncTypebox<{ domain: string }> = a
           );
         // Already in the organization (its admin, say): the invitation adds roles to them.
         if (existing) {
-          if (invitation.isSigner && existing.isSigner && existing.signerKey !== signerKey) {
+          if (signs && existing.isSigner && existing.signerKey !== signerKey) {
             throw apiError(
               409,
               "ALREADY_SIGNER",

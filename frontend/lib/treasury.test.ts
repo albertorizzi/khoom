@@ -4,6 +4,7 @@ import {
   assetAmount,
   assetLabel,
   createBlocker,
+  creationHref,
   eligibleSigners,
   majority,
   thresholdSentence,
@@ -77,5 +78,21 @@ describe("assets", () => {
     expect(assetLabel(`${"ab".repeat(28)}${Buffer.from("USDM").toString("hex")}`)).toBe("USDM");
     expect(assetLabel(`${"ab".repeat(28)}00ff`)).toBe("abababab…abab");
     expect(assetAmount({ unit: "lovelace", quantity: "12500000" })).toMatch(/12[.,]50 ADA/);
+  });
+});
+
+describe("creationHref", () => {
+  const account = { id: "a1", organizationId: "o1" };
+
+  it("follows the creation transaction the server names", () => {
+    expect(creationHref({ ...account, creationTransactionId: "t1" })).toBe(
+      "/o/o1/treasury/new?account=a1&tx=t1",
+    );
+  });
+
+  it("still opens the progress page before a transaction exists", () => {
+    expect(creationHref({ ...account, creationTransactionId: null })).toBe(
+      "/o/o1/treasury/new?account=a1",
+    );
   });
 });

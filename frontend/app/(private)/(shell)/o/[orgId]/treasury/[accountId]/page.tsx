@@ -28,7 +28,7 @@ import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/u
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccount } from "@/hooks/api/use-accounts-api";
 import { errorMessage } from "@/lib/errors";
-import { thresholdSentence } from "@/lib/treasury";
+import { creationHref, thresholdSentence } from "@/lib/treasury";
 
 export default function TreasuryDetailPage() {
   // The id comes from the URL, which has no value while the static shell prerenders.
@@ -110,7 +110,7 @@ function Detail() {
         {account.status === "creating" ? (
           <Section>
             <SectionPanel>
-              <SectionRow href={`/o/${organization.id}/treasury/new?account=${account.id}`}>
+              <SectionRow href={creationHref(account)}>
                 <Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
                 <span className="flex-1 text-sm">
                   Still being created. Follow the creation transaction, or sign it if nobody has.
@@ -122,8 +122,8 @@ function Detail() {
           <Section>
             <SectionPanel>
               <p className="px-3.5 py-3 text-sm text-pretty text-muted-foreground">
-                This treasury was never created on chain: its creation transaction failed or
-                expired. Nothing was ever paid into it.
+                This treasury was not created: its creation transaction could not be submitted.
+                Start again from the Treasury page.
               </p>
             </SectionPanel>
           </Section>

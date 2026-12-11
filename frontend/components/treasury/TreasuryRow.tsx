@@ -10,7 +10,7 @@ import { SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { shortAddress } from "@/lib/format";
-import { ada, assetAmount } from "@/lib/treasury";
+import { ada, assetAmount, creationHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { StatusBadge, ThresholdBadge } from "./TreasuryBadges";
 
@@ -18,7 +18,7 @@ export function TreasuryRow({ account }: { account: TreasuryAccount }) {
   const active = account.status === "active";
   const href =
     account.status === "creating"
-      ? `/o/${account.organizationId}/treasury/new?account=${account.id}`
+      ? creationHref(account)
       : `/o/${account.organizationId}/treasury/${account.id}`;
 
   return (

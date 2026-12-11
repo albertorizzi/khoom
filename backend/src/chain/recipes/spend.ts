@@ -5,17 +5,16 @@
 // (`checkFinalBody`) before anything is stored.
 import type { WalletContext } from "@khoom/model";
 import {
-  type AccountSettings,
   checkFinalBody,
   type FinalBody,
   FinalBodyError,
   loadOutputs,
   refKey,
-  ruleScript,
   type SmartAccountScript,
   smartAccountExecute,
   smartAccountScript,
   smartAccountUpdateSettings,
+  spendRuleViolations,
   type Witness,
 } from "@khoom/off-chain";
 import { type TxPart, toMeshUtxo, type UTxO, validity } from "@meshsdk/core";
@@ -23,7 +22,7 @@ import { toAccountSettings } from "../../accounts/settings.ts";
 import type { AccountRow } from "../../accounts/views.ts";
 import { apiError } from "../../errors.ts";
 import type { ProposalIntent } from "../../transactions/intents.ts";
-import { ruleScriptsOf } from "../../transactions/proposals.ts";
+import { spendRuleRefusal, spendRulesOf } from "../../transactions/proposals.ts";
 import { type BuiltTransaction, build } from "../builder.ts";
 import { chainGuard } from "../errors.ts";
 import type { Chain } from "../provider.ts";
@@ -54,12 +53,6 @@ export function walletUtxos(cbors: readonly string[]): UTxO[] {
       throw apiError(400, "INVALID_WALLET", "The wallet sent a UTxO that cannot be read.");
     }
   });
-}
-
-/** The time from which a treasury with an `unlock_after` rule may spend, if it has one. */
-function unlockTime(settings: AccountSettings, unlockHash: string): bigint | null {
-  const rule = settings.spendRules.find((r) => r.script.toLowerCase() === unlockHash);
-  return rule && typeof rule.config === "bigint" ? rule.config : null;
 }
 
 export type ProposalBuild = BuiltTransaction & { body: FinalBody; accountKeys: string[] };
@@ -104,17 +97,15 @@ export async function buildProposal(
   let rules: SmartAccountScript[] = [];
   let from: number | undefined;
   if (intent.kind === "spend") {
-    rules = ruleScriptsOf(intent.settingsSnapshot, chain.networkId);
-    const time = unlockTime(settings, ruleScript("unlock_after", chain.networkId).hash);
-    if (time !== null) {
-      if (time > BigInt(now)) {
-        throw apiError(
-          422,
-          "UNSUPPORTED_SPEND_RULE",
-          `This treasury's funds are locked until ${new Date(Number(time)).toISOString()}.`,
-        );
-      }
-      from = Number(time);
+    const known = spendRulesOf(intent.settingsSnapshot, chain.networkId);
+    rules = known.map((r) => r.script);
+    // `unlock_after` reads the lower bound of the validity range: it must be set, and not
+    // before the unlock time. The proposal was refused while the funds were locked.
+    for (const rule of known) {
+      if (rule.name !== "unlock_after") continue;
+      const [locked] = spendRuleViolations([rule], { now: BigInt(now), outflow: {} });
+      if (locked) throw spendRuleRefusal(locked);
+      from = Math.max(from ?? 0, Number(rule.time));
     }
     parts = smartAccountExecute({
       script,

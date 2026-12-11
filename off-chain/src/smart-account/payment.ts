@@ -312,7 +312,8 @@ export function assertConserved(inputs: readonly UTxO[], outputs: readonly TxOut
   }
 }
 
-const formatAda = (lovelace: bigint) => {
+/** Lovelace as ADA, without trailing zeros: 1500000 → "1.5". */
+export const formatAda = (lovelace: bigint) => {
   const whole = lovelace / 1_000_000n;
   const frac = (lovelace % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : whole.toString();

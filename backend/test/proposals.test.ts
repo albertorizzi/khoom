@@ -17,8 +17,11 @@ import {
   accountSettingsData,
   cardanoTestWallet,
   ethereumWalletSign,
+  ruleScript,
   SETTINGS_TOKEN_NAME,
   serialiseHex,
+  spendLimitConfig,
+  unlockAfterConfig,
 } from "@khoom/off-chain";
 import { pubKeyAddress, serializeAddressObj, type UTxO } from "@meshsdk/core";
 import { deserializeTx } from "@meshsdk/core-cst";
@@ -27,6 +30,7 @@ import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   orderSigners,
+  type StoredRule,
   type StoredSettings,
   type StoredSigner,
   toAccountSettings,
@@ -209,6 +213,7 @@ async function treasury(
     status = "active" as "active" | "creating",
     settingsLovelace = 5n * ADA,
     funds = [20n * ADA, 10n * ADA],
+    spendRules = [] as StoredRule[],
   } = {},
 ) {
   s.seeds += 1;
@@ -217,7 +222,7 @@ async function treasury(
   const ordered: StoredSigner[] = orderSigners(
     signers.map((w) => ({ memberId: s.ids[w], chain: s.chainOf[w], key: s.keys[w] })),
   );
-  const stored: StoredSettings = { signers: ordered, threshold, spendRules: [] };
+  const stored: StoredSettings = { signers: ordered, threshold, spendRules };
   const [row] = await s.db
     .insert(accounts)
     .values({
@@ -829,6 +834,84 @@ describe("preparing the final transaction", SLOW, () => {
     expect(read.error?.code).toBe("INPUTS_SPENT");
     expect(read.built).toBeNull();
     expect(await reservationsOf(s, detail.id)).toEqual([]);
+  });
+});
+
+describe("spend rules", SLOW, () => {
+  const unlockAfter = (time: number): StoredRule => ({
+    script: ruleScript("unlock_after", 0).hash,
+    config: serialiseHex(unlockAfterConfig(BigInt(time))),
+  });
+  const spendLimit = (lovelace: bigint): StoredRule => ({
+    script: ruleScript("spend_limit", 0).hash,
+    config: serialiseHex(spendLimitConfig({ lovelace })),
+  });
+  const codeOf = async (s: Setup, t: Treasury, quantity: bigint) => {
+    const res = await preview(s, t, s.cookies.alice, { kind: "spend", request: payment(quantity) });
+    expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBeLessThan(500);
+    return res.json().code as string;
+  };
+  /** Proposes, has Eve approve, and builds the final transaction as Alice. */
+  const proposeAndBuild = async (s: Setup, t: Treasury, quantity: bigint) => {
+    const { detail } = await proposeSpend(s, t, quantity, ["alice", "eve"]);
+    const message = detail.approvalMessage as string;
+    const ok = await approve(s, detail.id, s.cookies.eve, ethereumWalletSign(EVE_KEY, message));
+    expect(ok.statusCode, ok.body).toBe(200);
+    const res = await buildAs(s, detail.id);
+    expect(res.statusCode, res.body).toBe(200);
+    const view = (res.json() as TransactionDetail).built as NonNullable<TransactionDetail["built"]>;
+    return deserializeTx(view.cbor).body();
+  };
+  /** The reward addresses the body withdraws from (bech32 keys). */
+  const withdrawalsOf = (body: Awaited<ReturnType<typeof proposeAndBuild>>) =>
+    [...(body.withdrawals()?.keys() ?? [])].map(String);
+
+  it("refuses a payment while the funds are locked", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { spendRules: [unlockAfter(Date.now() + 86_400_000)] });
+    expect(await codeOf(s, t, 5n * ADA)).toBe("FUNDS_LOCKED");
+  });
+
+  it("builds a payment once unlocked, valid only from the unlock time", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const unlock = Date.now() - 60_000;
+    const t = await treasury(s, { spendRules: [unlockAfter(unlock)] });
+    const body = await proposeAndBuild(s, t, 5n * ADA);
+    expect(body.validityStartInterval()).toBeDefined();
+    expect(withdrawalsOf(body)).toContain(ruleScript("unlock_after", 0).rewardAddress);
+  });
+
+  it("refuses a payment over the limit, and builds one within it", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { spendRules: [spendLimit(10n * ADA)] });
+    expect(await codeOf(s, t, 15n * ADA)).toBe("SPEND_LIMIT_EXCEEDED");
+    const body = await proposeAndBuild(s, t, 10n * ADA);
+    expect(withdrawalsOf(body)).toContain(ruleScript("spend_limit", 0).rewardAddress);
+  });
+
+  it("refuses a payment when a rule is not registered on the network", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    s.chain.unregistered.add(ruleScript("spend_limit", 0).rewardAddress);
+    const t = await treasury(s, { spendRules: [spendLimit(10n * ADA)] });
+    expect(await codeOf(s, t, 5n * ADA)).toBe("SPEND_RULE_NOT_REGISTERED");
+  });
+
+  it("refuses a rule it cannot run, and a configuration its rule cannot read", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const unknown = await treasury(s, {
+      spendRules: [{ script: "a1".repeat(28), config: serialiseHex(unlockAfterConfig(0n)) }],
+    });
+    expect(await codeOf(s, unknown, 5n * ADA)).toBe("UNSUPPORTED_SPEND_RULE");
+    const garbled = await treasury(s, {
+      spendRules: [{ script: ruleScript("unlock_after", 0).hash, config: "4100" }],
+    });
+    expect(await codeOf(s, garbled, 5n * ADA)).toBe("UNSUPPORTED_SPEND_RULE");
   });
 });
 

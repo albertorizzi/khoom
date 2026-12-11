@@ -48,6 +48,12 @@ export type Chain = {
   txStatus(txHash: string): Promise<TxStatus>;
   /** The slot of the chain's latest block. Throws CHAIN_UNAVAILABLE on an outage. */
   tipSlot(): Promise<number>;
+  /**
+   * Whether a stake credential is registered, by its reward address: a withdrawal from an
+   * unregistered one is refused by the ledger. Null when the provider does not say (Yaci Store
+   * serves accounts without their registration state). Throws CHAIN_UNAVAILABLE on an outage.
+   */
+  stakeRegistered(rewardAddress: string): Promise<boolean | null>;
 };
 
 export type TxStatus = "absent" | "valid" | "invalid" | "included";
@@ -81,6 +87,18 @@ export function providerConfigOf(env: ChainEnv): ProviderConfig | null {
 export function isNotFound(error: unknown): boolean {
   const text = typeof error === "string" ? error : JSON.stringify(error ?? null);
   return /"status":\s*404|not found/i.test(text) || text === "{}";
+}
+
+/**
+ * Whether an indexer's account record says the stake credential is registered, or null when it
+ * does not say. Blockfrost (Demeter) answers `registered`; its `active` means delegated to a
+ * pool, so a registered credential that delegates nowhere is `active: false`: only `active: true`
+ * proves a registration. An address never registered is a 404, handled by the caller.
+ */
+export function registrationOf(info: unknown): boolean | null {
+  const record = (info ?? {}) as { registered?: unknown; active?: unknown };
+  if (typeof record.registered === "boolean") return record.registered;
+  return record.active === true ? true : null;
 }
 
 /** Creates the chain. Throws CHAIN_NOT_CONFIGURED when there is no provider key or indexer. */
@@ -145,6 +163,14 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
         if (!Number.isFinite(slot)) throw new Error("no slot in the latest block");
         return slot;
       } catch (error) {
+        throw unavailable(error);
+      }
+    },
+    async stakeRegistered(rewardAddress) {
+      try {
+        return registrationOf(await provider.get(`accounts/${rewardAddress}`));
+      } catch (error) {
+        if (isNotFound(error)) return false;
         throw unavailable(error);
       }
     },

@@ -86,6 +86,11 @@ export async function transactionDetail(
   const witnessed = new Set(
     signatures.filter((s) => s.kind === "cardano_witness").map((s) => s.memberId),
   );
+  // External approvals on record: the working set (`approvals`) is released once a transaction
+  // ends, these stay.
+  const approvedBy = new Set(
+    signatures.filter((s) => s.kind === "external").map((s) => s.memberId),
+  );
   const build = (row.build ?? null) as BuildInfo | null;
   const accountSettings = account ? (account.settings as StoredSettings) : null;
 
@@ -147,7 +152,7 @@ export async function transactionDetail(
       const s = stored.signers[index]!;
       const state: Participant["state"] =
         s.chain !== "cardano"
-          ? approved.has(index)
+          ? approved.has(index) || approvedBy.has(s.memberId)
             ? "approved"
             : "waiting_approval"
           : signed(s.memberId)

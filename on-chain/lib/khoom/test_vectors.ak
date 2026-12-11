@@ -50,6 +50,9 @@ pub const pool: ByteArray =
 
 pub const deadline: Int = 1900000000000
 
+/// Redeemer of the certificate that registers the account's stake credential
+pub const register_stake_redeemer_cbor: ByteArray = #"d87c9f8000ff"
+
 pub const spend_sig_bitcoin: ByteArray =
   #"6a5d6859ad2ea32049b0ca5bd894cc6f5af331ef572237847ab6138ffdcb972d5388afb8d4356fd57d1a9d93057960405014bb62cc12d69c42d08bfd99a356a9"
 

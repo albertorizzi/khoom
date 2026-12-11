@@ -916,6 +916,23 @@ test unregister_needs_threshold() fail {
   )
 }
 
+/// The redeemer the off-chain builders put on the registration certificate
+/// decodes as `Publish` with no witnesses, and the handler accepts it.
+test register_stake_redeemer_matches_off_chain() {
+  expect Some(data) = cbor.deserialise(v.register_stake_redeemer_cbor)
+  expect redeemer: types.AccountRedeemer = data
+  and {
+    redeemer == Publish { witnesses: [], deadline: 0 },
+    sa_publish(
+      members(),
+      3,
+      redeemer,
+      RegisterCredential { credential: Script(v.account), deposit: Never },
+      placeholder,
+    ),
+  }
+}
+
 test anyone_can_register_the_stake_credential() {
   sa_publish(
     members(),

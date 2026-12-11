@@ -325,7 +325,8 @@ Script sizes: smart account about 6.0 KB, `unlock_after` 1.2 KB,
 - Aiken: [`smart_account.test.ak`](../on-chain/validators/smart_account/smart_account.test.ak),
   with real signatures from [`off-chain/src/vectors.ts`](../off-chain/src/vectors.ts)
   (generated into `lib/khoom/test_vectors.ak`, checked for staleness).
-  Covers on-chain/off-chain encoding agreement, every signer type,
+  Covers on-chain/off-chain encoding agreement (intents, approved outputs,
+  the stake registration redeemer), every signer type,
   threshold, settings rules, replay, tampered outputs and datums, the spend
   handler, compound and publish; account creation (once, one NFT, a
   Cardano member signs, valid settings, right address, no burn); settings

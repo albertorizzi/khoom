@@ -1,17 +1,25 @@
 # Builds the deployment images (backend/Dockerfile, frontend/Dockerfile) so a
 # change that breaks them shows up in the pull request, not in the deployment.
 # Nothing is pushed: the server builds its own images from main.
+#
+# The CI workflow already builds the code itself (`just build`, `next build`).
+# What only this one checks is the packaging: the Dockerfiles, the dependencies
+# they install and the Next.js standalone output. So a pull request runs it
+# when one of those changes; every push to main runs it anyway.
 name: Docker
 
 on:
   push:
     branches: [main]
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - ".claude/**"
-      - "LICENSE"
+    paths:
+      - "backend/Dockerfile"
+      - "frontend/Dockerfile"
+      - ".dockerignore"
+      - "package-lock.json"
+      - "**/package.json"
+      - "frontend/next.config.ts"
+      - ".github/workflows/docker.yml"
 
 concurrency:
   group: docker-${{ github.ref }}

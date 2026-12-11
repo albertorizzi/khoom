@@ -84,6 +84,8 @@ const API_TITLE: Record<string, string> = {
   FUNDS_LOCKED: "The treasury's funds are still locked",
   SPEND_LIMIT_EXCEEDED: "Over the treasury's spend limit",
   SPEND_RULE_NOT_REGISTERED: "A spend rule is not set up on this network",
+  INVALID_SPEND_RULE: "That spend rule cannot be set",
+  NO_CHANGE: "Nothing to change",
   SETTINGS_TOPUP_REQUIRED: "The settings need more ADA",
   DISCARDED: "This proposal was withdrawn",
   // The chain, as the API reports it (backend/src/chain/errors.ts).

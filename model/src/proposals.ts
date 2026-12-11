@@ -15,7 +15,7 @@
 //   POST /api/transactions/:id/witnesses                 AddWitness → TransactionDetail
 //   POST /api/transactions/:id/discard                   → TransactionDetail (unbuilt only)
 import { type Static, Type } from "typebox";
-import { AssetAmount, SignerRef } from "./accounts.ts";
+import { AssetAmount, SignerRef, SpendRuleSpec, SpendRuleView } from "./accounts.ts";
 import { Chain } from "./auth.ts";
 import {
   Address,
@@ -68,10 +68,14 @@ export const SpendRequest = Type.Object({
 });
 export type SpendRequest = Static<typeof SpendRequest>;
 
-/** The next signers and threshold. Spend rules are kept as they are. */
+/**
+ * The next signers and threshold, and optionally the next spend rules: given, they replace the
+ * current ones (an empty list removes them all); left out, the current ones are kept.
+ */
 export const SettingsChangeRequest = Type.Object({
   signerMemberIds: Type.Array(Uuid, { minItems: 1 }),
   threshold: Type.Integer({ minimum: 1 }),
+  spendRules: Type.Optional(Type.Array(SpendRuleSpec, { maxItems: 2 })),
   purpose: Type.Optional(Type.String({ maxLength: 120 })),
 });
 export type SettingsChangeRequest = Static<typeof SettingsChangeRequest>;
@@ -173,6 +177,8 @@ export type SpendSummary = Static<typeof SpendSummary>;
 export const SettingsSide = Type.Object({
   signers: Type.Array(SignerRef),
   threshold: Type.Integer({ minimum: 1 }),
+  /** Absent in proposals made before spend rules could change. */
+  spendRules: Type.Optional(Type.Array(SpendRuleView)),
 });
 export type SettingsSide = Static<typeof SettingsSide>;
 

@@ -5,6 +5,7 @@ import type {
   PayrollFundingSummary,
   ReclaimSummary,
   SettingsChangeSummary,
+  SpendRuleSpec,
   SpendSummary,
 } from "@khoom/model";
 import type { StoredOutput } from "@khoom/off-chain";
@@ -39,7 +40,7 @@ export type SpendIntent = ProposalBase & {
 
 export type SettingsChangeIntent = ProposalBase & {
   kind: "settings_change";
-  request: { signerMemberIds: string[]; threshold: number };
+  request: { signerMemberIds: string[]; threshold: number; spendRules?: SpendRuleSpec[] };
   /** `accounts.settings` once it confirms. */
   nextSettings: StoredSettings;
   summary: SettingsChangeSummary;

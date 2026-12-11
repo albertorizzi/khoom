@@ -30,6 +30,7 @@ import {
   type TransactionRow,
   transactionView,
 } from "../transactions/service.ts";
+import { requireRulesRegistered, storedRules } from "./rules.ts";
 import { resolveSettings, type SignerCandidate, toSettingsView } from "./settings.ts";
 import { type AccountRow, toTreasuryAccount } from "./views.ts";
 
@@ -69,11 +70,15 @@ export async function previewAccount(
     threshold: body.threshold,
     candidates: await signerCandidates(db, input.organizationId, body.signerMemberIds),
     creator: { memberId: input.me.id, cardanoKey: null },
+    spendRules: storedRules(body.spendRules ?? [], chain.networkId),
   });
+  await requireRulesRegistered(chain, stored.spendRules);
   const cost = await creationCost(chain, settings);
+  const view = toSettingsView(stored, names);
   return {
-    signers: toSettingsView(stored, names).signers,
+    signers: view.signers,
     threshold: stored.threshold,
+    spendRules: view.spendRules,
     cost: costView(cost),
   };
 }
@@ -207,7 +212,9 @@ export async function createAccount(
     threshold: body.threshold,
     candidates: await signerCandidates(db, input.organizationId, body.signerMemberIds),
     creator: { memberId: input.me.id, cardanoKey: creator },
+    spendRules: storedRules(body.spendRules ?? [], chain.networkId),
   });
+  await requireRulesRegistered(chain, stored.spendRules);
 
   const cost = await creationCost(chain, settings);
   const holdings = walletHoldings(body.wallet);

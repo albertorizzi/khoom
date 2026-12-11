@@ -34,13 +34,15 @@ async function loadInvitation(db: Db, id: string) {
 
 /**
  * The caller's wallet the invitation is for. Cardano matches on the payment key hash, so any
- * address of the invited key will do; Ethereum on the address.
+ * address of the invited key will do; Ethereum and Bitcoin on the address.
  */
 async function inviteeWallet(db: Db, userId: string, invitation: InvitationRow) {
   const sameWallet =
     invitation.chain === "ethereum"
       ? sql`lower(${userWallets.address}) = ${invitation.matchKey}`
-      : eq(userWallets.key, invitation.matchKey);
+      : invitation.chain === "bitcoin"
+        ? eq(userWallets.address, invitation.matchKey)
+        : eq(userWallets.key, invitation.matchKey);
   const [wallet] = await db
     .select()
     .from(userWallets)
@@ -93,12 +95,16 @@ export const invitationRoutes: FastifyPluginAsyncTypebox<{ domain: string }> = a
       const ethereum = wallets
         .filter((w) => w.chain === "ethereum")
         .map((w) => w.address.toLowerCase());
+      const bitcoin = wallets.filter((w) => w.chain === "bitcoin").map((w) => w.address);
       const mine = [
         ...(cardano.length
           ? [and(eq(invitations.chain, "cardano"), inArray(invitations.matchKey, cardano))]
           : []),
         ...(ethereum.length
           ? [and(eq(invitations.chain, "ethereum"), inArray(invitations.matchKey, ethereum))]
+          : []),
+        ...(bitcoin.length
+          ? [and(eq(invitations.chain, "bitcoin"), inArray(invitations.matchKey, bitcoin))]
           : []),
       ];
       if (mine.length === 0) return [];

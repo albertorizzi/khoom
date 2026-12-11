@@ -1,17 +1,25 @@
 // Organizations, members and invitations (PRD R2): who sees what, which wallets can be
 // invited, and that an invitation is accepted once, by the invited key only.
 import type { Invitation, InvitationPreview, Member, OrganizationSummary } from "@khoom/model";
-import { cardanoTestWallet, ethereumWalletSign } from "@khoom/off-chain";
+import {
+  bitcoinWalletSign,
+  cardanoTestWallet,
+  ethereumWalletSign,
+  publicKeyFor,
+} from "@khoom/off-chain";
 import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { testApp } from "./helpers/app.ts";
 import {
+  BTC_ADDRESS,
+  BTC_KEY,
   type CardanoTestWallet,
   ethAddressOf,
   ethKey,
   ethPublicKeyOf,
   MNEMONIC_A,
   MNEMONIC_B,
+  signInBitcoin,
   signInCardano,
   signInEthereum,
 } from "./helpers/auth.ts";
@@ -135,9 +143,9 @@ describe("inviting", () => {
       "EMPLOYEE_NEEDS_CARDANO",
     ],
     [
-      "a Bitcoin signer, who cannot sign in yet",
-      { chain: "bitcoin", address: "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", roles: signerOnly },
-      "UNSUPPORTED_CHAIN",
+      "a Bitcoin employee",
+      { chain: "bitcoin", address: BTC_ADDRESS, roles: employeeOnly, salary: SALARY },
+      "EMPLOYEE_NEEDS_CARDANO",
     ],
     [
       "no role",
@@ -225,6 +233,40 @@ describe("inviting", () => {
 });
 
 describe("accepting", () => {
+  it("accepts a Bitcoin signer only with the invited address and its own signature", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "bitcoin",
+      address: BTC_ADDRESS.toUpperCase(),
+      roles: signerOnly,
+    });
+    const signer = await signInBitcoin(app);
+    const pending = (await send(app, "GET", "/api/invitations", signer)).json() as Invitation[];
+    expect(pending.map((i) => i.id)).toEqual([inv.id]);
+    const stranger = await signInEthereum(app, STRANGER);
+    const proof = { chain: "bitcoin", signature: bitcoinWalletSign(BTC_KEY, inv.acceptMessage) };
+    const notInvited = await send(app, "POST", `/api/invitations/${inv.id}/accept`, stranger, {
+      proof,
+    });
+    expect(notInvited.json().code).toBe("NOT_INVITEE");
+    const wrongKey = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof: { chain: "bitcoin", signature: bitcoinWalletSign(STRANGER, inv.acceptMessage) },
+    });
+    expect(wrongKey.json().code).toBe("ADDRESS_MISMATCH");
+    const accepted = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof,
+    });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.json().signer).toEqual({
+      chain: "bitcoin",
+      key: publicKeyFor("bitcoin", BTC_KEY),
+    });
+    expect((await send(app, "GET", "/api/invitations", signer)).json()).toEqual([]);
+    const replay = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, { proof });
+    expect(replay.json().code).toBe("INVITATION_CLOSED");
+  });
+
   it("makes an Ethereum signer of the key that signed, recovered from the signature", async () => {
     const { harness, app, admin, org } = await withOrganization();
     await using _ = harness;

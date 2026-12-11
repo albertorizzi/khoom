@@ -124,7 +124,7 @@ export const members = pgTable(
     isAdmin: boolean("is_admin").notNull().default(false),
     isSigner: boolean("is_signer").notNull().default(false),
     isEmployee: boolean("is_employee").notNull().default(false),
-    /** Set for signers: the payment key hash on Cardano, the public key on Ethereum. */
+    /** Set for signers: the payment key hash on Cardano, the public key on Ethereum/Bitcoin. */
     signerType: chain("signer_type"),
     signerKey: text("signer_key"),
     /** Set for employees: a Cardano address with a payment key. */
@@ -145,7 +145,7 @@ export const members = pgTable(
 /**
  * An admin's invitation of a wallet. `match_key` is what an invitee's wallet must have: the
  * payment key hash of a Cardano address (so any address of the same key matches), the
- * lowercase address on Ethereum. Accepting turns it into a `members` row; a signer's
+ * lowercase address on Ethereum, canonical address on Bitcoin. Accepting turns it into a `members` row; a signer's
  * acceptance signature is kept.
  */
 export const invitations = pgTable(

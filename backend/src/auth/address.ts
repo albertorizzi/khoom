@@ -1,7 +1,7 @@
 // Which addresses the API accepts, for signing in and for inviting. One place, so an invite
 // and a sign-in read an address the same way.
 import type { Chain, InvitedRoles, Network } from "@khoom/model";
-import { cardanoPaymentCredential } from "@khoom/off-chain";
+import { bitcoinAddressInfo, cardanoPaymentCredential } from "@khoom/off-chain";
 import { apiError } from "../errors.ts";
 
 const ETHEREUM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -16,33 +16,28 @@ function checkCardanoNetwork(address: string, network: Network, message: string)
  * An address must belong to the chain it claims and to the network this API serves, before
  * anything is signed for it.
  */
-export function checkSignInAddress(chain: Chain, address: string, network: Network): void {
+export function checkSignInAddress(chain: Chain, address: string, network: Network): string {
   if (chain === "bitcoin") {
-    // The key can be recovered, but not matched to a Bitcoin address without its encoding
-    // (P2PKH, P2WPKH, P2TR): signing in with Bitcoin is P1.
-    throw apiError(
-      400,
-      "UNSUPPORTED_CHAIN",
-      "Signing in with a Bitcoin wallet is not available yet.",
-    );
+    return checkBitcoinAddress(address).address;
   }
   if (chain === "ethereum") {
     if (!ETHEREUM_ADDRESS.test(address)) {
       throw apiError(400, "INVALID_ADDRESS", "That is not an Ethereum address.");
     }
-    return;
+    return address;
   }
   checkCardanoNetwork(
     address,
     network,
     `That wallet is not on ${network}. Switch it and connect again.`,
   );
+  return address;
 }
 
 /**
  * Checks an invited wallet and returns what an invitee's wallet must match: the payment key
  * hash of a Cardano address, so any address of the same key matches; the lowercase address
- * on Ethereum. A Cardano script address is refused: it can neither sign nor sign in.
+ * on Ethereum, the canonical address on Bitcoin. A Cardano script address is refused.
  */
 export function invitationMatchKey(
   chain: Chain,
@@ -53,14 +48,7 @@ export function invitationMatchKey(
   if (!roles.isSigner && !roles.isEmployee) {
     throw apiError(400, "NO_ROLE", "Invite them as a signer, an employee, or both.");
   }
-  if (chain === "bitcoin") {
-    throw apiError(
-      400,
-      "UNSUPPORTED_CHAIN",
-      "Bitcoin signers cannot accept an invitation yet: their wallet cannot sign in.",
-    );
-  }
-  if (chain === "ethereum") {
+  if (chain !== "cardano") {
     if (roles.isEmployee) {
       throw apiError(
         400,
@@ -68,6 +56,7 @@ export function invitationMatchKey(
         "Payroll pays on Cardano: invite an employee by a Cardano address.",
       );
     }
+    if (chain === "bitcoin") return checkBitcoinAddress(address).address;
     if (!ETHEREUM_ADDRESS.test(address)) {
       throw apiError(400, "INVALID_ADDRESS", "That is not an Ethereum address.");
     }
@@ -86,4 +75,16 @@ export function invitationMatchKey(
     throw apiError(400, "INVALID_ADDRESS", "That is not a Cardano address.");
   }
   return credential.keyHash;
+}
+
+function checkBitcoinAddress(address: string) {
+  const decoded = bitcoinAddressInfo(address);
+  if (!decoded) {
+    throw apiError(
+      400,
+      "INVALID_ADDRESS",
+      "Use a Bitcoin Legacy or SegWit payment address. Taproot is not supported yet.",
+    );
+  }
+  return decoded;
 }

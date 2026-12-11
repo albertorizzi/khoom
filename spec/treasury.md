@@ -110,6 +110,12 @@ From the wallet's UTxOs minus its collateral, largest first:
 3. never a UTxO whose creation was submitted, or may have been (fully
    signed with a submit whose outcome is unknown), nor one that seeds
    another organization's treasury. With nothing left: `NO_SEED_UTXO`.
+   Before that answer, each creation of this organization that blocks a
+   seed this way is followed once, as `GET /api/transactions/:id` would
+   (looked up, sent again if due): one that landed becomes `confirmed`
+   and its treasury `active`; one the ledger refused would free its seed.
+   Mesh never reports a refusal of bytes it may have delivered, so in
+   practice a creation that got no answer stays blocking until it lands.
 
 ## Flow
 
@@ -156,7 +162,7 @@ Every transaction row except a `claim` belongs to an account
 | `GET /api/organizations/:id/accounts` | member | → `TreasuryAccount[]`, newest first, any status |
 | `POST /api/organizations/:id/accounts/preview` | admin | `PreviewAccount { signerMemberIds, threshold, stake }` → `AccountPreview { signers, threshold, cost }`. Stores nothing, needs no wallet |
 | `POST /api/organizations/:id/accounts` | admin | `CreateAccount` (the preview's fields + `name`, `wallet`) → `CreatedAccount { account, transaction }` |
-| `GET /api/accounts/:accountId` | member | → `TreasuryAccount` (with `creationTransactionId`, so a page can resume a creation) |
+| `GET /api/accounts/:accountId` | member | → `TreasuryAccount` (with `creationTransactionId`, so a page can resume a creation). While the treasury is `creating`, its creation transaction is followed first, as `GET /api/transactions/:id` does, so the answer can already be `active` or `failed` |
 | `GET /api/accounts/:accountId/balance` | member | → `AccountBalance { assets, utxoCount, utxos }` from the chain, cached 15 s |
 | `PATCH /api/accounts/:accountId` | admin | `{ name }` → `TreasuryAccount`. Off chain only |
 | `GET /api/transactions/:id` | member | → `UnsignedTransaction`. Also how a transaction is followed (below) |
@@ -206,8 +212,9 @@ on confirmation, never on submission.
 | `failed` | the ledger refused it (`409 TX_REJECTED`, `422 SCRIPT_FAILED`, `409 UTXO_NOT_FOUND`, `409 TX_EXPIRED`, …); the treasury is `failed`. A failure of the chain or of the provider (`503 CHAIN_UNAVAILABLE`, a refused provider key included) never fails a transaction: its outcome is unknown, so it is kept and sent again |
 | `expired` | a newer creation from the same seed took the treasury over before this one was sent |
 
-There is no background worker: reading a transaction is what moves it from
-`submitted` to `confirmed`, and what retries a submit. Resending is safe
+There is no background worker: reading a transaction (or a treasury being
+created, or starting a creation that a pending one blocks) is what moves it
+from `submitted` to `confirmed`, and what retries a submit. Resending is safe
 because it is always the stored bytes, never a rebuild: the same bytes are
 the same transaction. The creation carries no validity interval, so nothing
 expires it by time: a transaction that never lands stays `submitted` and is

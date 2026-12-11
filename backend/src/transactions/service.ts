@@ -19,7 +19,7 @@ export type TransactionRow = typeof transactions.$inferSelect;
 export type DbOrTx = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** Who receives the logs of the lazy confirmation. */
-type Log = { warn: (obj: unknown, msg: string) => void };
+export type Log = { warn: (obj: unknown, msg: string) => void };
 
 /** The keys a built transaction waits for, each once. */
 export function requiredSignersOf(built: Pick<BuiltTransaction, "missing">): string[] {

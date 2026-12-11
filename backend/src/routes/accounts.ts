@@ -15,13 +15,19 @@ import {
 } from "@khoom/model";
 import { SETTINGS_TOKEN_NAME } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { Type } from "typebox";
 import { createAccount, previewAccount } from "../accounts/create.ts";
-import { requireAccount, toTreasuryAccount, toTreasuryAccounts } from "../accounts/views.ts";
-import { accounts } from "../db/schema.ts";
+import {
+  type AccountRow,
+  requireAccount,
+  toTreasuryAccount,
+  toTreasuryAccounts,
+} from "../accounts/views.ts";
+import { accounts, transactions } from "../db/schema.ts";
 import { requireMembership } from "../organizations/access.ts";
 import { sessionUserId } from "../plugins/session.ts";
+import { type Log, refreshTransaction } from "../transactions/service.ts";
 
 /**
  * Totals and UTxOs at a treasury's address: every asset, the settings NFT included, lovelace
@@ -66,6 +72,26 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
   const now = opts.now ?? Date.now;
   const balances = new Map<string, { at: number; balance: AccountBalance }>();
   app.addHook("preHandler", app.requireSession);
+
+  /**
+   * A treasury being created, after its creation transaction is followed once (as
+   * `GET /api/transactions/:id` does): a page that only reads the treasury still sees it become
+   * `active`, or `failed`, and a submit that got no answer is sent again.
+   */
+  async function followCreation(account: AccountRow, log: Log): Promise<AccountRow> {
+    if (account.status !== "creating") return account;
+    const [creation] = await db
+      .select()
+      .from(transactions)
+      .where(and(eq(transactions.accountId, account.id), eq(transactions.kind, "account_create")))
+      .orderBy(desc(transactions.createdAt))
+      .limit(1);
+    if (!creation) return account;
+    const after = await refreshTransaction(db, app.chain, creation, log);
+    if (after.status === creation.status) return account;
+    const [current] = await db.select().from(accounts).where(eq(accounts.id, account.id));
+    return current ?? account;
+  }
 
   app.get(
     "/api/organizations/:id/accounts",
@@ -129,6 +155,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         userId,
         network: opts.network,
         body: request.body,
+        log: request.log,
       });
     },
   );
@@ -142,7 +169,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         request.params.accountId,
         sessionUserId(request),
       );
-      return toTreasuryAccount(db, account);
+      return toTreasuryAccount(db, await followCreation(account, request.log));
     },
   );
 

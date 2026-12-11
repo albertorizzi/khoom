@@ -475,7 +475,8 @@ describe("transaction pipeline", () => {
     expect(row?.error).toMatch(/could not be reached/);
     expect(row?.builtRecord).toBeTruthy();
     expect(row?.submittedAt).toBeNull();
-    expect((await readAccount(s, account.id)).status).toBe("creating");
+    const [stored] = await s.db.select().from(accounts).where(eq(accounts.id, account.id));
+    expect(stored?.status).toBe("creating");
     expect(chain.submitted).toHaveLength(0);
 
     // The next read sends the same bytes.
@@ -510,6 +511,39 @@ describe("transaction pipeline", () => {
     expect(res.json().code).toBe("NO_SEED_UTXO");
   });
 
+  it("follows a creation that may have been sent before refusing to start again", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account, transaction, chain } = await signedWithFailingSubmit(s);
+    // Still off chain: choosing the seed sends the stored bytes again, and refuses.
+    const first = await create(s);
+    expect(first.res.statusCode).toBe(422);
+    expect(first.res.json().code).toBe("NO_SEED_UTXO");
+    expect(chain.submitted).toHaveLength(1);
+    expect((await rowOf(s, transaction.id))?.status).toBe("submitted");
+
+    // It landed: the next attempt sees it confirmed and the treasury active, and still refuses.
+    chain.confirmed.add(transaction.txHash as string);
+    const second = await create(s);
+    expect(second.res.statusCode).toBe(422);
+    expect((await rowOf(s, transaction.id))?.status).toBe("confirmed");
+    const [stored] = await s.db.select().from(accounts).where(eq(accounts.id, account.id));
+    expect(stored?.status).toBe("active");
+  });
+
+  it("sends a creation again and sees it confirm when only the treasury is read", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account, transaction, chain } = await signedWithFailingSubmit(s);
+    // Reading the treasury follows its creation: the stored bytes go out again.
+    expect((await readAccount(s, account.id)).status).toBe("creating");
+    expect(chain.submitted).toHaveLength(1);
+    expect((await rowOf(s, transaction.id))?.status).toBe("submitted");
+    chain.confirmed.add(transaction.txHash as string);
+    expect((await readAccount(s, account.id)).status).toBe("active");
+    expect((await rowOf(s, transaction.id))?.status).toBe("confirmed");
+  });
+
   it("keeps retrying while the chain stays unreachable", async () => {
     const s = await setup();
     await using _ = s.harness;
@@ -534,7 +568,9 @@ describe("transaction pipeline", () => {
     expect(row?.error).toMatch(/credentials/);
     expect(row?.builtRecord).toBeTruthy();
     expect(await s.db.select().from(transactionSignatures)).toHaveLength(1);
-    expect((await readAccount(s, account.id)).status).toBe("creating");
+    const [stored] = await s.db.select().from(accounts).where(eq(accounts.id, account.id));
+    expect(stored?.status).toBe("creating");
+    expect(chain.submitted).toHaveLength(0);
 
     // Once the key is fixed, the next read sends the same bytes.
     expect(await readTx(s, transaction.id)).toMatchObject({ status: "submitted", collected: 1 });

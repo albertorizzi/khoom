@@ -23,7 +23,13 @@ import type { Db } from "../db/client.ts";
 import { accountMembers, accounts, members, transactions } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import type { AccountCreateIntent } from "../transactions/effects.ts";
-import { insertTransaction, transactionView } from "../transactions/service.ts";
+import {
+  insertTransaction,
+  type Log,
+  refreshTransaction,
+  type TransactionRow,
+  transactionView,
+} from "../transactions/service.ts";
 import { resolveSettings, type SignerCandidate, toSettingsView } from "./settings.ts";
 import { type AccountRow, toTreasuryAccount } from "./views.ts";
 
@@ -97,17 +103,42 @@ const sameRef = (a: { txHash: string; outputIndex: number }, b: unknown) => {
 };
 
 /**
+ * The creation transactions of `accountIds` that may land: sent, or signed with a submit whose
+ * outcome is unknown (it carries an error and is sent again on the next read).
+ */
+async function liveCreations(db: Db, accountIds: readonly string[]): Promise<TransactionRow[]> {
+  if (accountIds.length === 0) return [];
+  return db
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        inArray(transactions.accountId, [...accountIds]),
+        or(
+          inArray(transactions.status, ["submitted", "confirmed"]),
+          and(eq(transactions.status, "awaiting_signatures"), isNotNull(transactions.error)),
+        ),
+      ),
+    );
+}
+
+/**
  * Picks the seed. A UTxO no treasury was made from comes first. Failing that, one that seeded a
  * creation of this organization that never reached the chain (abandoned before signing, or
- * failed): starting again from it makes the same address, so that row is taken over and its
- * old transaction expires. A UTxO whose creation was submitted (or may have been: a signed one
- * whose submit could not reach the chain), or that seeds another
- * organization's treasury, is never reused.
+ * refused by the ledger): starting again from it makes the same address, so that row is taken
+ * over and its old transaction, if still awaiting signatures, expires. A UTxO whose creation was
+ * submitted (or may have been: a signed one whose submit got no answer from the ledger), or that
+ * seeds another organization's treasury, is never reused. Before refusing because every
+ * creation of this organization may still land, each of those is followed once
+ * (`refreshTransaction`), so that what the chain says counts: one that landed is confirmed (its
+ * treasury becomes active), one the ledger refused frees its seed.
  */
 async function chooseSeed(
   db: Db,
+  chain: Chain,
   organizationId: string,
   candidates: UTxO[],
+  log?: Log,
 ): Promise<{ seed: UTxO; takeOver: AccountRow | null }> {
   if (candidates.length === 0) {
     throw apiError(
@@ -121,46 +152,29 @@ async function chooseSeed(
     .select()
     .from(accounts)
     .where(inArray(sql<string>`${accounts.parameters} -> 'seed' ->> 'txHash'`, hashes));
-  const live = new Set(
-    seeded.length === 0
-      ? []
-      : (
-          await db
-            .select({ accountId: transactions.accountId })
-            .from(transactions)
-            .where(
-              and(
-                inArray(
-                  transactions.accountId,
-                  seeded.map((a) => a.id),
-                ),
-                // Sent, or fully signed with a submit whose outcome is unknown (it carries an
-                // error and is sent again on the next read): either may land.
-                or(
-                  inArray(transactions.status, ["submitted", "confirmed"]),
-                  and(
-                    eq(transactions.status, "awaiting_signatures"),
-                    isNotNull(transactions.error),
-                  ),
-                ),
-              ),
-            )
-        ).map((t) => t.accountId),
-  );
   const rowOf = (u: UTxO) => seeded.find((a) => sameRef(refOf(u), a.parameters));
 
   const fresh = candidates.find((u) => !rowOf(u));
   if (fresh) return { seed: fresh, takeOver: null };
-  for (const u of candidates) {
+
+  // This organization's treasuries from these UTxOs that never became active, in seed order.
+  const ours = candidates.flatMap((u) => {
     const row = rowOf(u);
-    if (
-      row &&
-      row.organizationId === organizationId &&
-      row.status !== "active" &&
-      !live.has(row.id)
-    ) {
-      return { seed: u, takeOver: row };
-    }
+    return row && row.organizationId === organizationId && row.status !== "active"
+      ? [{ seed: u, takeOver: row }]
+      : [];
+  });
+  const ids = ours.map((o) => o.takeOver.id);
+  const free = (live: TransactionRow[]) =>
+    ours.find((o) => !live.some((t) => t.accountId === o.takeOver.id));
+
+  const live = await liveCreations(db, ids);
+  const first = free(live);
+  if (first) return first;
+  if (live.length > 0) {
+    for (const row of live) await refreshTransaction(db, chain, row, log);
+    const freed = free(await liveCreations(db, ids));
+    if (freed) return freed;
   }
   throw apiError(
     422,
@@ -183,6 +197,7 @@ export async function createAccount(
     userId: string;
     network: Network;
     body: CreateAccount;
+    log?: Log;
   },
 ): Promise<CreatedAccount> {
   const { body } = input;
@@ -210,8 +225,10 @@ export async function createAccount(
 
   const { seed, takeOver } = await chooseSeed(
     db,
+    chain,
     input.organizationId,
     seedCandidates(body.wallet),
+    input.log,
   );
   const built = await accountCreate(
     chain,

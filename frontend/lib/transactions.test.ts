@@ -1,4 +1,10 @@
-import type { Participant, PayrollFundingSummary, ReclaimSummary, UserWallet } from "@khoom/model";
+import type {
+  Participant,
+  PayrollFundingSummary,
+  ReclaimSummary,
+  RewardFundingSummary,
+  UserWallet,
+} from "@khoom/model";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@/network/errors";
 import {
@@ -241,5 +247,36 @@ describe("payroll proposals", () => {
   it("names a reclaim by what is left", () => {
     expect(transactionTitle({ summary: reclaim })).toMatch(/^Take back payroll of /);
     expect(transactionHeadline({ summary: reclaim })).toMatch(/^2\.00 ADA unclaimed, payday /);
+  });
+});
+
+describe("reward drop proposals", () => {
+  const drop: RewardFundingSummary = {
+    kind: "reward_funding",
+    unit: "lovelace",
+    decimals: 6,
+    label: "Q1 contributors",
+    schedule: { firstUnlock: "2027-01-01", unlocks: 4, everyMonths: 3 },
+    recipients: 1200,
+    total: "5000000",
+    unlocks: [],
+    shards: 3,
+    largest: [],
+    depositPerPayroll: "1500000",
+    fee: null,
+    treasuryDebit: [],
+    treasuryRemainder: [],
+    purpose: null,
+  };
+
+  it("names a drop by its label, with its recipients and unlocks", () => {
+    expect(transactionTitle({ summary: drop })).toBe("Reward drop: Q1 contributors");
+    expect(transactionHeadline({ summary: { ...drop, unlocks: [] } })).toMatch(
+      /^5\.00 ADA · 1200 recipients, 0 unlocks$/,
+    );
+    const one = { date: "2027-01-01", total: "5000000", payrolls: 3 };
+    expect(transactionHeadline({ summary: { ...drop, recipients: 1, unlocks: [one] } })).toMatch(
+      /· 1 recipient, 1 unlock$/,
+    );
   });
 });

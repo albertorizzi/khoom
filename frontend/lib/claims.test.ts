@@ -2,7 +2,11 @@ import type { MyClaim } from "@khoom/model";
 import { describe, expect, it } from "vitest";
 import {
   claimAmount,
+  claimDayLabel,
   claimGroup,
+  claimNoun,
+  claimOthers,
+  claimTitle,
   countdownText,
   groupClaims,
   heldByColleague,
@@ -107,5 +111,24 @@ describe("walletLooksShort", () => {
     expect(walletLooksShort("6000000", `${"c".repeat(56)}00`)).toBe(true);
     expect(walletLooksShort("7000000", `${"c".repeat(56)}00`)).toBe(false);
     expect(walletLooksShort(null, "lovelace")).toBeNull();
+  });
+});
+
+describe("salaries and rewards", () => {
+  it("names a reward as such, and its drop", () => {
+    const reward = claim({ source: "reward", label: "Q1 contributors" });
+    expect(claimNoun(reward)).toBe("reward");
+    expect(claimTitle(reward)).toBe("Q1 contributors");
+    expect(claimTitle({ source: "reward", label: null })).toBe("Reward");
+    expect(claimDayLabel(reward)).toBe("Unlocks");
+    expect(claimOthers(reward)).toBe("another recipient");
+  });
+
+  it("keeps a salary's words", () => {
+    const salary = claim({});
+    expect(claimNoun(salary)).toBe("salary");
+    expect(claimTitle(salary)).toBe("Salary");
+    expect(claimDayLabel(salary)).toBe("Payday");
+    expect(claimOthers(salary)).toBe("a colleague");
   });
 });

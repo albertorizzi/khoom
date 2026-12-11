@@ -91,9 +91,11 @@ export function ProposalAction({
                 ? "The new signers and threshold are in force."
                 : detail.kind === "payroll_funding"
                   ? "The run is funded. Each employee claims their month from their own wallet once payday comes."
-                  : detail.kind === "reclaim"
-                    ? "The unclaimed salaries and the deposit are back in the treasury."
-                    : "It is done. The treasury's funds are updated."
+                  : detail.kind === "reward_funding"
+                    ? "The drop is funded. Each recipient claims their reward from their own wallet once its date unlocks."
+                    : detail.kind === "reclaim"
+                      ? "What nobody claimed and the deposit are back in the treasury."
+                      : "It is done. The treasury's funds are updated."
             }
           >
             <TxLink detail={detail} account={account} />
@@ -234,9 +236,11 @@ function ApproveAction({
       ? "change"
       : detail.kind === "payroll_funding"
         ? "payroll run"
-        : detail.kind === "reclaim"
-          ? "reclaim"
-          : "payment";
+        : detail.kind === "reward_funding"
+          ? "drop"
+          : detail.kind === "reclaim"
+            ? "reclaim"
+            : "payment";
 
   const run = async () => {
     if (!message) return;
@@ -467,6 +471,17 @@ function SignAction({
               {summary.employees.length === 1
                 ? "1 employee"
                 : `${summary.employees.length} employees`}
+            </dd>
+          </>
+        ) : summary.kind === "reward_funding" ? (
+          <>
+            <dt className="text-muted-foreground">Reward drop</dt>
+            <dd className="font-medium tabular-nums">
+              {assetAmount({ unit: summary.unit, quantity: summary.total })} to{" "}
+              {summary.recipients === 1
+                ? "1 recipient"
+                : `${summary.recipients.toLocaleString("en")} recipients`}
+              , {summary.unlocks.length === 1 ? "1 unlock" : `${summary.unlocks.length} unlocks`}
             </dd>
           </>
         ) : summary.kind === "reclaim" ? (

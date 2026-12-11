@@ -95,7 +95,7 @@ const API_TITLE: Record<string, string> = {
   PAYROLL_CLOSED: "Taken back by the company",
   NOT_YET_CLAIMABLE: "Not payday yet",
   PAYROLL_OUT_OF_SYNC: "The payroll is being checked",
-  CLAIM_IN_FLIGHT: "A colleague is claiming",
+  CLAIM_IN_FLIGHT: "Another claim is under way",
   PAYROLL_RECLAIM_PENDING: "The company is taking it back",
   TRANSACTION_ALREADY_SENT: "Already sent",
   // Payroll runs, reclaims and salaries (backend/src/transactions/proposals.ts, routes).
@@ -109,6 +109,14 @@ const API_TITLE: Record<string, string> = {
   SALARY_NOT_EMPLOYEE: "Only an employee has a salary",
   SALARY_ZERO: "A salary must be more than zero",
   MEMBER_NOT_FOUND: "No such member",
+  // Reward drops (docs/REWARDS-PLAN.md §2.2, §4).
+  INVALID_CSV: "The CSV cannot be read",
+  AMOUNT_TOO_PRECISE: "Too many decimals",
+  DUPLICATE_RECIPIENT: "An address appears twice",
+  TOO_MANY_RECIPIENTS: "Too many recipients",
+  TOO_MANY_OUTPUTS: "Too many unlocks for this drop",
+  INVALID_SCHEDULE: "That schedule does not fit",
+  DROP_NOT_FOUND: "No such drop",
   // The chain, as the API reports it (backend/src/chain/errors.ts).
   CHAIN_NOT_CONFIGURED: "Not connected to Cardano",
   CHAIN_UNAVAILABLE: "Cardano is not answering",

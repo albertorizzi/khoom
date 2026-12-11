@@ -1,4 +1,4 @@
-import type { Participant, UserWallet } from "@khoom/model";
+import type { Participant, PayrollFundingSummary, ReclaimSummary, UserWallet } from "@khoom/model";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@/network/errors";
 import {
@@ -13,6 +13,8 @@ import {
   names,
   parseAmount,
   stateLabel,
+  transactionHeadline,
+  transactionTitle,
   waitingFor,
   witnessWasKept,
 } from "./transactions";
@@ -193,5 +195,51 @@ describe("progress", () => {
       "Withdrawn",
     );
     expect(stateLabel({ phase: "expired", error: null })).toBe("Expired");
+  });
+});
+
+describe("payroll proposals", () => {
+  const run: PayrollFundingSummary = {
+    kind: "payroll_funding",
+    unit: "lovelace",
+    label: "Salaries 2027",
+    paydays: ["2027-01-01", "2027-02-01", "2027-03-01"],
+    employees: [
+      {
+        memberId: "00000000-0000-4000-8000-000000000001",
+        displayName: "Ann",
+        address: "addr_test1q",
+        monthly: "1000000",
+      },
+    ],
+    monthlyTotal: "1000000",
+    runTotal: "3000000",
+    depositPerPayroll: "1500000",
+    fee: null,
+    treasuryDebit: [],
+    treasuryRemainder: [],
+    purpose: null,
+  };
+  const reclaim: ReclaimSummary = {
+    kind: "reclaim",
+    payrollId: `${"a".repeat(64)}#0`,
+    label: null,
+    payday: "2027-01-01",
+    unit: "lovelace",
+    unclaimed: "2000000",
+    leavesLeft: 2,
+    returned: [],
+    purpose: null,
+  };
+
+  it("names a run by its label, with its months and employees", () => {
+    expect(transactionTitle({ summary: run })).toBe("Payroll run: Salaries 2027");
+    expect(transactionHeadline({ summary: run })).toMatch(/3\.00 ADA · 3 months, 1 employee$/);
+    expect(transactionTitle({ summary: { ...run, label: null } })).toBe("Payroll run");
+  });
+
+  it("names a reclaim by what is left", () => {
+    expect(transactionTitle({ summary: reclaim })).toMatch(/^Take back payroll of /);
+    expect(transactionHeadline({ summary: reclaim })).toMatch(/^2\.00 ADA unclaimed, payday /);
   });
 });

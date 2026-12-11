@@ -213,7 +213,16 @@ export function WhoPaysSection({
 }
 
 /** The review's last word and its two buttons: back to the form, or create the proposal. */
-export function PublishBar({ flow, what }: { flow: ProposalFlow; what: string }) {
+export function PublishBar({
+  flow,
+  what,
+  action = "Create proposal",
+}: {
+  flow: ProposalFlow;
+  what: string;
+  /** The button's words: "Propose run". */
+  action?: string;
+}) {
   // After PREVIEW_STALE the request is reviewed again; if that fails too, the old review must
   // not be published.
   const blocked =
@@ -257,7 +266,7 @@ export function PublishBar({ flow, what }: { flow: ProposalFlow; what: string })
           {flow.creating ? (
             <Loader2 data-icon="inline-start" aria-hidden="true" className="animate-spin" />
           ) : null}
-          {flow.creating ? "Creating…" : "Create proposal"}
+          {flow.creating ? "Creating…" : action}
         </Button>
       </div>
     </div>

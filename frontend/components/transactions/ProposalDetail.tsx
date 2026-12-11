@@ -9,11 +9,12 @@
 // each other's approvals and signatures.
 
 import type { TransactionDetail, TreasuryAccount } from "@khoom/model";
-import { ArrowLeft, Check, ChevronDown, Code2, Link2, Send, Users } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Clock, Code2, Link2, Send, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
+import { ReclaimSummaryView, RunSummary } from "@/components/payroll/PayrollSummaries";
 import { ProposalAction } from "@/components/transactions/ProposalAction";
 import { Fact, SignerName } from "@/components/transactions/ProposalParts";
 import { SettingsDiff } from "@/components/transactions/SettingsChangeFlow";
@@ -37,6 +38,7 @@ import { useDiscardTransaction, useTransaction } from "@/hooks/api/use-transacti
 import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
+import { payrollHref, periodHref } from "@/lib/payroll";
 import {
   approvalsLine,
   isMine,
@@ -213,10 +215,37 @@ function SummarySection({
   detail: TransactionDetail;
   account: TreasuryAccount;
 }) {
+  const organization = useActiveOrganization();
   const { summary } = detail;
   const [fullRecipient, setFullRecipient] = useState(false);
 
   if (summary.kind === "settings_change") return <SettingsDiff summary={summary} />;
+  if (summary.kind === "payroll_funding") {
+    return (
+      <>
+        <RunSummary
+          summary={summary}
+          treasuryName={account.name}
+          title="Payroll run"
+          payrollHref={payrollHref(organization.id)}
+        />
+        <TimingSection detail={detail} />
+      </>
+    );
+  }
+  if (summary.kind === "reclaim") {
+    return (
+      <>
+        <ReclaimSummaryView
+          summary={summary}
+          treasuryName={account.name}
+          title="Take back unclaimed salaries"
+          payrollHref={periodHref(organization.id, summary.payrollId)}
+        />
+        <TimingSection detail={detail} />
+      </>
+    );
+  }
 
   return (
     <Section>
@@ -264,21 +293,49 @@ function SummarySection({
             <Fact label="Kind">{KIND_LABEL[summary.kind]}</Fact>
           )}
           {summary.purpose ? <Fact label="Purpose">{summary.purpose}</Fact> : null}
-          {detail.built ? (
-            <Fact label="Network fee">
-              {ada(detail.built.fee, 6)}, from{" "}
-              {detail.participants.find((one) => one.isProposer)?.displayName ?? "the proposer"}’s
-              wallet
-            </Fact>
-          ) : null}
-          {detail.proposalExpiresAt && detail.status === "awaiting_approvals" ? (
-            <Fact label="Expires if not prepared by">
-              {dateTime.format(new Date(detail.proposalExpiresAt))}
-            </Fact>
-          ) : null}
-          {detail.validUntil && detail.status === "awaiting_signatures" ? (
-            <Fact label="Must be signed by">{dateTime.format(new Date(detail.validUntil))}</Fact>
-          ) : null}
+          <TimingFacts detail={detail} />
+        </dl>
+      </SectionPanel>
+    </Section>
+  );
+}
+
+/** The network fee once prepared, and the deadline that applies now. */
+function TimingFacts({ detail }: { detail: TransactionDetail }) {
+  return (
+    <>
+      {detail.built ? (
+        <Fact label="Network fee">
+          {ada(detail.built.fee, 6)}, from{" "}
+          {detail.participants.find((one) => one.isProposer)?.displayName ?? "the proposer"}’s
+          wallet
+        </Fact>
+      ) : null}
+      {detail.proposalExpiresAt && detail.status === "awaiting_approvals" ? (
+        <Fact label="Expires if not prepared by">
+          {dateTime.format(new Date(detail.proposalExpiresAt))}
+        </Fact>
+      ) : null}
+      {detail.validUntil && detail.status === "awaiting_signatures" ? (
+        <Fact label="Must be signed by">{dateTime.format(new Date(detail.validUntil))}</Fact>
+      ) : null}
+    </>
+  );
+}
+
+/** The same facts in a section of their own, under a summary that has its own sections. */
+function TimingSection({ detail }: { detail: TransactionDetail }) {
+  const shown =
+    detail.built !== null ||
+    (detail.proposalExpiresAt !== null && detail.status === "awaiting_approvals") ||
+    (detail.validUntil !== null && detail.status === "awaiting_signatures");
+  if (!shown) return null;
+  return (
+    <Section>
+      <SectionHeader icon={Clock} title="Fee and deadline" />
+      <SectionPanel>
+        <dl className="divide-y divide-border/60">
+          <TimingFacts detail={detail} />
         </dl>
       </SectionPanel>
     </Section>

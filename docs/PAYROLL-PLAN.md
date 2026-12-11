@@ -338,8 +338,8 @@ preview hash. Periods are stored in output order, so period `i` is output `i`.
 |---|---|---|
 | `POST /api/accounts/:accountId/transactions/preview` `{kind: payroll_funding \| reclaim}` | As M4: admin who is a Cardano signer of this treasury | `TransactionPreview` with the new summaries |
 | `POST /api/accounts/:accountId/transactions` (same kinds) | Same | `TransactionDetail`; stores intent + reservations atomically |
-| `GET /api/organizations/:id/payrolls` | Admin or signer of the organization | `PayrollPeriod[]`, newest payday first |
-| `GET /api/payrolls/:payrollId` | Admin, or signer of the owning treasury | `PayrollPeriodDetail` |
+| `GET /api/organizations/:id/payrolls` | Admin or signer of the organization | `PayrollPeriod[]`, newest payday first, with the funding proposal and any pending reclaim |
+| `GET /api/payrolls/:payrollId` | Admin or signer of the owning organization (404 otherwise, so ids cannot be probed) | `PayrollPeriodDetail` |
 | `GET /api/me/claims` | Any session | `MyClaim[]` across organizations: leaves whose member is the user's |
 | `POST /api/payrolls/:payrollId/claims` | The user whose member owns a leaf of it | Built claim as `TransactionDetail`, or the existing unsigned one |
 | `POST /api/transactions/:id/witnesses` | Extended: for `claim`, the claimant | Unchanged pipeline: verify, merge, submit |
@@ -366,6 +366,7 @@ worth showing there and stay out of it.
 | `PAYROLL_OUT_OF_SYNC` | The live UTxO moved in a way the backend could not record (§6.5); claims stop until resolved |
 | `RECLAIM_NEEDS_TREASURY_UTXO` | Deposit any amount to the treasury first |
 | `WALLET_TOO_POOR` | Not enough ADA for fee, collateral and (token) payout min-ADA; says how much |
+| `MEMBER_NOT_FOUND`, `NOT_AN_EMPLOYEE`, `INVALID_SALARY` | Salary edit: no such member here, a salary for a non-employee, a salary of zero |
 
 ### 6.2 Files
 

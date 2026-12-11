@@ -57,6 +57,7 @@ import {
 } from "../transactions/service.ts";
 import { PENDING_STATUSES } from "../transactions/views.ts";
 import { appendClaimed, loadPayrollStore, networkIdOf, payrollRootOf } from "./store.ts";
+import { paydayOf, unitOf } from "./views.ts";
 
 /**
  * How long a built claim holds the payroll UTxO: its upper validity bound. Past it the body can
@@ -73,9 +74,6 @@ const CLAIM_LOWER_SLACK_MS = 60_000;
 type PayrollRow = typeof payrolls.$inferSelect;
 
 /** A payroll day as the API shows it, `YYYY-MM-DD` of `claim_after` in UTC. */
-const paydayOf = (claimAfter: bigint) => new Date(Number(claimAfter)).toISOString().slice(0, 10);
-const unitOf = (p: Pick<PayrollRow, "policyId" | "assetName">) =>
-  p.policyId === "" ? "lovelace" : p.policyId + p.assetName;
 const isPending = (status: string) => (PENDING_STATUSES as readonly string[]).includes(status);
 const isLive = (status: string) => isPending(status) || status === "confirmed";
 

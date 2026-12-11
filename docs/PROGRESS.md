@@ -189,7 +189,7 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M5.1 | BE | Employee registry on `members`: payout address, amount, currency; snapshot on each run | M2.1 | `[ ]` |
+| M5.1 | BE | Employee registry on `members`: payout address, amount, currency; snapshot on each run | M2.1 | `[x]` salary edit `PATCH /api/organizations/:id/members/:memberId` (admins, salary only); runs snapshot it |
 | M5.2 | BE | `payrolls`, `payroll_leaves`, `payroll_events`, `payroll_removed_leaves` wired to `PayrollStore` | M0.11 | `[x]` migration `0007_payroll` with append-only triggers; events appended on confirmation only |
 | M5.3 | BE | Payroll funding as an M4 intent (`payroll_funding`): one `payroll` output per month (`monthlySchedule`), MPF root per month, **plus the Khoom fee output** (§11) | M5.2, M4.2 | `[x]` API and `backend/test/payroll-funding.test.ts`; devnet and preprod runs are M5.10 |
 | M5.4 | BE | Claim: `GET /api/me/claims` (claimable and claimed), `POST …/claim` builds `payrollClaim` with the proof; beneficiary signs and pays the fee; append `payroll_events` only once confirmed | M5.3 | `[x]` `POST /api/payrolls/:payrollId/claims`, `backend/test/payroll-claims.test.ts`; devnet walk-through is M5.10 |

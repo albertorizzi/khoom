@@ -1,14 +1,25 @@
-// Payroll for employees (PRD R6, docs/PAYROLL-PLAN.md §6.1): the caller's salaries across their
-// organizations, and the claim of one of them. A claim is then signed and sent like any
+// Payroll (PRD R6, docs/PAYROLL-PLAN.md §6.1): an organization's periods and one period for its
+// admins and signers; for employees, the caller's salaries across their organizations and the
+// claim of one of them. A claim is then signed and sent like any
 // transaction (`POST /api/transactions/:id/witnesses`), or withdrawn (`…/discard`).
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { CreateClaim, MyClaim, TransactionDetail, UtxoRef } from "@khoom/model";
+import {
+  CreateClaim,
+  MyClaim,
+  PayrollPeriod,
+  PayrollPeriodDetail,
+  TransactionDetail,
+  UtxoRef,
+  Uuid,
+} from "@khoom/model";
 import { Type } from "typebox";
 import { createClaim, myClaims } from "../payroll/claims.ts";
+import { organizationPayrolls, payrollDetail } from "../payroll/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
 import { transactionDetail } from "../transactions/views.ts";
 
 const PayrollParams = Type.Object({ payrollId: UtxoRef });
+const OrganizationParams = Type.Object({ id: Uuid });
 
 export const payrollRoutes: FastifyPluginAsyncTypebox = async (app) => {
   const db = app.db;
@@ -18,6 +29,18 @@ export const payrollRoutes: FastifyPluginAsyncTypebox = async (app) => {
     "/api/me/claims",
     { schema: { response: { 200: Type.Array(MyClaim) } } },
     async (request) => myClaims(db, sessionUserId(request)),
+  );
+
+  app.get(
+    "/api/organizations/:id/payrolls",
+    { schema: { params: OrganizationParams, response: { 200: Type.Array(PayrollPeriod) } } },
+    async (request) => organizationPayrolls(db, request.params.id, sessionUserId(request)),
+  );
+
+  app.get(
+    "/api/payrolls/:payrollId",
+    { schema: { params: PayrollParams, response: { 200: PayrollPeriodDetail } } },
+    async (request) => payrollDetail(db, request.params.payrollId, sessionUserId(request)),
   );
 
   app.post(

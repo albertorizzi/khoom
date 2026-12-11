@@ -8,6 +8,7 @@ import {
   Member,
   type Network,
   OrganizationSummary,
+  UpdateMember,
   Uuid,
 } from "@khoom/model";
 import { and, desc, eq } from "drizzle-orm";
@@ -21,6 +22,7 @@ import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
 
 const OrganizationParams = Type.Object({ id: Uuid });
+const MemberParams = Type.Object({ id: Uuid, memberId: Uuid });
 const InvitationParams = Type.Object({ id: Uuid, invitationId: Uuid });
 
 /** A salary goes with the employee role, and is more than nothing. */
@@ -134,6 +136,45 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         .orderBy(members.createdAt);
       // Pay is for the admins and for the member it concerns.
       return rows.map((row) => toMember(row, { showSalary: me.isAdmin || row.id === me.id }));
+    },
+  );
+
+  // An admin sets an employee's salary (M5.1); runs snapshot it, so a change applies to the next
+  // run only. The payout address is not here: it is the employee's, from their invitation.
+  app.patch(
+    "/api/organizations/:id/members/:memberId",
+    {
+      schema: {
+        params: MemberParams,
+        body: UpdateMember,
+        response: { 200: Member },
+      },
+    },
+    async (request) => {
+      await requireMembership(db, request.params.id, sessionUserId(request), { admin: true });
+      const [row] = await db
+        .select()
+        .from(members)
+        .where(
+          and(
+            eq(members.id, request.params.memberId),
+            eq(members.organizationId, request.params.id),
+          ),
+        );
+      if (!row) throw apiError(404, "MEMBER_NOT_FOUND", "There is no such member.");
+      const { salary } = request.body;
+      if (salary && !row.isEmployee) {
+        throw apiError(409, "NOT_AN_EMPLOYEE", `${row.displayName} is not an employee.`);
+      }
+      if (salary && BigInt(salary.quantity) <= 0n) {
+        throw apiError(422, "INVALID_SALARY", "A salary must be more than zero.");
+      }
+      const [updated] = await db
+        .update(members)
+        .set({ salaryUnit: salary?.unit ?? null, salaryQuantity: salary?.quantity ?? null })
+        .where(eq(members.id, row.id))
+        .returning();
+      return toMember(updated as typeof row);
     },
   );
 

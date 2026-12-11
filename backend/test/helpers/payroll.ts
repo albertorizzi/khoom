@@ -46,7 +46,7 @@ export const today = () => new Date().toISOString().slice(0, 10);
 
 export const send = (
   app: FastifyInstance,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   url: string,
   cookie: string,
   payload?: object,

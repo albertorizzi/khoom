@@ -234,9 +234,9 @@ export function ReclaimSummaryView({
       />
       <SectionPanel>
         <dl className="divide-y divide-border/60">
-          <Fact label="Payroll">
-            {summary.label ?? "Payroll"}, {people === "employees" ? "payday" : "unlock"}{" "}
-            {paydayText(summary.payday)}
+          <Fact label={people === "employees" ? "Payroll" : "Drop"}>
+            {summary.label ?? (people === "employees" ? "Payroll" : "Drop")},{" "}
+            {people === "employees" ? "payday" : "unlock"} {paydayText(summary.payday)}
           </Fact>
           <Fact label="Unclaimed">
             <span className="text-base font-semibold tabular-nums">

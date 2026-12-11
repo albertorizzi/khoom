@@ -37,12 +37,14 @@ export function DropSummary({
   treasuryName,
   title = "Review the drop",
   rewardsHref,
+  rewardsLabel = "Rewards page",
 }: {
   summary: RewardFundingSummary;
   treasuryName: string;
   title?: ReactNode;
-  /** Shown on a proposal's page: the way back to the rewards. */
+  /** Shown on a proposal's page: the way to the drop once it is funded, else to the rewards. */
   rewardsHref?: string;
+  rewardsLabel?: string;
 }) {
   const { fee, unit } = summary;
   const payrolls = payrollCount(summary);
@@ -57,7 +59,7 @@ export function DropSummary({
           action={
             rewardsHref ? (
               <Button variant="ghost" size="sm" asChild>
-                <Link href={rewardsHref}>Rewards page</Link>
+                <Link href={rewardsHref}>{rewardsLabel}</Link>
               </Button>
             ) : undefined
           }

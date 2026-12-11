@@ -10,7 +10,7 @@ import { client } from "@/network/client";
 import { queries } from "@/network/queries";
 
 /**
- * One transaction, polled while it is `submitted`. When a treasury creation confirms, the
+ * One transaction, polled while it is in flight. When a treasury creation confirms, the
  * treasuries and the organizations (their `treasuryCount`) are read again, once.
  */
 export function useTransaction(transactionId: string | undefined) {
@@ -35,8 +35,9 @@ export function useTransaction(transactionId: string | undefined) {
 }
 
 /**
- * Sends a signer's witness set. No retry: a second send is a 409, and the page shows the
- * refusal next to the button, so no toast on top of it.
+ * Sends a signer's witness set. No retry: a second send is a 409. A 503 after the witness was
+ * stored is not a loss either (`witnessWasKept`); the page reads the transaction again, so no
+ * toast on top of it.
  */
 export function useAddWitness(transactionId: string) {
   const queryClient = useQueryClient();

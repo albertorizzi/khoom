@@ -54,6 +54,7 @@ const API_TITLE: Record<string, string> = {
   INVALID_WALLET: "The wallet sent something unreadable",
   NO_SEED_UTXO: "Nothing in the wallet to start from",
   WALLET_TOO_POOR: "Not enough ADA in the wallet",
+  CREATION_IN_PROGRESS: "Already being created",
   ACCOUNT_NOT_FOUND: "No such treasury",
   TRANSACTION_NOT_FOUND: "No such transaction",
   WITNESS_NOT_A_SIGNER: "Your key is not needed here",
@@ -86,6 +87,8 @@ const API_SENTENCE: Record<string, string> = {
     "This is for the organization's admins. Ask one of them to do it, or to make you an admin.",
   WITNESS_NOT_A_SIGNER:
     "The wallet that signed is not one this transaction needs. Switch to the account whose key is in the signer list, then sign again.",
+  CREATION_IN_PROGRESS:
+    "A treasury is already being created from this wallet. Open it from the Treasury page and sign it there, instead of starting again.",
   TRANSACTION_CLOSED:
     "This transaction no longer takes signatures: it was submitted, replaced by a newer creation, or it failed. The page now shows where it stands.",
   CHAIN_NOT_CONFIGURED:

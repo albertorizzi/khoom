@@ -544,6 +544,23 @@ describe("transaction pipeline", () => {
     expect((await rowOf(s, transaction.id))?.status).toBe("confirmed");
   });
 
+  it("refuses a second witness from the same member while the submit is retried", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { transaction, wallet } = await signedWithFailingSubmit(s);
+    const res = await send(
+      s.app,
+      "POST",
+      `/api/transactions/${transaction.id}/witnesses`,
+      s.aliceCookie,
+      { witness: await wallet.signTx(transaction.unsignedCbor) },
+    );
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("ALREADY_SIGNED");
+    expect(await s.db.select().from(transactionSignatures)).toHaveLength(1);
+    expect((await rowOf(s, transaction.id))?.status).toBe("awaiting_signatures");
+  });
+
   it("keeps retrying while the chain stays unreachable", async () => {
     const s = await setup();
     await using _ = s.harness;

@@ -42,6 +42,42 @@ const API_TITLE: Record<string, string> = {
   ADDRESS_MISMATCH: "Signed by another key",
   UNSUPPORTED_CHAIN: "Not available yet",
   WALLET_TAKEN: "That wallet is taken",
+  // Treasuries and the transaction pipeline (docs/TREASURY-PLAN.md §4.2).
+  NOT_AN_ADMIN: "Only an admin can do this",
+  NO_SIGNERS: "No signers chosen",
+  NO_CARDANO_SIGNER: "A Cardano signer is needed",
+  CREATOR_NOT_A_SIGNER: "Your key is not in the set",
+  THRESHOLD_OUT_OF_RANGE: "That threshold does not fit",
+  DUPLICATE_SIGNER_KEY: "Two signers share a key",
+  NO_SEED_UTXO: "Nothing in the wallet to start from",
+  WALLET_TOO_POOR: "Not enough ADA in the wallet",
+  WITNESS_NOT_A_SIGNER: "Signed by a key the transaction does not need",
+  TRANSACTION_CLOSED: "This transaction is closed",
+};
+
+/**
+ * Sentences for the codes whose API message is not enough on its own: they say what to do
+ * next. Any other code shows the API's own sentence.
+ */
+const API_SENTENCE: Record<string, string> = {
+  NOT_AN_ADMIN: "Creating or renaming a treasury is for the organization's admins.",
+  NO_SIGNERS: "Choose at least one signer: a treasury with nobody to approve could never spend.",
+  NO_CARDANO_SIGNER:
+    "Choose at least one signer on a Cardano wallet: they sign the transaction body, so a person sees the whole transaction before it leaves.",
+  CREATOR_NOT_A_SIGNER:
+    "You sign the creation, so your own Cardano key has to be one of the signers. Keep yourself in the set, and connect the Cardano wallet you signed in with.",
+  THRESHOLD_OUT_OF_RANGE:
+    "The number of signatures must be at least 1 and at most the number of signers.",
+  DUPLICATE_SIGNER_KEY:
+    "Two of the chosen signers sign with the same key. Keep one of them: a key counts once.",
+  NO_SEED_UTXO:
+    "Your wallet has no UTxO the treasury can be built from. Send a few ADA to it from another wallet, or to itself, and try again.",
+  WALLET_TOO_POOR:
+    "Your wallet cannot cover the creation: the fee, the ADA that stays with the settings NFT, the refundable stake deposit, and collateral on top. Add ADA, ideally as more than one UTxO, and try again.",
+  WITNESS_NOT_A_SIGNER:
+    "The wallet that signed is not one this transaction needs. Switch to the account whose key is in the signer list, then sign again.",
+  TRANSACTION_CLOSED:
+    "This transaction is no longer waiting for signatures: it was submitted, failed or expired. Reload to see where it stands.",
 };
 
 /** A wallet refusing, missing or sitting on the wrong network is its own kind of failure. */
@@ -70,8 +106,9 @@ export function errorNotice(error: unknown): ErrorNotice {
     if (isClientCode(error.code)) return CLIENT_NOTICE[error.code];
     return {
       title: API_TITLE[error.code] ?? "That did not go through",
-      // The API writes a full sentence for the user; the code is only for us.
-      description: error.message,
+      // The API writes a full sentence for the user; the code is only for us. A few codes
+      // carry a sentence of ours that also says what to do.
+      description: API_SENTENCE[error.code] ?? error.message,
     };
   }
 

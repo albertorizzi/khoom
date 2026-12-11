@@ -58,7 +58,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
         : "A multisig smart account: you choose how many of the signers must approve, and no outflow leaves without them. Deposits are plain payments to its address.",
       done: hasTreasury,
       blocked: !hasSigners,
-      href: admin || hasTreasury ? at("treasury") : undefined,
+      href: admin || organization.roles.isSigner ? at("treasury") : undefined,
     },
     {
       icon: Receipt,
@@ -165,7 +165,17 @@ export default function OrganizationPage() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <Section>
-            <SectionHeader icon={Landmark} title="Treasury" />
+            <SectionHeader
+              icon={Landmark}
+              title="Treasury"
+              action={
+                organization.roles.isAdmin || organization.roles.isSigner ? (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href={`/o/${organization.id}/treasury`}>Open</Link>
+                  </Button>
+                ) : undefined
+              }
+            />
             <SectionPanel divided={false} className="p-3.5">
               {treasuryCount > 0 ? (
                 <p className="text-xs text-pretty text-muted-foreground">

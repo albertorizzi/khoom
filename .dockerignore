@@ -1,0 +1,29 @@
+# Build context of backend/Dockerfile and frontend/Dockerfile (both built from the repo root).
+.git
+.github
+.claude
+.superpowers
+.agents
+**/node_modules
+**/.DS_Store
+
+# Build outputs: each image rebuilds them.
+blueprint/plutus.json
+blueprint/addresses.json
+on-chain/build
+on-chain/plutus.json
+off-chain/dist
+off-chain/src/*.generated.ts
+frontend/.next
+frontend/tsconfig.tsbuildinfo
+
+# Secrets and local state never enter an image: the deployment sets them as variables.
+backend/.env
+backend/.data
+off-chain/.env
+**/.env*.local
+
+# Not needed to build or run the app.
+devnet
+docs
+spec

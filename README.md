@@ -21,6 +21,8 @@ Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Ge
 |---|---|
 | _to be filled at deployment_ | |
 
+The demo runs as two Docker images built from the repo root: `backend/Dockerfile` (compiles the validators with Aiken, then serves the API on :4000) and `frontend/Dockerfile` (Next.js standalone on :3000, with `NEXT_PUBLIC_API_URL` as a build argument). The API reads `DATABASE_URL`, `DEMETER_API_KEY` and `CORS_ORIGINS` from its environment. The `Docker` workflow builds and starts both images on every pull request.
+
 ## Architecture
 
 ```

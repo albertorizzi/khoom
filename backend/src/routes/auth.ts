@@ -12,6 +12,7 @@ import {
 } from "@khoom/model";
 import { ProofError, verifyProof } from "@khoom/off-chain";
 import { and, eq, gt, isNull } from "drizzle-orm";
+import { checkSignInAddress } from "../auth/address.ts";
 import { CHALLENGE_TTL_MS, newNonce, signInMessage } from "../auth/message.ts";
 import { createSession, destroySession, SESSION_COOKIE, sessionUser } from "../auth/session.ts";
 import type { Db } from "../db/client.ts";
@@ -26,36 +27,6 @@ const PROOF_ERROR_CODE = {
   "unsigned-address": "INVALID_ADDRESS",
   "unsupported-chain": "UNSUPPORTED_CHAIN",
 } as const;
-
-/**
- * An address must belong to the chain it claims and to the network this API serves: a
- * mainnet address on preprod is a mistake worth catching before anything is signed.
- */
-function checkAddress(chain: Chain, address: string, network: Network): void {
-  if (chain === "bitcoin") {
-    // The key can be recovered, but not matched to a Bitcoin address without its encoding
-    // (P2PKH, P2WPKH, P2TR): signing in with Bitcoin is P1.
-    throw apiError(
-      400,
-      "UNSUPPORTED_CHAIN",
-      "Signing in with a Bitcoin wallet is not available yet.",
-    );
-  }
-  if (chain === "ethereum") {
-    if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
-      throw apiError(400, "INVALID_ADDRESS", "That is not an Ethereum address.");
-    }
-    return;
-  }
-  const prefix = network === "mainnet" ? "addr1" : "addr_test1";
-  if (!address.startsWith(prefix)) {
-    throw apiError(
-      400,
-      "WRONG_NETWORK",
-      `That wallet is not on ${network}. Switch it and connect again.`,
-    );
-  }
-}
 
 /**
  * Reads the challenge and marks it used in the same statement: of two verifies of one
@@ -129,21 +100,21 @@ export const authRoutes: FastifyPluginAsyncTypebox<{
     "/api/auth/challenge",
     { schema: { body: ChallengeRequest, response: { 200: Challenge } } },
     async ({ body }) => {
-      checkAddress(body.chain, body.address, opts.network);
+      const address = checkSignInAddress(body.chain, body.address, opts.network);
       const issuedAt = new Date();
       const expiresAt = new Date(issuedAt.getTime() + CHALLENGE_TTL_MS);
       const nonce = newNonce();
       const message = signInMessage({
         domain: opts.domain,
         chain: body.chain,
-        address: body.address,
+        address,
         nonce,
         issuedAt,
         expiresAt,
       });
       const [row] = await db
         .insert(authChallenges)
-        .values({ chain: body.chain, address: body.address, nonce, message, expiresAt })
+        .values({ chain: body.chain, address, nonce, message, expiresAt })
         .returning();
       if (!row) throw new Error("the challenge was not stored");
       return { challengeId: row.id, message, expiresAt: expiresAt.toISOString() };

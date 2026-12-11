@@ -91,13 +91,16 @@
   --accent-foreground: var(--primary);
   --destructive: oklch(0.577 0.245 27.325);
   --border: color-mix(in srgb, var(--neutral-base) 24%, var(--card));
-  --input: color-mix(in srgb, var(--neutral-base) 75%, var(--foreground));
+  /* The surface a field is *filled* with, not its border: barely off the card, so an input
+     reads as a place to type rather than as a dark slab. Its hairline is `--border`. */
+  --input: color-mix(in srgb, var(--neutral-base) 12%, var(--card));
   --ring: var(--primary);
   --chart-1: var(--primary);
   --chart-2: color-mix(in srgb, var(--primary) 65%, var(--card));
   --chart-3: var(--foreground);
   --chart-4: color-mix(in srgb, var(--primary) 35%, var(--neutral-base));
   --chart-5: color-mix(in srgb, var(--primary) 75%, var(--foreground));
+  --section-frame: color-mix(in srgb, var(--neutral-base) 16%, var(--background));
   --radius: 0.625rem;
   --sidebar: color-mix(in srgb, var(--background) 45%, var(--card));
   --sidebar-foreground: var(--foreground);
@@ -128,8 +131,9 @@
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.704 0.191 22.216);
   --border: color-mix(in srgb, var(--neutral-base) 18%, var(--card));
-  --input: color-mix(in srgb, var(--neutral-base) 60%, var(--card));
+  --input: color-mix(in srgb, var(--neutral-base) 10%, var(--background));
   --ring: var(--primary);
+  --section-frame: color-mix(in srgb, var(--background) 65%, var(--card));
   --chart-1: var(--primary);
   --chart-2: var(--neutral-base);
   --chart-3: var(--foreground);
@@ -143,6 +147,14 @@
   --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: color-mix(in srgb, var(--neutral-base) 12%, var(--sidebar));
   --sidebar-ring: var(--ring);
+}
+
+/* The band a section sits in (`components/ui/section.tsx`): one step behind the panel it
+   holds, so the panel reads as the content and the band around it as the label. It is set
+   per theme because "one step behind" runs the other way in the dark: the page is the
+   darkest tone there, and the card the lightest. */
+@utility section-frame {
+  background: var(--section-frame);
 }
 
 .dashboard-sidebar {

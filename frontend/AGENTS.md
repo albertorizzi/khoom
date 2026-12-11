@@ -21,8 +21,28 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Keep `app/` limited to pages, layouts and Next.js file conventions.
 - Put providers in `components/providers/`, one file per provider, composed in `index.tsx`.
 - Add shadcn components only when needed through the CLI; keep shared primitives in `components/ui/`.
+- **A page is a stack of sections** (`components/ui/section.tsx`): a band that says what the
+  section is — icon, title, count, its one action — over a panel that holds the content, with
+  rows divided by a hairline and never boxed one by one. `Surface` is for things that float
+  above the page (the header bars, the login's switcher), not for the page's own content.
+- **`--input` is the surface a field is filled with**, not its border: a field is `bg-input`
+  with a `border-border` hairline. A new field reuses `Input` or `Select` and sets no colour
+  of its own.
 - Use Manrope from `next/font/google` and the theme tokens in `app/globals.css`.
-- Run `npm run check` from the root for shared Biome checks and Next.js ESLint.
+- Run `npm run check` from the root for shared Biome checks and Next.js ESLint, and
+  `npx next build` before opening a PR: it refuses things the typecheck and the linter accept
+  (see the two rules below).
+- **A navigation hook needs a `<Suspense>` above it.** `usePathname`, `useParams`,
+  `useSearchParams` and the segment hooks have no value while Next prerenders the static shell,
+  so a client component that calls one outside a boundary **fails the build** on every dynamic
+  route (`node_modules/next/dist/docs/messages/blocking-prerender-client-hook.md`). Put the hook
+  in the smallest component you can and wrap it, with a fallback of the same shape:
+  `app/(private)/layout.tsx` does it for the sidebar, `app/(private)/o/[orgId]/layout.tsx` for
+  the organization it resolves, `app/(public)/invite/[id]/page.tsx` for the invitation. Prefer
+  this to `export const instant = false`, which makes the whole route blocking.
+- **Set no state from an effect.** `react-hooks/set-state-in-effect` is an error here, not a
+  warning: reset a form in the handler that closes it, and navigate from a mutation's
+  `onSuccess`, not from an effect watching the session.
 
 ## Calling the API
 

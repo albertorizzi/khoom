@@ -51,6 +51,7 @@ const WALLET_TITLE: Record<WalletErrorReason, string> = {
   "wrong-network": "Wallet on the wrong network",
   "no-address": "No address from the wallet",
   unsupported: "That wallet cannot do this",
+  "unsupported-address": "Use a supported Bitcoin address",
   failed: "The wallet could not finish",
 };
 

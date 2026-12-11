@@ -133,8 +133,8 @@ verifyProof(chain, { message, address, proof }): Promise<{ key: string }>
   payment key hash of the address (`deserializeAddress`).
 - `ethereum`: `recoverEthereumPublicKey(message, signature)`, then `ethereumAddress(key)` compared
   with `address`, case-insensitive.
-- `bitcoin`: `recoverBitcoinPublicKey(message, signature)`; the address comparison needs the
-  address encoding, so P0 stores the key and leaves Bitcoin sign-in to P1, as the PRD says.
+- `bitcoin`: `recoverBitcoinPublicKey(message, signature)`, then compare the recovered key
+  against the decoded P2PKH, P2SH-P2WPKH or P2WPKH address. See [wallet auth](../spec/wallet-auth.md).
 - Throws a typed `ProofError` the route maps to one `ApiError` code.
 
 Unit tests with fixed vectors: `ethereumWalletSign` and `bitcoinWalletSign` already produce what a
@@ -226,8 +226,8 @@ S1 and S3 can go in parallel with S0. S5 can start against the shapes of S1 befo
 5. **Deploy domains:** the dApp and the API under the same registrable domain, so the cookie stays
    `SameSite=Lax`. Otherwise `SameSite=None; Secure`, and third-party cookie blocking becomes a
    demo-day risk.
-6. **Bitcoin sign-in stays P1:** the key is stored when a Bitcoin wallet is used, but P0 ships
-   Cardano and Ethereum only.
+6. **Bitcoin added 11 Dec:** Unisat and Xverse compact ECDSA sign-in and linking are included.
+   Taproot / BIP-322 and hardware-wallet compatibility stay P1.
 
 ## 6. Risks
 

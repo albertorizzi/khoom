@@ -1,11 +1,17 @@
 // Sign-in: what must pass, and the five ways in which it must fail (PRD R1).
 import type { Challenge, SessionUser } from "@khoom/model";
-import { ethereumAddress, ethereumWalletSign, publicKeyFor } from "@khoom/off-chain";
+import {
+  bitcoinWalletSign,
+  ethereumAddress,
+  ethereumWalletSign,
+  publicKeyFor,
+} from "@khoom/off-chain";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import { authChallenges } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
+import { BTC_ADDRESS, BTC_KEY, signInEthereum } from "./helpers/auth.ts";
 
 const key = (byte: string) => Uint8Array.from(Buffer.from(byte.repeat(32), "hex"));
 
@@ -74,15 +80,15 @@ describe("POST /api/auth/challenge", () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it("says Bitcoin sign-in is not available yet", async () => {
+  it("refuses an unsupported Bitcoin address before asking for a signature", async () => {
     await using harness = await testApp();
     const res = await harness.app.inject({
       method: "POST",
       url: "/api/auth/challenge",
-      payload: { chain: "bitcoin", address: "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2" },
+      payload: { chain: "bitcoin", address: `bc1p${"q".repeat(58)}` },
     });
     expect(res.statusCode).toBe(400);
-    expect(res.json().code).toBe("UNSUPPORTED_CHAIN");
+    expect(res.json().code).toBe("INVALID_ADDRESS");
   });
 });
 
@@ -332,5 +338,74 @@ describe("POST /api/auth/link", () => {
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe("WALLET_TAKEN");
+  });
+});
+
+describe("Bitcoin authentication", () => {
+  it("proves a long challenge, opens a session with the recovered key, and refuses replay", async () => {
+    await using harness = await testApp();
+    const issued = await harness.app.inject({
+      method: "POST",
+      url: "/api/auth/challenge",
+      payload: { chain: "bitcoin", address: BTC_ADDRESS.toUpperCase() },
+    });
+    expect(issued.statusCode).toBe(200);
+    const { challengeId, message } = issued.json() as Challenge;
+    expect(Buffer.byteLength(message)).toBeGreaterThan(252);
+    expect(message).toContain(BTC_ADDRESS);
+    const payload = {
+      challengeId,
+      proof: { chain: "bitcoin", signature: bitcoinWalletSign(BTC_KEY, message) },
+    };
+    const res = await harness.app.inject({ method: "POST", url: "/api/auth/verify", payload });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().wallets[0]).toMatchObject({
+      chain: "bitcoin",
+      address: BTC_ADDRESS,
+      key: publicKeyFor("bitcoin", BTC_KEY),
+    });
+    expect(cookieOf(res)).toMatchObject({ httpOnly: true });
+    const replay = await harness.app.inject({ method: "POST", url: "/api/auth/verify", payload });
+    expect(replay.json().code).toBe("CHALLENGE_INVALID");
+  });
+
+  it("links a Bitcoin wallet to the existing user and refuses an impersonated address", async () => {
+    await using harness = await testApp();
+    const cookie = await signInEthereum(harness.app, ALICE);
+    const issue = () =>
+      harness.app.inject({
+        method: "POST",
+        url: "/api/auth/challenge",
+        payload: { chain: "bitcoin", address: BTC_ADDRESS },
+      });
+    const bad = (await issue()).json() as Challenge;
+    const refused = await harness.app.inject({
+      method: "POST",
+      url: "/api/auth/link",
+      headers: { cookie },
+      payload: {
+        challengeId: bad.challengeId,
+        proof: { chain: "bitcoin", signature: bitcoinWalletSign(BOB, bad.message) },
+      },
+    });
+    expect(refused.statusCode).toBe(401);
+    expect(refused.json().code).toBe("ADDRESS_MISMATCH");
+    const good = (await issue()).json() as Challenge;
+    const linked = await harness.app.inject({
+      method: "POST",
+      url: "/api/auth/link",
+      headers: { cookie },
+      payload: {
+        challengeId: good.challengeId,
+        proof: { chain: "bitcoin", signature: bitcoinWalletSign(BTC_KEY, good.message) },
+      },
+    });
+    expect(linked.statusCode).toBe(200);
+    expect(
+      linked
+        .json()
+        .wallets.map((w: { chain: string }) => w.chain)
+        .sort(),
+    ).toEqual(["bitcoin", "ethereum"]);
   });
 });

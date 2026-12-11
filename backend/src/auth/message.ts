@@ -3,7 +3,7 @@
 // an invitation (R2), with another purpose.
 
 import { randomBytes } from "node:crypto";
-import type { Chain } from "@khoom/model";
+import type { Chain, InvitedRoles } from "@khoom/model";
 
 /** How long a challenge is good for (PRD R1: five minutes). */
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -48,5 +48,49 @@ export function signInMessage({
     `Nonce: ${nonce}`,
     `Issued at: ${issuedAt.toISOString()}`,
     `Expires at: ${expiresAt.toISOString()}`,
+  ].join("\n");
+}
+
+/** The roles of an invitation, as a sentence reads them. */
+function rolesText({ isAdmin, isSigner, isEmployee }: InvitedRoles): string {
+  const roles = [isAdmin && "an admin", isSigner && "a signer", isEmployee && "an employee"].filter(
+    Boolean,
+  );
+  return roles.join(" and ");
+}
+
+/**
+ * What a signer signs to accept an invitation (PRD R2). It names the organization, the role
+ * and the invitation, which is good once: accepting closes it, so the signature cannot be
+ * replayed. Built from the invitation alone, so the API need not store it.
+ */
+export function invitationMessage({
+  domain,
+  organizationName,
+  invitationId,
+  chain,
+  address,
+  roles,
+}: {
+  domain: string;
+  organizationName: string;
+  invitationId: string;
+  chain: Chain;
+  address: string;
+  roles: InvitedRoles;
+}): string {
+  const signer = roles.isSigner
+    ? "Your key becomes one of the treasury's signers: no spend leaves it without enough of them."
+    : roles.isEmployee
+      ? "You will be paid at this address."
+      : "You can manage the organization and invite members.";
+  return [
+    `${domain} invites you to join ${organizationName} as ${rolesText(roles)}.`,
+    "",
+    `Signing accepts the invitation with your ${CHAIN_LABEL[chain]} wallet. ${signer}`,
+    "It authorises no transaction and costs no fee.",
+    "",
+    `Address: ${address}`,
+    `Invitation: ${invitationId}`,
   ].join("\n");
 }

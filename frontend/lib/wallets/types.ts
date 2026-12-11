@@ -13,13 +13,15 @@ export type Chain = "cardano" | "evm" | "btc";
 
 export const CHAINS: readonly Chain[] = ["cardano", "evm", "btc"];
 
-/**
- * The chains Khoom can sign in with today. A Bitcoin key is already a valid signer on chain,
- * but matching a BIP-137 signature to a Bitcoin address needs that address's encoding
- * (P2PKH, P2WPKH, P2TR), so the browser flow is P1 (PRD §9) and the API refuses it. The
- * picker says so instead of letting the click fail.
- */
-export const SIGN_IN_CHAINS: readonly Chain[] = ["cardano", "evm"];
+/** All three chains can prove their key to the backend. */
+export const SIGN_IN_CHAINS: readonly Chain[] = CHAINS;
+
+/** Ethereum and Bech32 ignore case; Bitcoin Base58 addresses must match exactly. */
+export function sameWalletAddress(chain: Chain, a: string, b: string): boolean {
+  return chain === "evm" || (chain === "btc" && /^(bc|tb)1/i.test(a))
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
+}
 
 export const CHAIN_LABEL: Record<Chain, string> = {
   cardano: "Cardano",
@@ -92,6 +94,7 @@ export type WalletErrorReason =
   | "wrong-network"
   | "no-address"
   | "unsupported"
+  | "unsupported-address"
   | "failed";
 
 /** Thrown with a `reason` the UI turns into a sentence. */
@@ -112,6 +115,8 @@ export const WALLET_ERROR_MESSAGE: Record<WalletErrorReason, string> = {
   "wrong-network": "That wallet is on the wrong network.",
   "no-address": "The wallet exposed no address. Unlock it and try again.",
   unsupported: "This wallet cannot sign a message. Use another one for now.",
+  "unsupported-address":
+    "Use a Bitcoin Legacy or SegWit payment address. Taproot is not supported yet.",
   failed: "The wallet could not complete the request.",
 };
 

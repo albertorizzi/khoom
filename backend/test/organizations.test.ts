@@ -1,0 +1,601 @@
+// Organizations, members and invitations (PRD R2): who sees what, which wallets can be
+// invited, and that an invitation is accepted once, by the invited key only.
+import type { Invitation, InvitationPreview, Member, OrganizationSummary } from "@khoom/model";
+import {
+  bitcoinWalletSign,
+  cardanoTestWallet,
+  ethereumWalletSign,
+  publicKeyFor,
+} from "@khoom/off-chain";
+import type { FastifyInstance } from "fastify";
+import { beforeAll, describe, expect, it } from "vitest";
+import { testApp } from "./helpers/app.ts";
+import {
+  BTC_ADDRESS,
+  BTC_KEY,
+  type CardanoTestWallet,
+  ethAddressOf,
+  ethKey,
+  ethPublicKeyOf,
+  MNEMONIC_A,
+  MNEMONIC_B,
+  signInBitcoin,
+  signInCardano,
+  signInEthereum,
+} from "./helpers/auth.ts";
+
+const ADMIN = ethKey("11");
+const SIGNER = ethKey("22");
+const STRANGER = ethKey("33");
+const SALARY = { unit: "lovelace", quantity: "2500000000" };
+const SCRIPT_ADDRESS = "addr_test1wz097h06r5kqfndaq8qprtcpy22cpjmm5gz2k5cdqvm07mq4jm64h";
+
+let alice: CardanoTestWallet;
+let bob: CardanoTestWallet;
+beforeAll(async () => {
+  alice = await cardanoTestWallet(MNEMONIC_A);
+  bob = await cardanoTestWallet(MNEMONIC_B);
+});
+
+const send = (
+  app: FastifyInstance,
+  method: "GET" | "POST",
+  url: string,
+  cookie?: string,
+  payload?: object,
+) => app.inject({ method, url, payload, headers: cookie ? { cookie } : undefined });
+
+async function createOrganization(app: FastifyInstance, cookie: string, name = "Acme") {
+  const res = await send(app, "POST", "/api/organizations", cookie, {
+    name,
+    displayName: "Ada",
+  });
+  expect(res.statusCode).toBe(200);
+  return res.json() as OrganizationSummary;
+}
+
+async function invite(app: FastifyInstance, cookie: string, orgId: string, body: object) {
+  return send(app, "POST", `/api/organizations/${orgId}/invitations`, cookie, {
+    displayName: "Invitee",
+    ...body,
+  });
+}
+
+async function invited(app: FastifyInstance, cookie: string, orgId: string, body: object) {
+  const res = await invite(app, cookie, orgId, body);
+  expect(res.statusCode).toBe(200);
+  return res.json() as Invitation;
+}
+
+const signerOnly = { isSigner: true, isEmployee: false };
+const employeeOnly = { isSigner: false, isEmployee: true };
+
+/** An admin, their organization, and the app. */
+async function withOrganization() {
+  const harness = await testApp();
+  const admin = await signInEthereum(harness.app, ADMIN);
+  const org = await createOrganization(harness.app, admin);
+  return { harness, app: harness.app, admin, org };
+}
+
+describe("organizations", () => {
+  it.each(["cardano", "ethereum", "bitcoin"] as const)(
+    "makes the creator a signer with their verified %s wallet",
+    async (chain) => {
+      await using harness = await testApp();
+      const { app } = harness;
+      const cookie =
+        chain === "cardano"
+          ? await signInCardano(app, alice)
+          : chain === "bitcoin"
+            ? await signInBitcoin(app)
+            : await signInEthereum(app, ADMIN);
+      const key =
+        chain === "cardano"
+          ? alice.keyHash
+          : chain === "bitcoin"
+            ? publicKeyFor("bitcoin", BTC_KEY)
+            : ethPublicKeyOf(ADMIN);
+      const signerWallet = { chain, key };
+      const res = await send(app, "POST", "/api/organizations", cookie, {
+        name: "Acme",
+        displayName: "Ada",
+        signerWallet,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().roles).toEqual({ isAdmin: true, isSigner: true, isEmployee: false });
+      const members = await send(app, "GET", `/api/organizations/${res.json().id}/members`, cookie);
+      expect(members.json()).toHaveLength(1);
+      expect(members.json()[0].signer).toEqual(signerWallet);
+    },
+  );
+
+  it("refuses another user's signing wallet before creating the organization", async () => {
+    await using harness = await testApp();
+    const { app } = harness;
+    const admin = await signInEthereum(app, ADMIN);
+    await signInEthereum(app, SIGNER);
+    const res = await send(app, "POST", "/api/organizations", admin, {
+      name: "Acme",
+      displayName: "Ada",
+      signerWallet: { chain: "ethereum", key: ethPublicKeyOf(SIGNER) },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe("WALLET_NOT_LINKED");
+    expect((await send(app, "GET", "/api/organizations", admin)).json()).toEqual([]);
+  });
+
+  it("makes their creator an admin, and lists them for their members only", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    expect(org.roles).toEqual({ isAdmin: true, isSigner: false, isEmployee: false });
+
+    const mine = await send(app, "GET", "/api/organizations", admin);
+    expect((mine.json() as OrganizationSummary[]).map((o) => o.id)).toEqual([org.id]);
+
+    const stranger = await signInEthereum(app, STRANGER);
+    expect((await send(app, "GET", "/api/organizations", stranger)).json()).toEqual([]);
+    const peek = await send(app, "GET", `/api/organizations/${org.id}`, stranger);
+    expect(peek.statusCode).toBe(403);
+    expect(peek.json().code).toBe("NOT_A_MEMBER");
+    expect(
+      (await send(app, "GET", `/api/organizations/${org.id}/members`, stranger)).statusCode,
+    ).toBe(403);
+  });
+
+  it("answers 403, not 404, for an organization that does not exist", async () => {
+    const { harness, app, admin } = await withOrganization();
+    await using _ = harness;
+    const res = await send(app, "GET", `/api/organizations/${crypto.randomUUID()}`, admin);
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("needs a session", async () => {
+    await using harness = await testApp();
+    expect((await send(harness.app, "GET", "/api/organizations")).statusCode).toBe(401);
+    const res = await send(harness.app, "POST", "/api/organizations", undefined, {
+      name: "Acme",
+      displayName: "Ada",
+    });
+    expect(res.statusCode).toBe(401);
+  });
+});
+
+describe("inviting", () => {
+  it.each([
+    [
+      "an invalid Cardano address",
+      { chain: "cardano", address: "addr_test1qqqqqq", roles: signerOnly },
+      "INVALID_ADDRESS",
+    ],
+    [
+      "a mainnet address on preprod",
+      { chain: "cardano", address: `addr1${"q".repeat(50)}`, roles: signerOnly },
+      "WRONG_NETWORK",
+    ],
+    [
+      "a script address",
+      { chain: "cardano", address: SCRIPT_ADDRESS, roles: signerOnly },
+      "SCRIPT_ADDRESS",
+    ],
+    [
+      "an invalid Ethereum address",
+      { chain: "ethereum", address: "0x1234567890", roles: signerOnly },
+      "INVALID_ADDRESS",
+    ],
+    [
+      "an employee on Ethereum",
+      { chain: "ethereum", address: ethAddressOf(SIGNER), roles: employeeOnly, salary: SALARY },
+      "EMPLOYEE_NEEDS_CARDANO",
+    ],
+    [
+      "a Bitcoin employee",
+      { chain: "bitcoin", address: BTC_ADDRESS, roles: employeeOnly, salary: SALARY },
+      "EMPLOYEE_NEEDS_CARDANO",
+    ],
+    [
+      "no role",
+      {
+        chain: "ethereum",
+        address: ethAddressOf(SIGNER),
+        roles: { isSigner: false, isEmployee: false },
+      },
+      "NO_ROLE",
+    ],
+    [
+      "an employee without a salary",
+      { chain: "cardano", address: "", roles: employeeOnly },
+      "SALARY_REQUIRED",
+    ],
+    [
+      "a salary for a signer",
+      { chain: "ethereum", address: ethAddressOf(SIGNER), roles: signerOnly, salary: SALARY },
+      "SALARY_NOT_EMPLOYEE",
+    ],
+    [
+      "a salary of zero",
+      {
+        chain: "cardano",
+        address: "",
+        roles: employeeOnly,
+        salary: { unit: "lovelace", quantity: "0" },
+      },
+      "SALARY_ZERO",
+    ],
+  ])("refuses %s", async (_, body, code) => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _h = harness;
+    const payload = { ...body, address: body.address || alice.address };
+    const res = await invite(app, admin, org.id, payload);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe(code);
+  });
+
+  it("keeps one pending invitation per wallet, and another after a revoke", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const body = { chain: "cardano", address: alice.address, roles: signerOnly };
+    const first = await invited(app, admin, org.id, body);
+    // Another address of the same key is the same wallet.
+    const again = await invite(app, admin, org.id, { ...body, address: alice.enterpriseAddress });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().code).toBe("ALREADY_INVITED");
+
+    const revoked = await send(
+      app,
+      "POST",
+      `/api/organizations/${org.id}/invitations/${first.id}/revoke`,
+      admin,
+    );
+    expect((revoked.json() as Invitation).status).toBe("revoked");
+    expect((await invite(app, admin, org.id, body)).statusCode).toBe(200);
+  });
+
+  it("is for admins only", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    // A signer is a member, not an admin.
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    const signer = await signInEthereum(app, SIGNER);
+    await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, inv.acceptMessage) },
+    });
+
+    const res = await invite(app, signer, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: signerOnly,
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe("NOT_AN_ADMIN");
+    expect(
+      (await send(app, "GET", `/api/organizations/${org.id}/invitations`, signer)).statusCode,
+    ).toBe(403);
+  });
+});
+
+describe("accepting", () => {
+  it("gives an invited admin management access without making them a signer", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "bitcoin",
+      address: BTC_ADDRESS,
+      roles: { isAdmin: true, isSigner: false, isEmployee: false },
+    });
+    const preview = await send(app, "GET", `/api/invitations/${inv.id}`);
+    expect(preview.json().roles.isAdmin).toBe(true);
+    expect(inv.acceptMessage).toContain("an admin");
+    const cookie = await signInBitcoin(app);
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {});
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles).toEqual({ isAdmin: true, isSigner: false, isEmployee: false });
+    expect(res.json().signer).toBeNull();
+    expect(
+      (
+        await invite(app, cookie, org.id, {
+          chain: "ethereum",
+          address: ethAddressOf(SIGNER),
+          roles: signerOnly,
+        })
+      ).statusCode,
+    ).toBe(200);
+  });
+
+  it("requires a valid signature for an Admin and Signer invitation", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: { isAdmin: true, isSigner: true, isEmployee: false },
+    });
+    const cookie = await signInEthereum(app, SIGNER);
+    const accept = (payload: object) =>
+      send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, payload);
+    expect((await accept({})).json().code).toBe("PROOF_REQUIRED");
+    const res = await accept({
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, inv.acceptMessage) },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles).toEqual({ isAdmin: true, isSigner: true, isEmployee: false });
+    expect(res.json().signer).toEqual({ chain: "ethereum", key: ethPublicKeyOf(SIGNER) });
+    expect(
+      (await send(app, "GET", `/api/organizations/${org.id}/invitations`, cookie)).statusCode,
+    ).toBe(200);
+  });
+
+  it("adds Admin to an existing signer without losing their signing key", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const cookie = await signInEthereum(app, SIGNER);
+    const signerInv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    await send(app, "POST", `/api/invitations/${signerInv.id}/accept`, cookie, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, signerInv.acceptMessage) },
+    });
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: { isAdmin: true, isSigner: false, isEmployee: false },
+    });
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {});
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles).toEqual({ isAdmin: true, isSigner: true, isEmployee: false });
+    expect(res.json().signer).toEqual({ chain: "ethereum", key: ethPublicKeyOf(SIGNER) });
+    expect(
+      (await send(app, "GET", `/api/organizations/${org.id}/members`, admin)).json(),
+    ).toHaveLength(2);
+  });
+
+  it("accepts a Bitcoin signer only with the invited address and its own signature", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "bitcoin",
+      address: BTC_ADDRESS.toUpperCase(),
+      roles: signerOnly,
+    });
+    const signer = await signInBitcoin(app);
+    const pending = (await send(app, "GET", "/api/invitations", signer)).json() as Invitation[];
+    expect(pending.map((i) => i.id)).toEqual([inv.id]);
+    const stranger = await signInEthereum(app, STRANGER);
+    const proof = { chain: "bitcoin", signature: bitcoinWalletSign(BTC_KEY, inv.acceptMessage) };
+    const notInvited = await send(app, "POST", `/api/invitations/${inv.id}/accept`, stranger, {
+      proof,
+    });
+    expect(notInvited.json().code).toBe("NOT_INVITEE");
+    const wrongKey = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof: { chain: "bitcoin", signature: bitcoinWalletSign(STRANGER, inv.acceptMessage) },
+    });
+    expect(wrongKey.json().code).toBe("ADDRESS_MISMATCH");
+    const accepted = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof,
+    });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.json().signer).toEqual({
+      chain: "bitcoin",
+      key: publicKeyFor("bitcoin", BTC_KEY),
+    });
+    expect((await send(app, "GET", "/api/invitations", signer)).json()).toEqual([]);
+    const replay = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, { proof });
+    expect(replay.json().code).toBe("INVITATION_CLOSED");
+  });
+
+  it("makes an Ethereum signer of the key that signed, recovered from the signature", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    expect(inv.acceptMessage).toContain(inv.id);
+    expect(inv.acceptMessage).toContain("Acme");
+
+    const signer = await signInEthereum(app, SIGNER);
+    const pending = (await send(app, "GET", "/api/invitations", signer)).json() as Invitation[];
+    expect(pending.map((i) => i.id)).toEqual([inv.id]);
+
+    const unsigned = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {});
+    expect(unsigned.statusCode).toBe(400);
+    expect(unsigned.json().code).toBe("PROOF_REQUIRED");
+
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, inv.acceptMessage) },
+    });
+    expect(res.statusCode).toBe(200);
+    const member = res.json() as Member;
+    expect(member.roles).toEqual({ isAdmin: false, isSigner: true, isEmployee: false });
+    expect(member.signer).toEqual({ chain: "ethereum", key: ethPublicKeyOf(SIGNER) });
+
+    expect((await send(app, "GET", "/api/invitations", signer)).json()).toEqual([]);
+    const orgs = (await send(app, "GET", "/api/organizations", signer)).json();
+    expect(orgs).toHaveLength(1);
+  });
+
+  it("makes a Cardano signer of the payment key hash, from any address of the key", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: signerOnly,
+    });
+    // Signed in with the enterprise address of the same key.
+    const cookie = await signInCardano(app, alice, alice.enterpriseAddress);
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {
+      proof: { chain: "cardano", ...(await alice.signData(inv.acceptMessage)) },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as Member).signer).toEqual({ chain: "cardano", key: alice.keyHash });
+  });
+
+  it("makes an employee without a signature, paid at the invited address", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: employeeOnly,
+      salary: SALARY,
+    });
+    const cookie = await signInCardano(app, alice);
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {});
+    expect(res.statusCode).toBe(200);
+    const member = res.json() as Member;
+    expect(member).toMatchObject({
+      roles: { isAdmin: false, isSigner: false, isEmployee: true },
+      signer: null,
+      payoutAddress: alice.address,
+      salary: SALARY,
+    });
+  });
+
+  it("refuses an invitation for key A accepted by key B", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: signerOnly,
+    });
+    const intruder = await signInCardano(app, bob);
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, intruder, {
+      proof: { chain: "cardano", ...(await bob.signData(inv.acceptMessage)) },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe("NOT_INVITEE");
+  });
+
+  it("refuses a signature by another key than the invited wallet", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    const signer = await signInEthereum(app, SIGNER);
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, signer, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(STRANGER, inv.acceptMessage) },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().code).toBe("ADDRESS_MISMATCH");
+  });
+
+  it("refuses an invitation already accepted, declined or revoked", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const employee = {
+      chain: "cardano",
+      address: alice.address,
+      roles: employeeOnly,
+      salary: SALARY,
+    };
+    const cookie = await signInCardano(app, alice);
+    const accept = (id: string) => send(app, "POST", `/api/invitations/${id}/accept`, cookie, {});
+
+    const accepted = await invited(app, admin, org.id, employee);
+    expect((await accept(accepted.id)).statusCode).toBe(200);
+    expect((await accept(accepted.id)).json().code).toBe("INVITATION_CLOSED");
+
+    const declined = await invited(app, admin, org.id, employee);
+    const no = await send(app, "POST", `/api/invitations/${declined.id}/decline`, cookie);
+    expect((no.json() as Invitation).status).toBe("declined");
+    expect((await accept(declined.id)).json().code).toBe("INVITATION_CLOSED");
+
+    const revoked = await invited(app, admin, org.id, employee);
+    await send(app, "POST", `/api/organizations/${org.id}/invitations/${revoked.id}/revoke`, admin);
+    const res = await accept(revoked.id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("INVITATION_CLOSED");
+  });
+
+  it("adds the signer role to an admin who accepts for their own wallet", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(ADMIN),
+      roles: signerOnly,
+    });
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, admin, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(ADMIN, inv.acceptMessage) },
+    });
+    expect((res.json() as Member).roles).toEqual({
+      isAdmin: true,
+      isSigner: true,
+      isEmployee: false,
+    });
+    const members = (await send(app, "GET", `/api/organizations/${org.id}/members`, admin)).json();
+    expect(members).toHaveLength(1);
+  });
+});
+
+describe("the share link", () => {
+  it("shows the invitation without a session, and nothing about pay", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: employeeOnly,
+      salary: SALARY,
+    });
+    const res = await send(app, "GET", `/api/invitations/${inv.id}`);
+    expect(res.statusCode).toBe(200);
+    const preview = res.json() as InvitationPreview;
+    expect(preview).toMatchObject({
+      organizationName: "Acme",
+      status: "pending",
+      roles: employeeOnly,
+    });
+    expect(preview).not.toHaveProperty("salary");
+
+    const unknown = await send(app, "GET", `/api/invitations/${crypto.randomUUID()}`);
+    expect(unknown.statusCode).toBe(404);
+  });
+});
+
+describe("members", () => {
+  it("show a salary to the admins and to the member it concerns only", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const employeeInv = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: employeeOnly,
+      salary: SALARY,
+    });
+    const employee = await signInCardano(app, alice);
+    await send(app, "POST", `/api/invitations/${employeeInv.id}/accept`, employee, {});
+
+    const signerInv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    const signer = await signInEthereum(app, SIGNER);
+    await send(app, "POST", `/api/invitations/${signerInv.id}/accept`, signer, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, signerInv.acceptMessage) },
+    });
+
+    const salaryAsSeenBy = async (cookie: string) => {
+      const members = (
+        await send(app, "GET", `/api/organizations/${org.id}/members`, cookie)
+      ).json() as Member[];
+      return members.find((m) => m.roles.isEmployee)?.salary;
+    };
+    expect(await salaryAsSeenBy(admin)).toEqual(SALARY);
+    expect(await salaryAsSeenBy(employee)).toEqual(SALARY);
+    expect(await salaryAsSeenBy(signer)).toBeNull();
+  });
+});

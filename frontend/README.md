@@ -162,9 +162,12 @@ TypeBox schemas from `@khoom/model` for validation.
 ```bash
 npm run check
 npm run typecheck -w frontend
+npm run test -w frontend
 npm run build -w frontend
 ```
 
 Biome settings are shared with the backend at the root. ESLint retains the
-Next.js, accessibility and React hooks checks. Add component tests and browser
-tests alongside the first interactive flows.
+Next.js, accessibility and React hooks checks. Wallet adapter tests use mocked
+Unisat and Xverse providers, including silent restore, payment-key selection,
+ECDSA signing, cancellation and account switching. Browser testing with real
+extensions is still needed for wallet compatibility.

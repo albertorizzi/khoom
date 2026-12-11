@@ -1,13 +1,28 @@
 "use client";
 
-// The first screen after signing in. It holds no numbers it cannot stand behind: the
-// treasury (R3) does not exist yet, so the page says what is missing and what proves the
-// user's keys, instead of showing an empty chart.
+// The personal home. It is **not** a router, and that is the point.
+//
+// An organization is not the top of Khoom: a reward recipient needs no invitation at all
+// (PRD R7), and an employee invited on a wallet they have not signed in with yet sees nothing
+// of their team. Both are legitimate users, so this page works with zero organizations and
+// says nothing about the user missing something. It shows what they do have — the teams they
+// are in, the invitations waiting, what they can claim — and offers the one thing they might
+// want: create an organization.
+//
+// The wallets the user has proved are deliberately **not** here. They are account plumbing,
+// not something anyone comes to this page for; the account menu in the header already shows
+// them, with the connected one marked, which is where someone looks when they wonder which
+// wallet they are on.
 
-import { KeyRound, Landmark, Wallet } from "lucide-react";
+import { Building2, Coins, Inbox, Plus } from "lucide-react";
 import { motion } from "motion/react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { SessionGate } from "@/components/auth/SessionGate";
 import { PageHero } from "@/components/headers/PageHero";
+import { InvitationCard } from "@/components/invitations/InvitationCard";
+import { CreateOrganizationDialog } from "@/components/organizations/CreateOrganizationDialog";
+import { RoleChips } from "@/components/organizations/RoleChips";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -16,129 +31,149 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Surface } from "@/components/ui/surface";
-import { ChainGlyph } from "@/components/wallets/ChainGlyph";
-import { useSession } from "@/hooks/api/use-auth-api";
+import { useMyInvitations } from "@/hooks/api/use-invitations-api";
+import { useOrganizations } from "@/hooks/api/use-organizations-api";
+import { rememberOrganization } from "@/lib/active-org";
 import { shortAddress } from "@/lib/format";
-import { useConnectedWallet, useWalletLoading, type Chain as WalletChain } from "@/lib/wallets";
-
-const CHAIN_OF: Record<string, WalletChain> = {
-  cardano: "cardano",
-  ethereum: "evm",
-  bitcoin: "btc",
-};
-
-const CHAIN_NAME: Record<string, string> = {
-  cardano: "Cardano",
-  ethereum: "Ethereum",
-  bitcoin: "Bitcoin",
-};
 
 export default function DashboardPage() {
   // The guard is here and not in the layout: see `app/(private)/layout.tsx`.
   return (
     <SessionGate needs="in" redirectTo="/login">
-      <Overview />
+      <Personal />
     </SessionGate>
   );
 }
 
-function Overview() {
-  const { data: session } = useSession();
-  const wallet = useConnectedWallet();
-  const looking = useWalletLoading();
+function Personal() {
+  const router = useRouter();
+  const { data: organizations, isPending } = useOrganizations();
+  const { data: invitations } = useMyInvitations();
+  const [creating, setCreating] = useState(false);
+
+  const waiting = invitations ?? [];
+  const mine = organizations ?? [];
+
+  function open(organizationId: string) {
+    rememberOrganization(organizationId);
+    router.push(`/o/${organizationId}`);
+  }
 
   return (
     <div className="flex flex-col gap-6">
       <PageHero
-        title="Dashboard"
-        description="You are signed in with your wallet. Khoom holds no keys: every transaction is signed in your own."
+        title="Your Khoom"
+        description="The teams you belong to, and anything waiting for you. Khoom holds no keys: every transaction is signed in your own wallet."
+        actions={
+          <Button onClick={() => setCreating(true)}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            New organization
+          </Button>
+        }
       />
 
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, delay: 0.05, ease: "easeOut" }}
-        className="grid gap-4 lg:grid-cols-[1.4fr_1fr]"
+        transition={{ duration: 0.25, ease: "easeOut" }}
+        className="flex flex-col gap-4"
       >
-        <Surface className="flex flex-col justify-center">
-          <Empty className="p-4">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Landmark aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle>No treasury yet</EmptyTitle>
-              <EmptyDescription>
-                A treasury is a multisig smart account: its signers can sign from Cardano, Ethereum
-                or Bitcoin, and every outflow needs the agreed number of them. Creating one starts
-                with an organization and its accepted signers.
-              </EmptyDescription>
-            </EmptyHeader>
-            <Button variant="outline" size="sm" disabled>
-              Create a treasury
-            </Button>
-            <p className="text-xs text-muted-foreground">Next on the roadmap.</p>
-          </Empty>
-        </Surface>
-
-        <div className="flex flex-col gap-4">
-          <Surface className="space-y-3">
-            <div className="flex items-center gap-2">
-              <KeyRound aria-hidden="true" className="size-4 text-primary" />
-              <h2 className="text-sm font-medium">Keys you have proved</h2>
-            </div>
-            {/* The same row as the account menu's: chain on the left, mono address on the
-                right, one hairline between them. */}
-            <ul className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-secondary/40">
-              {(session?.wallets ?? []).map((proved) => (
-                <li
-                  key={`${proved.chain}:${proved.key}`}
-                  className="flex items-center gap-2 px-3 py-2"
-                >
-                  <ChainGlyph
-                    chain={CHAIN_OF[proved.chain] ?? "cardano"}
-                    className="size-3.5 shrink-0"
-                  />
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {CHAIN_NAME[proved.chain] ?? proved.chain}
-                  </span>
-                  <span className="ml-auto truncate font-mono text-xs">
-                    {shortAddress(proved.address, 10, 6)}
-                  </span>
-                </li>
+        {/* Invitations first when there are any: it is the one thing on this page that
+            another person is waiting on. */}
+        {waiting.length > 0 ? (
+          <Section>
+            <SectionHeader
+              icon={Inbox}
+              title="Waiting for you"
+              count={`${waiting.length} invitation${waiting.length === 1 ? "" : "s"}`}
+              description="Each belongs to one of your wallets. A signer accepts by signing it."
+            />
+            <div className="grid gap-1.5 lg:grid-cols-2">
+              {waiting.map((invitation) => (
+                <InvitationCard key={invitation.id} invitation={invitation} onAccepted={open} />
               ))}
-            </ul>
-            <p className="text-xs text-pretty text-muted-foreground">
-              Each of these signed a message Khoom handed out. That is what puts a key in an M-of-N,
-              so a typo can never lock a treasury.
-            </p>
-          </Surface>
-
-          <Surface className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Wallet aria-hidden="true" className="size-4 text-primary" />
-              <h2 className="text-sm font-medium">Connected wallet</h2>
             </div>
-            <p className="text-sm">
-              {looking && !wallet ? (
-                <Skeleton className="h-4 w-44" />
-              ) : wallet ? (
-                <>
-                  {wallet.entry.name}{" "}
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {shortAddress(wallet.address, 10, 6)}
+          </Section>
+        ) : null}
+
+        <Section>
+          <SectionHeader
+            icon={Building2}
+            title="Your organizations"
+            count={isPending ? undefined : `${mine.length}`}
+            action={
+              mine.length > 0 ? (
+                <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+                  <Plus data-icon="inline-start" aria-hidden="true" />
+                  New
+                </Button>
+              ) : null
+            }
+          />
+          <SectionPanel>
+            {isPending ? (
+              <div className="space-y-3 p-4">
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-8 w-3/4" />
+              </div>
+            ) : mine.length > 0 ? (
+              mine.map((organization) => (
+                <SectionRow key={organization.id} onClick={() => open(organization.id)}>
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                    <Building2 aria-hidden="true" className="size-4" />
                   </span>
-                </>
-              ) : (
-                <span className="text-muted-foreground">
-                  None. Your session does not depend on it; a signature does.
-                </span>
-              )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{organization.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {organization.treasuryAddress
+                        ? `Treasury ${shortAddress(organization.treasuryAddress, 10, 6)}`
+                        : "No treasury yet"}
+                    </span>
+                  </span>
+                  <RoleChips roles={organization.roles} className="hidden sm:inline-flex" />
+                </SectionRow>
+              ))
+            ) : (
+              // The empty state that answers "I have no organization and I do not want one":
+              // it names both ways forward instead of pushing a wizard.
+              <Empty className="p-6">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Building2 aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>You are not in a team yet</EmptyTitle>
+                  <EmptyDescription>
+                    Create an organization if you run one: you become its admin, invite your
+                    co-signers, and the treasury follows once they accept. If someone has invited
+                    you, they send a link — an invitation belongs to a wallet, so link the wallet
+                    they invited from the account menu and it will show up here.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  Create an organization
+                </Button>
+              </Empty>
+            )}
+          </SectionPanel>
+        </Section>
+
+        <Section>
+          <SectionHeader
+            icon={Coins}
+            title="Your claims"
+            description="Salaries and reward drops you can claim, each from your own wallet: nobody else has to act, and nobody can claim for you."
+          />
+          <SectionPanel divided={false}>
+            <p className="px-3.5 py-6 text-center text-sm text-muted-foreground">
+              Nothing to claim yet. Payroll and rewards are next.
             </p>
-          </Surface>
-        </div>
+          </SectionPanel>
+        </Section>
       </motion.div>
+
+      <CreateOrganizationDialog open={creating} onOpenChange={setCreating} />
     </div>
   );
 }

@@ -24,6 +24,17 @@ export type TxHash = Static<typeof TxHash>;
 export const Lovelace = Type.String({ pattern: "^[0-9]+$" });
 export type Lovelace = Static<typeof Lovelace>;
 
+/**
+ * A Cardano asset, as Mesh names it: `lovelace` for ADA, otherwise the policy id followed by
+ * the asset name, both hex.
+ */
+export const AssetUnit = Type.String({ pattern: "^(lovelace|[0-9a-f]{56}([0-9a-f]{2}){0,32})$" });
+export type AssetUnit = Static<typeof AssetUnit>;
+
+/** A quantity of an asset in its smallest unit, as a decimal string: no floating point. */
+export const Quantity = Type.String({ pattern: "^[0-9]+$" });
+export type Quantity = Static<typeof Quantity>;
+
 /** CBOR, hex. */
 export const CborHex = Type.String({ pattern: "^([0-9a-f]{2})+$" });
 export type CborHex = Static<typeof CborHex>;

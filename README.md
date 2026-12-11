@@ -69,6 +69,11 @@ DEMETER_API_KEY=<your preprod key> just frontend
 
 The key can also live in `backend/.env`: the first run creates it, and `frontend/.env.local`, from the `.env.example` files, so after setting `DEMETER_API_KEY` there a plain `just frontend` is enough. The key stays in the backend, which reads the chain and submits every transaction; it never reaches the browser.
 
+Bitcoin signers can sign in, link a wallet and accept signer invitations with **Unisat or
+Xverse**. Use a Legacy or SegWit payment address (P2PKH, P2SH-P2WPKH or P2WPKH);
+Taproot / Ordinals and BIP-322 are not supported yet. Xverse selects its payment address.
+Bitcoin keys only sign messages; treasury transactions and funds remain on Cardano preprod.
+
 **Chain provider.** Khoom reads preprod through [Demeter](https://demeter.run)'s Blockfrost-compatible API (free tier available). Blockfrost itself stopped taking new accounts on 1 Dec 2026 and closes preprod on 30 Dec 2026, and names Demeter as its replacement ([announcement](https://blog.blockfrost.io/blockfrost-is-shutting-down/)).
 
 ## Development
@@ -88,6 +93,7 @@ npm run check             # Biome checks, then Next.js ESLint
 npm run check:fix         # Apply safe Biome fixes and organize imports
 npm run format            # Format frontend and backend
 npm run typecheck         # Typecheck all workspaces
+npm run test -w frontend  # Browser-wallet adapter tests (mocked extension APIs)
 npm run build -w frontend # Production frontend build
 ```
 
@@ -171,7 +177,7 @@ Everything in this repository was written during the hackathon, from 10 Dec 2026
 |---|---|---|
 | ContractsLibrary (`contracts-library-aiken`, `@contracts-library/meshjs`) | `on-chain/aiken.toml`, `off-chain/package.json` | Apache-2.0 |
 | aiken-lang/stdlib, aiken-lang/merkle-patricia-forestry (and `@aiken-lang/merkle-patricia-forestry`) | `on-chain/aiken.toml`, `off-chain/package.json` | Apache-2.0 / MPL-2.0 |
-| MeshJS, `@noble/curves`, `@noble/hashes` | `off-chain/package.json` | Apache-2.0 / MIT |
+| MeshJS, `@noble/curves`, `@noble/hashes`, `@scure/base` | `off-chain/package.json` | Apache-2.0 / MIT |
 | Next.js, Fastify, Drizzle, PGlite, TypeBox and the other npm dependencies | `package.json` of each workspace | MIT / Apache-2.0 |
 
 The payroll validator, the spend rules (`unlock_after`, `spend_limit`), the native-script treasury tooling, the payroll backend store, the backend and the frontend are our own. No code from the team members' earlier projects has been copied into this repository.

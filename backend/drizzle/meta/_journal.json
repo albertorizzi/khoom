@@ -8,6 +8,27 @@
       "when": 1796936432208,
       "tag": "0000_reflective_silhouette",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796944323543,
+      "tag": "0001_members_drop_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796944341826,
+      "tag": "0002_organizations_and_invitations",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796979700089,
+      "tag": "0003_invitation_admin_role",
+      "breakpoints": true
     }
   ]
 }

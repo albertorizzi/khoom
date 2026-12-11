@@ -1,6 +1,26 @@
-import { LayoutDashboard } from "lucide-react";
+"use client";
+
+// The navigation, and it is driven by what the user is: `roles` and whether the treasury
+// exists. A page that would answer 403 is never offered, so the sidebar and the API agree
+// instead of the user discovering the difference by clicking.
+//
+// Above it sits the switcher, which is also the way back to the personal home: an
+// organization is not the top of the app (`components/organizations/OrganizationSwitcher`).
+
+import type { OrganizationSummary } from "@khoom/model";
+import {
+  Coins,
+  Landmark,
+  LayoutDashboard,
+  type LucideIcon,
+  Receipt,
+  Users,
+  Wallet,
+} from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
+import { OrganizationSwitcher } from "@/components/organizations/OrganizationSwitcher";
 import {
   Sidebar,
   SidebarContent,
@@ -11,40 +31,140 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarSeparator,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { useOrganizations } from "@/hooks/api/use-organizations-api";
+
+type Item = { href: string; label: string; icon: LucideIcon; tooltip: string };
+
+/** Personal: everything that is the user's own, and needs no organization at all. */
+const PERSONAL: Item[] = [
+  {
+    href: "/dashboard",
+    label: "Overview",
+    icon: LayoutDashboard,
+    tooltip: "Your keys, invitations and claims",
+  },
+];
+
+/** An organization's pages, filtered by what this member may see. */
+function organizationItems(organization: OrganizationSummary): Item[] {
+  const { id, roles, treasuryAddress } = organization;
+  return [
+    {
+      href: `/o/${id}`,
+      label: "Overview",
+      icon: LayoutDashboard,
+      tooltip: "What is set up and what is missing",
+    },
+    { href: `/o/${id}/members`, label: "Members", icon: Users, tooltip: "People and invitations" },
+    ...(treasuryAddress || roles.isAdmin
+      ? [
+          {
+            href: `/o/${id}/treasury`,
+            label: treasuryAddress ? "Treasury" : "Create treasury",
+            icon: Landmark,
+            tooltip: "The multisig smart account",
+          } as Item,
+        ]
+      : []),
+    ...(roles.isAdmin
+      ? [
+          {
+            href: `/o/${id}/payroll`,
+            label: "Payroll",
+            icon: Receipt,
+            tooltip: "Fund every salary in one transaction",
+          } as Item,
+          {
+            href: `/o/${id}/rewards`,
+            label: "Rewards",
+            icon: Coins,
+            tooltip: "Reward drops and vesting",
+          } as Item,
+        ]
+      : []),
+    ...(roles.isEmployee
+      ? [
+          {
+            href: `/o/${id}/salary`,
+            label: "My salary",
+            icon: Wallet,
+            tooltip: "What you can claim",
+          } as Item,
+        ]
+      : []),
+  ];
+}
+
+/**
+ * The organization of the page, read from the URL, which is where it lives (§ the plan): the
+ * shell in `app/(private)/layout.tsx` stays a server component and plumbs nothing.
+ */
+function organizationFromPath(pathname: string): string | undefined {
+  return /^\/o\/([^/]+)/.exec(pathname)?.[1];
+}
 
 export function DashboardSidebar() {
+  const pathname = usePathname();
+  const organizationId = organizationFromPath(pathname);
+  const { data: organizations } = useOrganizations();
+  const organization = organizations?.find((one) => one.id === organizationId);
+
+  const items = organization ? organizationItems(organization) : PERSONAL;
+
   return (
     <Sidebar variant="floating" collapsible="offcanvas" className="dashboard-sidebar">
-      <SidebarHeader className="flex-row items-center">
-        <Link
-          href="/"
-          aria-label="Khoom home"
-          className="flex h-10 w-full min-w-0 flex-1 items-center overflow-hidden"
-        >
-          <KhoomLogo color="forest" height={32} alt="" className="max-w-none shrink-0" />
-        </Link>
-        <SidebarTrigger
-          className="shrink-0 md:hidden"
-          aria-label="Close navigation"
-          title="Close navigation"
-        />
+      <SidebarHeader className="gap-2">
+        <div className="flex flex-row items-center">
+          <Link
+            href="/"
+            aria-label="Khoom home"
+            className="flex h-10 w-full min-w-0 flex-1 items-center overflow-hidden"
+          >
+            <KhoomLogo color="forest" height={32} alt="" className="max-w-none shrink-0" />
+          </Link>
+          <SidebarTrigger
+            className="shrink-0 md:hidden"
+            aria-label="Close navigation"
+            title="Close navigation"
+          />
+        </div>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <OrganizationSwitcher activeId={organizationId} />
+          </SidebarMenuItem>
+        </SidebarMenu>
       </SidebarHeader>
+
+      <SidebarSeparator />
+
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+          <SidebarGroupLabel>{organization ? organization.name : "Personal"}</SidebarGroupLabel>
           <SidebarGroupContent>
             <nav aria-label="Dashboard navigation">
               <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton asChild isActive tooltip="Dashboard">
-                    <Link href="/dashboard" aria-current="page">
-                      <LayoutDashboard aria-hidden="true" />
-                      <span>Dashboard</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                {items.map((item) => {
+                  // An exact match for an overview, a prefix for the sections below it: a
+                  // nested page keeps its own section marked.
+                  const active =
+                    item.label === "Overview"
+                      ? pathname === item.href
+                      : pathname.startsWith(item.href);
+
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton asChild isActive={active} tooltip={item.tooltip}>
+                        <Link href={item.href} aria-current={active ? "page" : undefined}>
+                          <item.icon aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
               </SidebarMenu>
             </nav>
           </SidebarGroupContent>

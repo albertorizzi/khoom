@@ -183,21 +183,21 @@ All of P0 must work on preprod for the demo. **P0 scope is deliberately thin in 
 **R1. Wallet sign-in.** No passwords, no emails, no auth library: our own challenge–response flow (decided 10 Dec; better-auth considered and dropped).
 
 1. `POST /api/auth/challenge {chain, address}`: the backend stores a challenge (domain, nonce, expiry 5 minutes) and returns the message to sign.
-2. The wallet signs it: CIP-30 `signData` (CIP-8) for Cardano wallets (Eternl, Lace), `personal_sign` (EIP-191) for Ethereum wallets (MetaMask).
+2. The wallet signs it: CIP-30 `signData` (CIP-8) for Cardano wallets (Eternl, Lace), `personal_sign` (EIP-191) for Ethereum wallets (MetaMask), and compact ECDSA `signMessage` for Bitcoin wallets (Unisat, Xverse).
 3. `POST /api/auth/verify {challengeId, proof}`: the backend checks the proof through `verifyProof` of `@khoom/off-chain` (Cardano: Mesh `checkSignature` against the address; Ethereum: the secp256k1 public key is recovered with `@noble/curves` and its address compared, and that key — the one the smart account needs — is stored), marks the challenge used, and creates the user and the wallet if they are new. Decided 10 Dec: no `viem`, because the approval path already recovers and verifies external signatures.
 4. The session is a random token in an `httpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
 
 A user can link several wallets (e.g. MetaMask to sign, Eternl to receive salary) by signing in with the second wallet while logged in (`POST /api/auth/link`).
 
-Sign-in with a **Bitcoin** wallet stays P1: the key can be recovered from a BIP-137 signature, but matching it to a Bitcoin address needs that address's encoding (P2PKH, P2WPKH, P2TR), so P0 ships Cardano and Ethereum.
+Bitcoin sign-in, wallet linking and signer invitations are included now (decided 11 Dec): Unisat and Xverse use compact ECDSA signatures, verified against compressed-key P2PKH, P2SH-P2WPKH or P2WPKH payment addresses. The backend recovers and stores the 33-byte public key. Taproot, BIP-322 and Bitcoin hardware-wallet compatibility stay P1. Bitcoin addresses identify signers only; treasury funds and transactions stay on Cardano preprod. See [wallet authentication](../spec/wallet-auth.md).
 
 - [ ] Given a connected wallet, when the user signs the challenge, then the backend sets the session cookie and the UI shows the organizations the user belongs to.
 - [ ] A signature by another key, a wrong or expired challenge, or a challenge already used is rejected.
 - [ ] Logging out deletes the session; an expired session is refused.
 
-**R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin. Members join by **wallet invitation**:
+**R2. Organization and invitations.** Creating an organization is off-chain (a backend record); the creator becomes its admin and, by default in the creation form, a signer using a wallet already verified at sign-in. The creator can opt out of signing; admin and signer remain independent roles. Members join by **wallet invitation**:
 
-1. The admin invites a wallet address with a role (`signer` or `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum or Bitcoin address.
+1. The admin invites a wallet address with one or more independent roles (`admin`, `signer`, `employee`), a display name, optional Twitter/Discord and, for employees, the salary and its currency. Cardano invites are keyed by the address's **payment key hash**, so they match any address of the same key. Signers may also be invited by Ethereum or supported Bitcoin payment address; Bitcoin invitations match the exact canonical address (Bech32 lowercase, Base58 case sensitive). Employees are invited by a Cardano address, which is where payroll pays them. Selecting Admin also selects Signer by default; the admin can turn Signer off. Admin-only invitees accept after signing in, without a second signature; signer invitations still require signing the invitation text.
 2. Khoom gives a share link (`/invite/<id>`) the admin sends over chat; we don't collect emails.
 3. The invitee connects that wallet and signs in (R1); their pending invites are shown and they accept or decline. **Signers accept by signing the invite text** (CIP-8 or `personal_sign`): that proves they control the key before it goes into the M-of-N, so a typo can never lock the treasury. For Ethereum signers, the public key needed on-chain is recovered from that signature.
 4. Only accepted members count: signers in the treasury (R3), employees in payroll (R6). Reward recipients (R7) need no invite: they connect and claim.
@@ -253,7 +253,7 @@ A settings change follows the same flow over the settings UTxO alone (`smartAcco
 
 ### P1 — if time allows, in this order
 
-1. **Bitcoin signers in the app**: sign-in and approvals through a Bitcoin wallet (Xverse, Unisat). `smart_account` already accepts Bitcoin keys.
+1. **More Bitcoin signing formats**: Taproot / BIP-322, Leather and hardware wallets. Unisat and Xverse ECDSA sign-in and invitations are included in R1/R2; Bitcoin approvals use the shared R4 flow when it ships.
 2. **Public drop page**: a read-only page per reward drop with total, schedule, Merkle root, amount claimed so far and links to every claim transaction, so anyone can check the accounting.
 3. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
 4. **Claim to ADA**: a claim that swaps the stablecoin salary to ADA on Minswap in the same transaction, for employees who need an off-ramp (§6.2).
@@ -271,7 +271,7 @@ A settings change follows the same flow over the settings UTxO alone (`smartAcco
 ## 10. Architecture
 
 ```
-frontend/  Next.js, Cardano + Ethereum wallets  ──┐
+frontend/  Next.js, Cardano + Ethereum + Bitcoin wallets  ──┐
 backend/   Fastify + PGlite/Postgres             ─┼─► @khoom/model    (API schemas, TypeBox)
                                                   └─► @khoom/off-chain (MeshJS tx builders)
 on-chain/  Aiken: smart_account, spend rules, payroll (+ ContractsLibrary smart-wallet checks)
@@ -388,6 +388,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q11 | ~~Treasury: the library smart wallet + `khoom_signers`, or `smart_account`?~~ **Decided (10 Dec): `smart_account`** ([spec](../spec/smart-account.md)). It follows the smart wallet's settings-NFT design but keeps funds in any UTxOs at its address: one spend can consume many UTxOs, deposits are plain payments, approved outputs can carry datums for DeFi. This entry records the fork of the smart wallet's design (AGENTS.md rule 5). | Team | Closed |
 | Q12 | ~~Payroll: `payroll` or `distribution`?~~ **Decided (10 Dec): `payroll`** ([spec](../spec/payroll.md)) for salaries and rewards, with the backend schema of [spec/payroll-backend.sql](../spec/payroll-backend.sql). No relayer: each beneficiary claims and pays the fee. Vesting is one UTxO per unlock date. | Team | Closed |
 | Q13 | ~~Do we add a `transactions` table that logs every transaction the backend builds and submits?~~ **Decided (10 Dec): yes**, with `transaction_signatures` and `reserved_utxos`, next to the schema of `spec/payroll-backend.sql` (§10.1). | Engineering (Alberto, Raul) | Closed |
+| Q14 | Invitation acceptance verifies the signature against the address stored in `user_wallets`, not the address currently connected. On Cardano a second account of the same payment key may fail `checkSignature`: do we match on the payment key hash instead, or does the UI require the account that signed in? | Engineering (Alberto, Lorenzo) | No |
 
 ## 14. Timeline
 

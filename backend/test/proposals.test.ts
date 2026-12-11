@@ -1544,4 +1544,40 @@ describe("personal actions and organization overview", SLOW, () => {
         .statusCode,
     ).toBe(403);
   });
+
+  it("matches the signer's wallet whatever the case of the stored key", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { signers: ["alice", "eve"], funds: [20n * ADA] });
+    const made = await openPayment(s, t);
+    await s.db
+      .update(members)
+      .set({ signerKey: s.keys.eve.toUpperCase() })
+      .where(eq(members.id, s.ids.eve));
+    const feed = await send(s.app, "GET", "/api/me/transaction-actions", s.cookies.eve);
+    expect(feed.statusCode, feed.body).toBe(200);
+    expect(feed.json().items.map((one: { transaction: { id: string } }) => one.transaction.id)).toEqual([
+      made.id,
+    ]);
+    expect(feed.json().items[0].transaction.myAction).toBe("approve");
+  });
+
+  it("stops counting a proposal as pending once its deadline has passed", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { signers: ["alice", "bob"], funds: [20n * ADA] });
+    const made = await openPayment(s, t);
+    const { organizationOverview } = await import("../src/organizations/overview.ts");
+    const { transactions } = await import("../src/db/schema.ts");
+    const [me] = await s.db.select().from(members).where(eq(members.id, s.ids.alice));
+    const pending = async () =>
+      (await organizationOverview(s.db, s.org.id, me!.userId!)).operations?.pendingProposals;
+    expect(await pending()).toBe(1);
+    // Past its deadline but not yet reconciled: still `awaiting_approvals` in the table.
+    await s.db
+      .update(transactions)
+      .set({ proposalExpiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(transactions.id, made.id));
+    expect(await pending()).toBe(0);
+  });
 });

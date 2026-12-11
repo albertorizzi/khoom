@@ -21,7 +21,9 @@ export const TransactionAction = Type.Object({
 export type TransactionAction = Static<typeof TransactionAction>;
 
 export const TransactionActions = Type.Object({
+  /** One page of the actions matching the query's filters. */
   items: Type.Array(TransactionAction),
+  /** Every action of the caller, filters ignored: the badge count. Page with `nextOffset`. */
   total: Type.Integer(),
   byOrganization: Type.Array(Type.Object({ organizationId: Uuid, count: Type.Integer(), treasuryCount: Type.Integer() })),
   byAccount: Type.Array(Type.Object({ accountId: Uuid, count: Type.Integer() })),

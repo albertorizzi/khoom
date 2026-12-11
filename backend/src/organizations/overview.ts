@@ -1,5 +1,5 @@
 import type { OrganizationOverview } from "@khoom/model";
-import { and, count, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accounts, members, transactions } from "../db/schema.ts";
 import { requireMembership } from "./access.ts";
@@ -27,6 +27,18 @@ export async function organizationOverview(
           eq(transactions.organizationId, organizationId),
           inArray(transactions.status, ["awaiting_approvals", "awaiting_signatures", "submitted"]),
           isNotNull(transactions.accountId),
+          // Expiry is settled lazily: a proposal past its deadline is no longer pending,
+          // even before a read marks it `expired`.
+          or(
+            and(
+              eq(transactions.status, "awaiting_approvals"),
+              or(isNull(transactions.proposalExpiresAt), gt(transactions.proposalExpiresAt, now)),
+            ),
+            and(
+              ne(transactions.status, "awaiting_approvals"),
+              or(isNull(transactions.validUntil), gt(transactions.validUntil, now)),
+            ),
+          ),
         ),
       ),
     db

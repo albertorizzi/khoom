@@ -55,11 +55,13 @@ export async function transactionActions(
   for (const [i, detail] of details.entries()) {
     if (!detail.myAction) continue;
     const row = liveRows[i]!;
+    // Keys are compared case-insensitively: Ethereum addresses may be stored checksummed.
+    const signerKey = row.member?.signerKey?.toLowerCase();
     const wallet = wallets.find((one) =>
       detail.myAction === "sign"
         ? one.chain === "cardano" &&
-          detail.built?.missingKeys.some((key) => key.keyHash === one.key)
-        : one.chain === row.member?.signerType && one.key === row.member?.signerKey,
+          detail.built?.missingKeys.some((key) => key.keyHash.toLowerCase() === one.key.toLowerCase())
+        : one.chain === row.member?.signerType && one.key.toLowerCase() === signerKey,
     );
     if (!wallet) continue;
     items.push({

@@ -178,6 +178,7 @@ export const SpendSummary = Type.Object({
   assets: Type.Optional(Type.Array(AssetAmount, { minItems: 1 })),
   kind: Type.Literal("spend"),
   recipient: Address,
+  /** The first requested asset, kept for older clients: read every asset with `spendAssets`. */
   unit: AssetUnit,
   quantity: Quantity,
   /** Lovelace that travels with a token payment, paid by the treasury. "0" for ADA. */

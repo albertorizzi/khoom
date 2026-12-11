@@ -260,3 +260,12 @@ for component in off-chain protocol; do
       just -f "../$component/Justfile" test
   fi
 done
+
+# Khoom: the treasury walk-through through the backend's API (an npm workspace
+# without a Justfile). It imports @khoom/off-chain from its dist/, built first.
+if [ -f "../backend/package.json" ]; then
+  echo "Running the backend walk-through against the devnet ..."
+  just -f ../off-chain/Justfile build
+  (cd .. && INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    npm run --silent test:devnet -w backend)
+fi

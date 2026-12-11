@@ -14,7 +14,6 @@
 // The balance is the connected wallet's own (CIP-30 / EIP-1193), not the treasury's: the
 // treasury has its own page, and its funds are not this person's.
 
-import type { Chain } from "@khoom/model";
 import { Check, Copy, Loader2, LogOut, Wallet } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
@@ -28,20 +27,8 @@ import { WalletIcon } from "@/components/wallets/WalletIcon";
 import { useSession, useSignOut } from "@/hooks/api/use-auth-api";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { shortAddress } from "@/lib/format";
-import { useConnectedWallet, useWalletLoading, type Chain as WalletChain } from "@/lib/wallets";
-
-/** The API's chain names on one side, the wallet layer's on the other. */
-const CHAIN_OF: Record<Chain, WalletChain> = {
-  cardano: "cardano",
-  ethereum: "evm",
-  bitcoin: "btc",
-};
-
-const CHAIN_NAME: Record<Chain, string> = {
-  cardano: "Cardano",
-  ethereum: "Ethereum",
-  bitcoin: "Bitcoin",
-};
+import { useConnectedWallet, useWalletLoading } from "@/lib/wallets";
+import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
 
 /** Copies an address and says so for a moment, instead of raising a toast for a nothing. */
 function CopyAddress({ address }: { address: string }) {
@@ -189,7 +176,10 @@ export function AccountMenu() {
                       key={`${proved.chain}:${proved.key}`}
                       className="flex items-center gap-2 px-3 py-2"
                     >
-                      <ChainGlyph chain={CHAIN_OF[proved.chain]} className="size-3.5 shrink-0" />
+                      <ChainGlyph
+                        chain={toWalletChain(proved.chain)}
+                        className="size-3.5 shrink-0"
+                      />
                       <span className="text-xs font-medium text-muted-foreground">
                         {CHAIN_NAME[proved.chain]}
                       </span>

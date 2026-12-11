@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { recallOrganization } from "@/lib/active-org";
 import { type SignedProof, useWalletStore, type WalletEntry } from "@/lib/wallets";
 import { client } from "@/network/client";
 import { queries } from "@/network/queries";
@@ -51,12 +52,21 @@ function useProveWallet(prove: (challengeId: string, proof: SignedProof) => Prom
   return { ...mutation, phase, entry };
 }
 
+/**
+ * Signs in and goes where the user left off: the organization they were last in, or the
+ * personal home. `/dashboard` is a real destination and not a fallback — someone with no
+ * organization, a reward recipient for instance, lives there (PRD R7).
+ */
 export function useSignIn() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+
   return useProveWallet(async (challengeId, proof) => {
     const user = await client.auth.verify(challengeId, proof);
     queryClient.setQueryData(queries.auth.me().queryKey, user);
     await queryClient.invalidateQueries({ queryKey: queries.auth.all });
+    const remembered = recallOrganization();
+    router.replace(remembered ? `/o/${remembered}` : "/dashboard");
     return user;
   });
 }

@@ -22,7 +22,7 @@
 |---|---|---|---|
 | M0 | Foundations: validators, builders, app shells | — | `[~]` mostly done |
 | M1 | Wallet sign-in (R1) | M0 | `[~]` backend and dApp done, wallet switcher left |
-| M2 | Organizations, members, invitations (R2) | M1 | `[ ]` |
+| M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[ ]` |
 | M4 | Proposals and co-signing (R4) | M3 | `[ ]` |
 | M5 | Payroll (R6) | M4 | `[ ]` |
@@ -93,13 +93,23 @@ Nothing else can be scoped to a user until this exists.
 | M2.3 | BE | Invitations: create (role, display name, salary + currency for employees), list, revoke. Cardano invites keyed by payment key hash; address and network validation; script addresses refused for signers | M2.2 | `[x]` |
 | M2.4 | BE | Accept / decline `/api/invitations/:id`. **Signers accept by signing the invite text** (CIP-8 / `personal_sign`); Ethereum public key recovered and stored | M2.3 | `[x]` |
 | M2.5 | MODEL | Organization, member, invitation schemas (replace the current draft in `model/src/organizations.ts`) | M2.1 | `[x]` |
-| M2.6 | FE | Create organization, organization switcher | M2.5 | `[ ]` |
-| M2.7 | FE | Members page: invite form, pending invites, share link, roles | M2.6 | `[ ]` |
-| M2.8 | FE | `/invite/<id>`: sign in with the invited wallet, show the invite, accept by signing | M2.7 | `[ ]` |
+| M2.6 | FE | Create organization, organization switcher | M2.5 | `[x]` |
+| M2.7 | FE | Members page: invite form, pending invites, share link, roles | M2.6 | `[x]` |
+| M2.8 | FE | `/invite/<id>`: sign in with the invited wallet, show the invite, accept by signing | M2.7 | `[x]` |
 | M2.9 | BE | Tests: invite for key A refused for key B, reuse of an accepted/declined invite, wrong network | M2.4 | `[x]` |
 
 **Done when:** three people, one of them on MetaMask, are accepted signers of the same organization, each having proved their key.
 
+> How M2.6–M2.8 are built in the dApp, screen by screen, with the onboarding states and the
+> network layer: [`ORG-PLAN.md`](ORG-PLAN.md).
+>
+> M2.6–M2.8 shipped the dApp. **An organization is not the top of the app:** `/dashboard` is a
+> personal home that works with no organization at all, which is where a reward recipient (R7,
+> no invitation needed) and a not-yet-invited employee belong; an organization lives at
+> `/o/<id>`, so a link opens the right one for a co-signer, and the switcher is also the way
+> back out. `hooks/use-signing-wallet.ts` is the reusable part: "make sure *this* key is
+> connected, then sign", which M3.4 and M4.10 need as they are.
+>
 > M2.1–M2.5 and M2.9 shipped the API: an invitation is for a wallet, and whoever accepts it must
 > be signed in with that wallet (or have linked it); signers also sign the invitation's text.
 > Employees are invited by a Cardano address, which is where payroll pays them; Bitcoin signers

@@ -388,6 +388,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q11 | ~~Treasury: the library smart wallet + `khoom_signers`, or `smart_account`?~~ **Decided (10 Dec): `smart_account`** ([spec](../spec/smart-account.md)). It follows the smart wallet's settings-NFT design but keeps funds in any UTxOs at its address: one spend can consume many UTxOs, deposits are plain payments, approved outputs can carry datums for DeFi. This entry records the fork of the smart wallet's design (AGENTS.md rule 5). | Team | Closed |
 | Q12 | ~~Payroll: `payroll` or `distribution`?~~ **Decided (10 Dec): `payroll`** ([spec](../spec/payroll.md)) for salaries and rewards, with the backend schema of [spec/payroll-backend.sql](../spec/payroll-backend.sql). No relayer: each beneficiary claims and pays the fee. Vesting is one UTxO per unlock date. | Team | Closed |
 | Q13 | ~~Do we add a `transactions` table that logs every transaction the backend builds and submits?~~ **Decided (10 Dec): yes**, with `transaction_signatures` and `reserved_utxos`, next to the schema of `spec/payroll-backend.sql` (§10.1). | Engineering (Alberto, Raul) | Closed |
+| Q14 | Invitation acceptance verifies the signature against the address stored in `user_wallets`, not the address currently connected. On Cardano a second account of the same payment key may fail `checkSignature`: do we match on the payment key hash instead, or does the UI require the account that signed in? | Engineering (Alberto, Lorenzo) | No |
 
 ## 14. Timeline
 

@@ -1,0 +1,46 @@
+import type {
+  CreateInvitation,
+  CreateOrganization,
+  Invitation,
+  Member,
+  OrganizationSummary,
+} from "@khoom/model";
+import { http } from "../http";
+
+const BASE = "/api/organizations";
+
+/**
+ * Organizations, the people in them, and the invitations their admins send
+ * (`backend/src/routes/organizations.ts`, PRD R2). Every call needs a session, and the API
+ * resolves `:id` to the caller's own membership: a non-member gets 403 `NOT_A_MEMBER`
+ * whether or not the organization exists, so an id tells an outsider nothing.
+ */
+export const organizationsApi = {
+  /** The organizations this user belongs to, each with the roles they have in it. */
+  list: (signal?: AbortSignal) => http.get<OrganizationSummary[]>(BASE, { signal }),
+
+  /** Creates one. The caller becomes its first admin, under `displayName`. */
+  create: (body: CreateOrganization) => http.post<OrganizationSummary>(BASE, body),
+
+  get: (organizationId: string, signal?: AbortSignal) =>
+    http.get<OrganizationSummary>(`${BASE}/${organizationId}`, { signal }),
+
+  /**
+   * Everyone who has accepted. `salary` comes back null for a reader who is neither an admin
+   * nor the member it concerns: the API decides that, not the UI.
+   */
+  members: (organizationId: string, signal?: AbortSignal) =>
+    http.get<Member[]>(`${BASE}/${organizationId}/members`, { signal }),
+
+  /** Every invitation of the organization, in every status. Admins only. */
+  invitations: (organizationId: string, signal?: AbortSignal) =>
+    http.get<Invitation[]>(`${BASE}/${organizationId}/invitations`, { signal }),
+
+  /** Invites a wallet as signer, employee or both. Admins only. */
+  invite: (organizationId: string, body: CreateInvitation) =>
+    http.post<Invitation>(`${BASE}/${organizationId}/invitations`, body),
+
+  /** Withdraws an invitation that is still pending. Admins only. */
+  revoke: (organizationId: string, invitationId: string) =>
+    http.post<Invitation>(`${BASE}/${organizationId}/invitations/${invitationId}/revoke`),
+};

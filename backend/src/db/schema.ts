@@ -418,6 +418,11 @@ export const payrolls = pgTable(
     /** `<txHash>#<index>`, null once emptied or reclaimed. */
     liveUtxo: text("live_utxo"),
     currentRoot: text("current_root").notNull(),
+    /**
+     * Why the follower could not record what spent the live UTxO, when it could not: claims and
+     * reclaims through Khoom stop until someone looks. Null while history and chain agree.
+     */
+    outOfSync: text("out_of_sync"),
   },
   (t) => [
     check("payrolls_status_check", sql`${t.status} IN ('open', 'emptied', 'reclaimed')`),

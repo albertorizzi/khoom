@@ -507,7 +507,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | **Done**, §8.0.3 |
 | P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | **Done**, §8.0.4 |
 | P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | **Done**, §8.0.5 |
-| P6 | Follower | P4 | BE | PRD §10.1 rule 2 | A claim built and submitted outside the backend is recorded, or the payroll is reported out of sync |
+| P6 | Follower | P4 | BE | PRD §10.1 rule 2 | **Done**, §8.0.6 |
 | P7 | API devnet walk-through, then preprod; the 12 × 20 measurement in ADA and in the test token | P4, P5 | BE/OPS/ON | M5.10 | Transaction links and cost numbers in PROGRESS for M7.6 |
 | P8 | Payroll page: employees, salary edit, new run, periods, reclaim | P3 (P5 for reclaim) | FE | M5.1, M5.7 | Run proposed and co-signed from two browsers |
 | P9 | My salary, dashboard claims, onboarding note | P4 | FE | M5.8, M5.9 | Employee claims from their wallet and sees the claim in history after reload |
@@ -628,6 +628,28 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
 - Tests: `backend/test/payroll-reclaim.test.ts` (6 cases: untouched and partly claimed months,
   both waits, expiry by an outside claim, no treasury UTxO, another treasury's payroll), with
   both validators run by the builder.
+
+### 8.0.6 P6 notes
+
+- `decodePayrollSpend` (`off-chain/src/payroll/decode.ts`) reads a spend from the indexer's
+  `GET /txs/{hash}/utxos`: tagged payouts to remaining leaves, the continuing output's datum
+  (compared canonically, terms included), or a reclaim. Blockfrost's `collateral` and
+  `reference` inputs are ignored by `spendsRef`. Tests: `off-chain/test/decode.test.ts`, on
+  transactions built by our own builders.
+- `Chain` gains `addressTxHashes` and `txUtxos` (raw `provider.get`, served by Demeter and Yaci
+  Store alike). The fake chain serves both from maps.
+- `followPayrolls` (`backend/src/payroll/follower.ts`) runs in the reconciler's pass after the
+  transactions. It skips payrolls whose live UTxO a Khoom transaction reserves, reads each
+  payroll address once, and for a gone UTxO finds the spender (at most 10 pages, stopping at the
+  creating transaction, skipping `invalid` ones). It writes the event under a row lock that
+  re-checks `live_utxo`, through `appendClaimed` / `appendReclaimed`, the same functions the
+  confirmation effects use.
+- Out of sync: migration `0008_payroll_out_of_sync` adds `payrolls.out_of_sync` (the reason).
+  Set when no spender is found while the creating transaction is on chain, or when decoding or
+  `append` refuses; claims and reclaims of that payroll then answer `PAYROLL_OUT_OF_SYNC`. An
+  outage ends the pass without marking anything.
+- Tests: `backend/test/payroll-follower.test.ts` (external claim recorded and then refused as
+  `ALREADY_CLAIMED`, external reclaim, out of sync with both refusals, indexer lag).
 
 ### 8.1 Verification that matters
 

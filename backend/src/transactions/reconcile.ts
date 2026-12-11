@@ -13,6 +13,7 @@ import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
 import { accounts, transactions } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
+import { followPayrolls } from "../payroll/follower.ts";
 import { type BuildInfo, isProposal, type ProposalIntent, refKeyOf } from "./intents.ts";
 import {
   type DbOrTx,
@@ -288,6 +289,7 @@ export function startReconciler(
     running = true;
     try {
       await reconcilePending(db, chain, log);
+      if (chain) await followPayrolls(db, chain, log);
     } catch (error) {
       log.warn({ err: error }, "reconciliation pass failed");
     } finally {

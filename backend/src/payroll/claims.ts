@@ -9,7 +9,6 @@ import {
   checkClaimBody,
   FinalBodyError,
   fromBech32,
-  leafKey,
   type OutRef,
   outRefId,
   type PayrollEvent,
@@ -19,7 +18,6 @@ import {
   payrollScript,
   planBatch,
   refKey,
-  serialisePayrollEvent,
   type TxOutput,
   toLedgerAssets,
   valueOf as utxoValue,
@@ -34,7 +32,6 @@ import {
   accounts,
   members,
   organizations,
-  payrollEvents,
   payrollLeaves,
   payrollRemovedLeaves,
   payrolls,
@@ -59,7 +56,7 @@ import {
   type Tx,
 } from "../transactions/service.ts";
 import { PENDING_STATUSES } from "../transactions/views.ts";
-import { loadPayrollStore, networkIdOf, payrollRootOf } from "./store.ts";
+import { appendClaimed, loadPayrollStore, networkIdOf, payrollRootOf } from "./store.ts";
 
 /**
  * How long a built claim holds the payroll UTxO: its upper validity bound. Past it the body can
@@ -198,6 +195,13 @@ export async function createClaim(
       "The company took back what was left of this payroll: there is nothing to claim.",
     );
   }
+  if (payroll.outOfSync) {
+    throw apiError(
+      409,
+      "PAYROLL_OUT_OF_SYNC",
+      "This payroll changed on chain in a way Khoom could not follow. Ask the company.",
+    );
+  }
   const now = Date.now();
   if (BigInt(now) < payroll.claimAfter) {
     throw apiError(
@@ -239,7 +243,7 @@ export async function createClaim(
   const trie = await store.rebuild(payrollId);
   const payout = { beneficiary: fromBech32(leaf.beneficiaryBech32), amount: BigInt(leaf.amount) };
   const planned = await planBatch(trie, [payout]);
-  const rootAfter = planned[0]!.rootAfter;
+  const rootAfter = planned[0]?.rootAfter;
   const empties = trie.isEmpty();
   const unit = unitOf(payroll);
   const left = utxoValue(live);
@@ -396,8 +400,7 @@ export async function discardClaim(
       .where(eq(transactions.id, transaction.id))
       .for("update");
     if (
-      !locked ||
-      locked.status !== "awaiting_signatures" ||
+      locked?.status !== "awaiting_signatures" ||
       locked.error !== null ||
       locked.submittedAt !== null
     ) {
@@ -499,7 +502,6 @@ export async function myClaims(db: Db, userId: string): Promise<MyClaim[]> {
 export async function recordClaim(tx: Tx, row: TransactionRow): Promise<void> {
   if (!row.txHash) throw new Error("a confirmed claim has a hash");
   const intent = row.intent as ClaimIntent;
-  const store = await loadPayrollStore(tx, intent.payrollId);
   const spent: OutRef = { txHash: intent.spent.txHash, index: intent.spent.outputIndex };
   const next: OutRef | null =
     intent.nextIndex === null ? null : { txHash: row.txHash, index: intent.nextIndex };
@@ -513,35 +515,5 @@ export async function recordClaim(tx: Tx, row: TransactionRow): Promise<void> {
     rootAfter: intent.rootAfter,
     txHash: row.txHash,
   };
-  await store.append(event);
-
-  const [written] = await tx
-    .insert(payrollEvents)
-    .values({
-      payrollId: intent.payrollId,
-      kind: "claimed",
-      txHash: row.txHash,
-      spentUtxo: outRefId(spent),
-      nextUtxo: next ? outRefId(next) : null,
-      rootAfter: intent.rootAfter,
-      body: serialisePayrollEvent(event, networkIdOf(intent.leaf.address)),
-    })
-    .returning({ seq: payrollEvents.seq });
-  if (!written) throw new Error("the claim event was not stored");
-  await tx.insert(payrollRemovedLeaves).values({
-    payrollId: intent.payrollId,
-    beneficiary: leafKey(beneficiary).toString("hex"),
-    amount: intent.leaf.amount,
-    eventSeq: written.seq,
-    txHash: row.txHash,
-    rootAfter: intent.rootAfter,
-  });
-  await tx
-    .update(payrolls)
-    .set({
-      liveUtxo: next ? outRefId(next) : null,
-      currentRoot: intent.rootAfter,
-      status: next ? "open" : "emptied",
-    })
-    .where(eq(payrolls.id, intent.payrollId));
+  await appendClaimed(tx, event, networkIdOf(intent.leaf.address));
 }

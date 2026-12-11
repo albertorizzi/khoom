@@ -188,13 +188,30 @@ proposer, Cardano witnesses), with `request: { payrollId }`.
 The backend must also see transactions it did not submit (beneficiaries
 may submit a claim with other tools; the contract lets anyone submit one).
 
-- Follow every **live** payroll UTxO the store knows (`store.byUtxo`). When
-  it is spent, decode the redeemer:
-  - `ClaimPayouts`: decode the claims (beneficiary, amount), the outputs
-    and the new datum, then append `claimed`. `append` rejects it if it
-    does not match the history. If that happens, stop and alert: it is a bug
-    or a fork of history.
-  - `Reclaim`: append `reclaimed`.
+- Follow every **live** payroll UTxO the store knows, except one a pending
+  Khoom claim or reclaim holds (that transaction records itself). On each
+  reconciliation pass, read the UTxOs at each payroll address once; for a
+  live UTxO that is gone, find the transaction that spent it: page the
+  address's transactions newest first (`GET /addresses/{addr}/transactions`),
+  read each one's inputs and outputs (`GET /txs/{hash}/utxos`) until one
+  spends the UTxO as an ordinary input, and stop at the transaction that
+  created it. A transaction whose scripts failed is skipped: it spent only
+  its collateral.
+- Read what it did from its outputs, not its redeemer (Yaci Store does not
+  serve transaction CBOR by default): `decodePayrollSpend`.
+  - Outputs tagged with the payroll UTxO (`payoutTag`) to beneficiaries still
+    in the trie, with at least their amount, are claims; the output at the
+    payroll address must carry the datum with the new root and the same
+    terms. Append `claimed`; `append` checks the leaves and the root against
+    the history.
+  - No tagged output and nothing back at the payroll address: append
+    `reclaimed`.
+- If no spender is found while the payroll's creating transaction is on
+  chain, or the decoding or `append` refuses it, mark the payroll **out of
+  sync** (`payrolls.out_of_sync` holds the reason) and log it: it is a bug or
+  a fork of history. Khoom then refuses claims and reclaims of that payroll
+  (`PAYROLL_OUT_OF_SYNC`); the owner takes it back with other tools. While
+  the creating transaction is not indexed yet, the follower waits instead.
 - **Never** start tracking a payroll from a UTxO found at the payroll
   address. Anyone can create one with any datum (SECURITY.md §2.7). A
   payroll exists only if the backend recorded its `created` event from a

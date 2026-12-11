@@ -1,0 +1,1 @@
+ALTER TABLE "payrolls" ADD COLUMN "out_of_sync" text;

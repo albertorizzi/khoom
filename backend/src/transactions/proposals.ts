@@ -768,6 +768,13 @@ async function prepareReclaimProposal(
         : "This payroll was already taken back.",
     );
   }
+  if (payroll.outOfSync) {
+    throw apiError(
+      409,
+      "PAYROLL_OUT_OF_SYNC",
+      `Khoom stopped following this payroll (${payroll.outOfSync}). Take it back with other tools.`,
+    );
+  }
   const [held] = await db
     .select({ transaction: transactions })
     .from(reservedUtxos)

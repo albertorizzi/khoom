@@ -20,6 +20,7 @@ import {
   accounts,
   payrollEvents,
   payrollLeaves,
+  payrollRemovedLeaves,
   payrolls,
   type transactions,
 } from "../db/schema.ts";
@@ -157,4 +158,49 @@ export async function appendReclaimed(
     .update(payrolls)
     .set({ status: "reclaimed", liveUtxo: null })
     .where(eq(payrolls.id, e.payrollId));
+}
+
+/**
+ * A claim of a payroll, Khoom's or one seen on chain: its `claimed` event (checked by
+ * `PayrollStore` against the history first), the removed leaves, and the payroll's new live UTxO
+ * and root, or `emptied` when the trie is empty. In the caller's database transaction.
+ */
+export async function appendClaimed(
+  tx: Tx,
+  event: Extract<PayrollEvent, { kind: "claimed" }>,
+  networkId: 0 | 1,
+): Promise<void> {
+  const store = await loadPayrollStore(tx, event.payrollId);
+  await store.append(event);
+  const [written] = await tx
+    .insert(payrollEvents)
+    .values({
+      payrollId: event.payrollId,
+      kind: "claimed",
+      txHash: event.txHash,
+      spentUtxo: outRefId(event.spent),
+      nextUtxo: event.next ? outRefId(event.next) : null,
+      rootAfter: event.rootAfter,
+      body: serialisePayrollEvent(event, networkId),
+    })
+    .returning({ seq: payrollEvents.seq });
+  if (!written) throw new Error("the claim event was not stored");
+  await tx.insert(payrollRemovedLeaves).values(
+    event.claimed.map((p) => ({
+      payrollId: event.payrollId,
+      beneficiary: leafKey(p.beneficiary).toString("hex"),
+      amount: p.amount.toString(),
+      eventSeq: written.seq,
+      txHash: event.txHash,
+      rootAfter: event.rootAfter,
+    })),
+  );
+  await tx
+    .update(payrolls)
+    .set({
+      liveUtxo: event.next ? outRefId(event.next) : null,
+      currentRoot: event.rootAfter,
+      status: event.next ? "open" : "emptied",
+    })
+    .where(eq(payrolls.id, event.payrollId));
 }

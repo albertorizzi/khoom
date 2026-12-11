@@ -912,6 +912,18 @@ describe("spend rules", SLOW, () => {
       spendRules: [{ script: ruleScript("unlock_after", 0).hash, config: "4100" }],
     });
     expect(await codeOf(s, garbled, 5n * ADA)).toBe("UNSUPPORTED_SPEND_RULE");
+    // The treasury's view shows both as rules Khoom cannot read.
+    for (const t of [unknown, garbled]) {
+      const res = await send(s.app, "GET", `/api/accounts/${t.id}`, s.cookies.alice);
+      expect(res.statusCode, res.body).toBe(200);
+      expect((res.json() as TreasuryAccount).settings.spendRules).toEqual([
+        {
+          kind: "unknown",
+          script: t.stored.spendRules[0]?.script,
+          config: t.stored.spendRules[0]?.config,
+        },
+      ]);
+    }
   });
 });
 
@@ -1119,6 +1131,69 @@ describe("settings changes", SLOW, () => {
         { unit: t.nft, quantity: "1" },
       ]),
     );
+  });
+
+  it("sets, keeps and removes spend rules", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const limit = { kind: "spend_limit", lovelace: (50n * ADA).toString() };
+    const limitRule: StoredRule = {
+      script: ruleScript("spend_limit", 0).hash,
+      config: serialiseHex(spendLimitConfig({ lovelace: 50n * ADA })),
+    };
+    const signers: Who[] = ["alice", "bob", "eve", "fay"];
+    const withRules = (t: Treasury, spendRules?: object[]) => {
+      const body = settingsBody(s, signers, 2);
+      return preview(s, t, s.cookies.alice, {
+        ...body,
+        request: { ...body.request, ...(spendRules ? { spendRules } : {}) },
+      });
+    };
+    const after = (res: Awaited<ReturnType<typeof preview>>) => {
+      expect(res.statusCode, res.body).toBe(200);
+      const reviewed = res.json() as TransactionPreview;
+      if (reviewed.summary.kind !== "settings_change") throw new Error("not a settings change");
+      return { reviewed, summary: reviewed.summary };
+    };
+    const datumOf = (stored: StoredSettings) =>
+      serialiseHex(accountSettingsData(toAccountSettings(stored)));
+
+    // Added to a treasury without rules: the new datum carries the rule.
+    const plain = await treasury(s, { settingsLovelace: 10n * ADA });
+    const added = after(await withRules(plain, [limit]));
+    expect(added.summary.before.spendRules).toEqual([]);
+    expect(added.summary.after.spendRules).toEqual([
+      {
+        kind: "spend_limit",
+        script: limitRule.script,
+        lovelace: limit.lovelace,
+        unit: null,
+        quantity: null,
+      },
+    ]);
+    expect(added.reviewed.outputs[0]?.datum).toBe(
+      datumOf({ ...plain.stored, spendRules: [limitRule] }),
+    );
+    // The same rules again, with the same signers: nothing to change.
+    const ruled = await treasury(s, { settingsLovelace: 10n * ADA, spendRules: [limitRule] });
+    const same = await withRules(ruled, [limit]);
+    expect(same.statusCode).toBe(400);
+    expect(same.json().code).toBe("NO_CHANGE");
+    // Left out, the rules stay; an empty list removes them.
+    const kept = after(
+      await preview(s, ruled, s.cookies.alice, settingsBody(s, ["alice", "bob", "eve"], 2)),
+    );
+    expect(kept.summary.after.spendRules).toEqual(kept.summary.before.spendRules);
+    const removed = after(await withRules(ruled, []));
+    expect(removed.summary.after.spendRules).toEqual([]);
+    expect(removed.reviewed.outputs[0]?.datum).toBe(datumOf({ ...ruled.stored, spendRules: [] }));
+    // A rule the chain cannot run is never set: every payment would fail after it.
+    s.chain.unregistered.add(ruleScript("unlock_after", 0).rewardAddress);
+    const unregistered = await withRules(plain, [
+      { kind: "unlock_after", unlockAt: "2027-01-01T00:00:00Z" },
+    ]);
+    expect(unregistered.statusCode).toBe(409);
+    expect(unregistered.json().code).toBe("SPEND_RULE_NOT_REGISTERED");
   });
 
   it("refuses a change whose settings would outgrow the ADA held with the NFT", async () => {

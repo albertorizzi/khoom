@@ -18,7 +18,6 @@ import { useMemo } from "react";
 import { ROLE_MEANING, RoleChips } from "@/components/organizations/RoleChips";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { Surface } from "@/components/ui/surface";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { useSession } from "@/hooks/api/use-auth-api";
 import {
@@ -67,7 +66,9 @@ export function InvitationCard({
   const busy = acceptInvitation.isPending || decline.isPending;
 
   return (
-    <Surface className="space-y-4">
+    // A panel, not a floating surface: this card sits inside a section on `/dashboard` and
+    // on its own on `/invite/<id>`, and the panel look reads right in both.
+    <div className="space-y-4 rounded-[1.125rem] border border-border/60 bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <p className="text-xs font-medium text-muted-foreground">You are invited to join</p>
@@ -162,6 +163,6 @@ export function InvitationCard({
           {ACCEPT_MESSAGE.signing(`your ${CHAIN_NAME[invitation.chain]} wallet`)}
         </p>
       ) : null}
-    </Surface>
+    </div>
   );
 }

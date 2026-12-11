@@ -9,7 +9,7 @@
 // could drift from the truth.
 
 import type { Member, OrganizationSummary } from "@khoom/model";
-import { ArrowRight, Check, Coins, Landmark, Receipt, Users } from "lucide-react";
+import { Check, Coins, Landmark, type LucideIcon, Receipt, Users } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
@@ -18,20 +18,20 @@ import { useActiveOrganization } from "@/components/organizations/ActiveOrganiza
 import { RoleChips } from "@/components/organizations/RoleChips";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Surface } from "@/components/ui/surface";
 import { useMembers, useOrganizationInvitations } from "@/hooks/api/use-organizations-api";
 import { shortAddress } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Step = {
-  icon: typeof Users;
+  icon: LucideIcon;
   title: string;
   description: string;
   done: boolean;
   /** Not reachable until the steps before it are done. */
   blocked?: boolean;
-  action?: { label: string; href: string };
+  href?: string;
 };
 
 function steps(organization: OrganizationSummary, members: Member[] | undefined): Step[] {
@@ -40,6 +40,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
   const hasSigners = signers.length > 0;
   const hasTreasury = Boolean(organization.treasuryAddress);
   const admin = organization.roles.isAdmin;
+  const at = (page: string) => `/o/${organization.id}/${page}`;
 
   return [
     {
@@ -49,7 +50,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
         ? `${signers.length} ${signers.length === 1 ? "signer has" : "signers have"} accepted and proved their key.`
         : "A signer accepts by signing the invitation with their own wallet — Cardano or Ethereum — which proves the key before it can lock anything.",
       done: hasSigners,
-      action: admin ? { label: "Members", href: `/o/${organization.id}/members` } : undefined,
+      href: at("members"),
     },
     {
       icon: Landmark,
@@ -59,12 +60,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
         : "A multisig smart account: you choose how many of the signers must approve, and no outflow leaves without them. Deposits are plain payments to its address.",
       done: hasTreasury,
       blocked: !hasSigners,
-      action:
-        admin && !hasTreasury
-          ? { label: "Create treasury", href: `/o/${organization.id}/treasury` }
-          : hasTreasury
-            ? { label: "Treasury", href: `/o/${organization.id}/treasury` }
-            : undefined,
+      href: admin || hasTreasury ? at("treasury") : undefined,
     },
     {
       icon: Receipt,
@@ -75,7 +71,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
           : "Each employee is invited by a Cardano address with their salary and currency. Funding all of them costs one transaction; each claims their own.",
       done: employees.length > 0 && hasTreasury,
       blocked: !hasTreasury,
-      action: admin ? { label: "Payroll", href: `/o/${organization.id}/payroll` } : undefined,
+      href: admin ? at("payroll") : undefined,
     },
     {
       icon: Coins,
@@ -84,7 +80,7 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
         "A CSV of any size becomes one transaction: one UTxO per unlock date, and recipients claim their own part as it vests.",
       done: false,
       blocked: !hasTreasury,
-      action: admin ? { label: "Rewards", href: `/o/${organization.id}/rewards` } : undefined,
+      href: admin ? at("rewards") : undefined,
     },
   ];
 }
@@ -100,6 +96,7 @@ export default function OrganizationPage() {
   const pending = invitations?.filter((one) => one.status === "pending") ?? [];
   const list = steps(organization, members);
   const treasury = organization.treasuryAddress;
+  const done = list.filter((step) => step.done).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -113,23 +110,31 @@ export default function OrganizationPage() {
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25, ease: "easeOut" }}
-        className="grid gap-4 lg:grid-cols-[1.5fr_1fr]"
+        className="grid gap-4 xl:grid-cols-[1.6fr_1fr]"
       >
-        <Surface className="space-y-1">
-          <h2 className="px-1 pb-2 text-sm font-medium">Setting up</h2>
-          <ol className="space-y-1">
+        <Section className="min-w-0">
+          <SectionHeader
+            title={`${list.length - done} steps to a running back office`}
+            count={done > 0 ? `${done} of ${list.length} done` : undefined}
+            action={
+              <Button variant="ghost" size="sm" asChild>
+                <Link href={`/o/${organization.id}/members`}>Start here</Link>
+              </Button>
+            }
+          />
+          <SectionPanel>
             {list.map((step) => (
-              <li
+              <SectionRow
                 key={step.title}
-                className={cn(
-                  "flex items-start gap-3 rounded-xl px-3 py-3",
-                  step.done ? "bg-primary/5" : step.blocked ? "opacity-55" : "bg-secondary/40",
-                )}
+                href={step.blocked ? undefined : step.href}
+                disabled={step.blocked}
               >
                 <span
                   className={cn(
-                    "mt-0.5 grid size-7 shrink-0 place-items-center rounded-full",
-                    step.done ? "bg-primary text-primary-foreground" : "bg-secondary text-primary",
+                    "grid size-7 shrink-0 place-items-center rounded-full",
+                    step.done
+                      ? "bg-primary text-primary-foreground"
+                      : "border border-dashed border-border text-muted-foreground",
                   )}
                 >
                   {step.done ? (
@@ -139,7 +144,7 @@ export default function OrganizationPage() {
                   )}
                 </span>
 
-                <span className="min-w-0 flex-1 space-y-1">
+                <span className="min-w-0 flex-1 space-y-0.5">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">{step.title}</span>
                     {step.blocked ? (
@@ -156,76 +161,70 @@ export default function OrganizationPage() {
                     </span>
                   )}
                 </span>
-
-                {step.action && !step.blocked ? (
-                  <Button variant="ghost" size="sm" asChild className="shrink-0">
-                    <Link href={step.action.href}>
-                      {step.action.label}
-                      <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                    </Link>
-                  </Button>
-                ) : null}
-              </li>
+              </SectionRow>
             ))}
-          </ol>
-        </Surface>
+          </SectionPanel>
+        </Section>
 
-        <div className="flex flex-col gap-4">
-          <Surface className="space-y-3">
-            <div className="flex items-center gap-2">
-              <Landmark aria-hidden="true" className="size-4 text-primary" />
-              <h2 className="text-sm font-medium">Treasury</h2>
-            </div>
-            {treasury ? (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(treasury).then(() => {
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1400);
-                    });
-                  }}
-                  className="w-full truncate rounded-xl border border-border/60 bg-secondary/40 px-3 py-2 text-left font-mono text-xs transition-colors hover:bg-secondary/70"
-                >
-                  {shortAddress(treasury, 16, 10)}
-                </button>
-                <p className="text-xs text-muted-foreground">
-                  {copied ? "Copied." : "Anyone can pay into it: a deposit is a plain payment."}
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-pretty text-muted-foreground">
-                Not created yet. It is a multisig smart account whose signers can sign from Cardano,
-                Ethereum or Bitcoin wallets, and whose address never changes — signers and threshold
-                are changed without moving funds.
-              </p>
-            )}
-          </Surface>
-
-          <Surface className="space-y-3">
-            <div className="flex items-center gap-2">
-              <Users aria-hidden="true" className="size-4 text-primary" />
-              <h2 className="text-sm font-medium">People</h2>
-            </div>
-            <dl className="space-y-1.5 text-sm">
-              <div className="flex items-baseline justify-between gap-2">
-                <dt className="text-xs text-muted-foreground">Accepted</dt>
-                <dd className="font-medium">{isPending ? "—" : (members?.length ?? 0)}</dd>
-              </div>
-              {organization.roles.isAdmin ? (
-                <div className="flex items-baseline justify-between gap-2">
-                  <dt className="text-xs text-muted-foreground">Invitations pending</dt>
-                  <dd className="font-medium">{pending.length}</dd>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Section>
+            <SectionHeader icon={Landmark} title="Treasury" />
+            <SectionPanel divided={false} className="p-3.5">
+              {treasury ? (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(treasury).then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1400);
+                      });
+                    }}
+                    className="w-full truncate rounded-2xl border border-border bg-input px-3 py-2 text-left font-mono text-xs transition-colors hover:bg-muted/50"
+                  >
+                    {shortAddress(treasury, 16, 10)}
+                  </button>
+                  <p className="text-xs text-muted-foreground">
+                    {copied ? "Copied." : "Anyone can pay into it: a deposit is a plain payment."}
+                  </p>
                 </div>
+              ) : (
+                <p className="text-xs text-pretty text-muted-foreground">
+                  Not created yet. It is a multisig smart account whose signers can sign from
+                  Cardano, Ethereum or Bitcoin wallets, and whose address never changes — signers
+                  and threshold change without moving funds.
+                </p>
+              )}
+            </SectionPanel>
+          </Section>
+
+          <Section>
+            <SectionHeader
+              icon={Users}
+              title="People"
+              action={
+                <Button variant="ghost" size="sm" asChild>
+                  <Link href={`/o/${organization.id}/members`}>
+                    {organization.roles.isAdmin ? "Invite" : "See"}
+                  </Link>
+                </Button>
+              }
+            />
+            <SectionPanel>
+              <SectionRow>
+                <span className="flex-1 text-sm text-muted-foreground">Accepted</span>
+                <span className="text-sm font-medium tabular-nums">
+                  {isPending ? "—" : (members?.length ?? 0)}
+                </span>
+              </SectionRow>
+              {organization.roles.isAdmin ? (
+                <SectionRow>
+                  <span className="flex-1 text-sm text-muted-foreground">Invitations pending</span>
+                  <span className="text-sm font-medium tabular-nums">{pending.length}</span>
+                </SectionRow>
               ) : null}
-            </dl>
-            <Button variant="outline" size="sm" asChild className="w-full">
-              <Link href={`/o/${organization.id}/members`}>
-                {organization.roles.isAdmin ? "Invite and manage" : "See the team"}
-              </Link>
-            </Button>
-          </Surface>
+            </SectionPanel>
+          </Section>
         </div>
       </motion.div>
     </div>

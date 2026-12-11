@@ -87,6 +87,10 @@ const ADA = 1_000_000n;
 
 type Member = { name: string; wallet: MeshWallet; keyHash: string; address: string };
 
+// Fresh Cardano keys every run: a shared devnet (`just -f devnet/Justfile shared`) may run
+// another session's tests at the same time, and the same keys would spend each other's UTxOs.
+const RUN = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, () => {
   let provider: DevnetProvider;
   // One builder for every transaction, on the provider the wallets read
@@ -96,7 +100,7 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
   let alice: Member, bob: Member, carol: Member, dave: Member;
 
   async function member(name: string): Promise<Member> {
-    const sk = privateKey(`devnet/${name}`);
+    const sk = privateKey(`devnet/${RUN}/${name}`);
     const keyHash = bytesToHex(blake2b(ed25519.getPublicKey(sk), { dkLen: 28 }));
     const wallet = new MeshWallet({
       networkId: 0,

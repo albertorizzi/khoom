@@ -39,6 +39,19 @@ dev:
     @echo "Starting Yaci DevKit devnet (Ctrl-C to stop) ..."
     yaci-devkit up --enable-yaci-store
 
+# The SHARED devnet: one devnet that stays up for every checkout, worktree and
+# session on this machine, indexer on :38080 (admin/faucet on :10000). Starts it
+# in the background if it is not up yet, then writes its URLs into ../.env.
+# `just test` uses it when it is up instead of starting a devnet of its own.
+shared:
+    @sh scripts/shared.sh start
+
+shared-status:
+    @sh scripts/shared.sh status
+
+shared-stop:
+    @sh scripts/shared.sh stop
+
 # A devnet leaves nothing to build. `clean` stops a devnet if one is still
 # running and clears the connection details it published to ../.env. The npm
 # CLI has no `down` command: stop yaci-cli first (via the PID file the

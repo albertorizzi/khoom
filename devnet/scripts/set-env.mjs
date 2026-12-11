@@ -3,6 +3,8 @@
 // keys defined by the cardano-init interface contract.
 //
 //   node scripts/set-env.mjs            # write the devnet connection details
+//   node scripts/set-env.mjs --indexer-port 38080 --admin-port 38000
+//                                       # the same, for a devnet on other ports (`just shared`)
 //   node scripts/set-env.mjs --clear    # blank them out again (used by `clean`)
 //
 // The write is idempotent: existing keys are replaced in place (no duplicate
@@ -17,14 +19,20 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const envPath = resolve(projectRoot, ".env");
 
 const clear = process.argv.includes("--clear");
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(name);
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+};
+const indexerPort = arg("--indexer-port", "8080");
+const adminPort = arg("--admin-port", "10000");
 
 // Standard local Yaci DevKit endpoints (see ./README.md and the devkit docs).
 // INDEXER_URL / INDEXER_PORT are the contract's connection keys; YACI_ADMIN_URL
 // is an extra key Yaci adds for its faucet/topup admin API.
 const SET = {
-  INDEXER_URL: "http://localhost:8080/api/v1/",
-  INDEXER_PORT: "8080",
-  YACI_ADMIN_URL: "http://localhost:10000",
+  INDEXER_URL: `http://localhost:${indexerPort}/api/v1/`,
+  INDEXER_PORT: indexerPort,
+  YACI_ADMIN_URL: `http://localhost:${adminPort}`,
 };
 
 // On clear: blank the contract keys; drop the Yaci-specific admin key entirely.

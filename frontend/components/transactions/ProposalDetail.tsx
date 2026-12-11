@@ -8,7 +8,7 @@
 // It is followed while it moves (`useTransaction` polls), so two browsers on the same link see
 // each other's approvals and signatures.
 
-import type { TransactionDetail, TreasuryAccount } from "@khoom/model";
+import type { RewardFundingSummary, TransactionDetail, TreasuryAccount } from "@khoom/model";
 import { ArrowLeft, Check, ChevronDown, Clock, Code2, Link2, Send, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -35,6 +35,7 @@ import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/u
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccount } from "@/hooks/api/use-accounts-api";
 import { useSession } from "@/hooks/api/use-auth-api";
+import { useDrops } from "@/hooks/api/use-drops-api";
 import { useDiscardTransaction, useTransaction } from "@/hooks/api/use-transactions-api";
 import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
@@ -210,6 +211,37 @@ function DetailLoading() {
   );
 }
 
+/**
+ * A drop's proposal. Once it is confirmed the drop exists: its link goes to the drop's page,
+ * found by the transaction that funded it, instead of the rewards list.
+ */
+function FundedDropSummary({
+  detail,
+  summary,
+  treasuryName,
+  organizationId,
+}: {
+  detail: TransactionDetail;
+  summary: RewardFundingSummary;
+  treasuryName: string;
+  organizationId: string;
+}) {
+  const confirmed = detail.status === "confirmed";
+  const drops = useDrops(organizationId, { enabled: confirmed });
+  const drop = confirmed
+    ? drops.data?.find((one) => one.fundingTransactionId === detail.id)
+    : undefined;
+  return (
+    <DropSummary
+      summary={summary}
+      treasuryName={treasuryName}
+      title="Reward drop"
+      rewardsHref={drop ? dropHref(organizationId, drop.id) : rewardsHref(organizationId)}
+      rewardsLabel={drop ? "Drop page" : "Rewards page"}
+    />
+  );
+}
+
 function SummarySection({
   detail,
   account,
@@ -238,11 +270,11 @@ function SummarySection({
   if (summary.kind === "reward_funding") {
     return (
       <>
-        <DropSummary
+        <FundedDropSummary
+          detail={detail}
           summary={summary}
           treasuryName={account.name}
-          title="Reward drop"
-          rewardsHref={rewardsHref(organization.id)}
+          organizationId={organization.id}
         />
         <TimingSection detail={detail} />
       </>

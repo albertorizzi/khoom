@@ -1,4 +1,20 @@
-import { MeshTxBuilder, type UTxO } from "@meshsdk/core";
+import {
+  DEFAULT_PROTOCOL_PARAMETERS,
+  DEFAULT_V1_COST_MODEL_LIST,
+  DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST,
+  TxBuilder,
+  keySigner,
+  output,
+  signWitnesses,
+  type BuiltTx,
+  type IEvaluator,
+  type TxPart,
+  type UTxO,
+} from "@meshsdk/core";
+import { deserializeTx } from "@meshsdk/core-cst";
+import { ed25519 } from "@noble/curves/ed25519";
+import { blake2b } from "@noble/hashes/blake2b";
 import { describe, expect, it } from "vitest";
 import {
   payrollAddress,
@@ -9,8 +25,8 @@ import {
   toBech32,
   type SmartAccountScript,
 } from "../src/contracts.js";
-import { constr, bytes, int, serialiseHex } from "../src/plutus/data.js";
-import type { TxOutput } from "../src/plutus/ledger.js";
+import { bytesToHex, constr, bytes, int, serialiseHex } from "../src/plutus/data.js";
+import { outRefData, type TxOutput } from "../src/plutus/ledger.js";
 import { buildTrie, planBatch, rootOf } from "../src/payroll/payroll.js";
 import {
   SETTINGS_TOKEN_NAME,
@@ -20,6 +36,7 @@ import {
   outputsHash,
   registerStakeRedeemer,
   spendDigest,
+  spendRedeemer,
   type AccountSettings,
 } from "../src/smart-account/intent.js";
 import { signDigest } from "../src/smart-account/wallets.js";
@@ -36,16 +53,62 @@ import {
 import { treasury } from "../src/treasury/native-script.js";
 import { ALICE, BENEFICIARIES, OUTPUTS, SIGNERS, TERMS, privateKey } from "../src/vectors.js";
 
-// These tests build transactions offline and inspect the builder body: the
-// order of outputs, redeemers and required signers is what the validators
-// check. Submitting them is covered by the devnet integration test.
+// These tests build each transaction offline (protocol parameters and cost
+// models given, the payer as a snapshot) and inspect the result: the order
+// of outputs, redeemers, certificates and required signers is what the
+// validators check. The evaluator below does not run the scripts, it only
+// gives each redeemer a budget; the devnet integration test runs and
+// submits them.
+
+const TAGS: readonly ("SPEND" | "MINT" | "CERT" | "REWARD" | "VOTE" | "PROPOSE")[] = ["SPEND", "MINT", "CERT", "REWARD", "VOTE", "PROPOSE"];
+const fixedBudget: IEvaluator = {
+  async evaluateTx(tx: string) {
+    return (deserializeTx(tx).witnessSet().redeemers()?.values() ?? []).map((r) => ({
+      tag: TAGS[r.tag()]!,
+      index: Number(r.index()),
+      budget: { mem: 1_000_000, steps: 500_000_000 },
+    }));
+  },
+};
+const builder = new TxBuilder({
+  network: "preprod",
+  params: DEFAULT_PROTOCOL_PARAMETERS,
+  costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST],
+  evaluator: fixedBudget,
+});
 
 const ALICE_ADDRESS = { payment: { type: "key" as const, hash: ALICE }, stake: null };
+const ALICE_BECH32 = toBech32(ALICE_ADDRESS, 0);
+const TOKEN = "70".repeat(28) + "55534443"; // the token of OUTPUTS[1]
 
 const utxo = (txHash: string, index: number, address: string, lovelace: bigint, plutusData?: string): UTxO => ({
   input: { txHash, outputIndex: index },
   output: { address, amount: [{ unit: "lovelace", quantity: lovelace.toString() }], plutusData },
 });
+
+/** Alice's wallet, as the backend gets it from CIP-30: it pays fees, collateral and deposits. */
+const payer = {
+  changeAddress: ALICE_BECH32,
+  utxos: [
+    {
+      input: { txHash: "aa".repeat(32), outputIndex: 0 },
+      output: {
+        address: ALICE_BECH32,
+        amount: [
+          { unit: "lovelace", quantity: "100000000" },
+          { unit: TOKEN, quantity: "5000" },
+        ],
+      },
+    },
+    utxo("ab".repeat(32), 1, ALICE_BECH32, 20_000_000n),
+  ],
+};
+
+const build = (parts: TxPart[]): Promise<BuiltTx> => builder.build(parts, { payer });
+
+/** Certificate kinds as written in the CBOR (0: legacy registration, 7: Conway registration). */
+const certKinds = (b: BuiltTx) => (deserializeTx(b.tx).body().certs()?.values() ?? []).map((c) => c.kind());
+const redeemer = (b: BuiltTx, tag: string, index: number) => b.redeemers.find((r) => r.tag === tag && r.index === index);
 
 const SEED = { txHash: "5e".repeat(32), index: 0 };
 const SETTINGS: AccountSettings = { signers: SIGNERS, threshold: 3, spendRules: [] };
@@ -56,34 +119,27 @@ const settingsUtxo = (script: SmartAccountScript, settings: AccountSettings = SE
   output: {
     address: toBech32(smartAccountAddress(script.hash, "self"), 0),
     amount: [
-      { unit: "lovelace", quantity: "2000000" },
+      { unit: "lovelace", quantity: "3000000" },
       { unit: script.hash + SETTINGS_TOKEN_NAME, quantity: "1" },
     ],
     plutusData: serialiseHex(accountSettingsData(settings)),
   },
 });
 
-// MeshTxBuilder queues the last input/output until the next call or
-// complete(): flush it so the body can be inspected.
-const body = (tx: MeshTxBuilder) => {
-  (tx as unknown as { queueAllLastItem: () => void }).queueAllLastItem();
-  return tx.meshTxBuilderBody;
-};
-
 describe("transaction builders", () => {
-  it("treasury spend: native script witness + required signers", () => {
+  it("treasury spend: native script witness + required signers", async () => {
     const t = treasury({ members: [ALICE, "b0".repeat(28)], required: 2 }, { type: "script" }, 0);
-    const tx = treasurySpend(new MeshTxBuilder(), {
-      utxos: [utxo("11".repeat(32), 0, t.address, 10_000_000n)],
-      scriptCbor: t.scriptCbor!,
-      signers: [ALICE, "b0".repeat(28)],
-    });
-    const b = body(tx);
-    expect(b.inputs).toHaveLength(1);
-    expect(b.requiredSignatures).toEqual([ALICE, "b0".repeat(28)]);
+    const spent = utxo("11".repeat(32), 0, t.address, 10_000_000n);
+    const b = await build(
+      treasurySpend({ utxos: [spent], scriptCbor: t.scriptCbor!, signers: [ALICE, "b0".repeat(28)] }),
+    );
+    expect(b.inputs.map((i) => i.txHash)).toContain(spent.input.txHash);
+    expect(b.prototype.witness_set.native_scripts).toHaveLength(1);
+    expect(b.prototype.body.required_signers).toEqual([ALICE, "b0".repeat(28)]);
+    expect(b.signers.keyHashes).toEqual(expect.arrayContaining([ALICE, "b0".repeat(28)]));
   });
 
-  it("smart account: approved outputs first, Spend per input, Execute withdraw-zero", () => {
+  it("smart account: approved outputs first, Spend per input, Execute withdraw-zero", async () => {
     const script = smartAccountScript(SEED, 0);
     const address = toBech32(smartAccountAddress(script.hash, "self"), 0);
     // No datum on the account UTxOs (CIP-69).
@@ -94,140 +150,170 @@ describe("transaction builders", () => {
       { index: 2, signature: signDigest("ethereum", privateKey("eth"), digest) },
       { index: 1, signature: signDigest("bitcoin", privateKey("btc"), digest) },
     ];
-    const tx = smartAccountExecute(new MeshTxBuilder(), {
-      script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos, outputs: OUTPUTS, witnesses, cardanoSigners: [ALICE], networkId: 0,
-    });
-    const b = body(tx);
-    expect(b.inputs).toHaveLength(2);
-    // Datum source "Inline" with no datum attached: no datum witness is added.
-    for (const i of b.inputs) expect(JSON.stringify(i)).toContain('"datumSource":{"type":"Inline"');
-    expect(b.outputs).toHaveLength(2);
-    expect(b.outputs[0]!.address).toBe(toBech32(OUTPUTS[0]!.address, 0));
-    expect(b.withdrawals).toHaveLength(1);
-    expect(b.requiredSignatures).toEqual([ALICE]);
-    // The settings are read, not spent.
-    expect(b.referenceInputs).toEqual([{ txHash: "5e77".repeat(16), txIndex: 0 }]);
-    // Witnesses are sorted by index in the redeemer.
-    const expected = executeRedeemer(
-      [...witnesses].reverse(), refs, outputsHash(OUTPUTS), 0, OUTPUTS.length,
+    const b = await build(
+      smartAccountExecute({
+        script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos, outputs: OUTPUTS, witnesses, cardanoSigners: [ALICE], networkId: 0,
+      }),
     );
-    const w = b.withdrawals[0] as { type: string; scriptSource?: unknown; redeemer?: { data: { content: unknown } } };
-    expect(JSON.stringify(w)).toContain(serialiseHex(expected));
+    // Both account UTxOs are spent with `Spend`, without a datum: none goes
+    // into the witness set.
+    const spends = b.redeemers.filter((r) => r.tag === "SPEND");
+    expect(spends).toHaveLength(2);
+    for (const s of spends) expect(s.data).toBe(serialiseHex(spendRedeemer));
+    expect(b.prototype.witness_set.plutus_data).toBeUndefined();
+    // The approved outputs come first, in order, then the change.
+    expect(b.outputs[0]!.address).toBe(toBech32(OUTPUTS[0]!.address, 0));
+    expect(b.outputs[1]!.address).toBe(toBech32(OUTPUTS[1]!.address, 0));
+    expect(b.outputs[1]!.value[TOKEN]).toBe(1_000n);
+    expect(b.outputs[1]!.datum).toEqual({ type: "inline", data: { type: "CBOR", content: serialiseHex(constr(0, [bytes("cafe")])) } });
+    expect(b.change.map((c) => c.outputIndex)).toEqual([2]);
+    expect(b.prototype.body.required_signers).toEqual([ALICE]);
+    // The settings are read, not spent.
+    expect(b.referenceInputs.map((r) => [r.txHash, r.outputIndex])).toEqual([["5e77".repeat(16), 0]]);
+    // One withdraw-zero, Execute, with the witnesses sorted by index.
+    expect(b.prototype.body.withdrawals).toEqual({ [script.rewardAddress]: "0" });
+    const expected = executeRedeemer([...witnesses].reverse(), refs, outputsHash(OUTPUTS), 0, OUTPUTS.length);
+    expect(redeemer(b, "REWARD", 0)?.data).toBe(serialiseHex(expected));
+    // A Plutus transaction: the payer puts up collateral.
+    expect(b.collateral?.inputs.length).toBeGreaterThan(0);
   });
 
   it("smart account: refuses a transaction with no Cardano co-signer", () => {
     const script = smartAccountScript(SEED, 0);
     expect(() =>
-      smartAccountExecute(new MeshTxBuilder(), {
+      smartAccountExecute({
         script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos: [], outputs: OUTPUTS, witnesses: [], cardanoSigners: [], networkId: 0,
       }),
     ).toThrow(/Cardano/);
   });
 
-  it("smart account: create spends the seed and mints the settings NFT to the account", () => {
+  it("smart account: create spends the seed and mints the settings NFT to the account", async () => {
     const script = smartAccountScript(SEED, 0);
     const address = smartAccountAddress(script.hash, "self");
-    const seed = utxo(SEED.txHash, SEED.index, toBech32(ALICE_ADDRESS, 0), 10_000_000n);
-    const b = body(
-      smartAccountCreate(new MeshTxBuilder(), { script, seed, settings: SETTINGS, address, creator: ALICE, networkId: 0 }),
+    const seed = utxo(SEED.txHash, SEED.index, ALICE_BECH32, 10_000_000n);
+    const b = await build(
+      smartAccountCreate({ script, seed, settings: SETTINGS, address, creator: ALICE, lovelace: 3_000_000n, networkId: 0 }),
     );
-    expect(b.inputs[0]!.txIn.txHash).toBe(SEED.txHash);
-    expect(JSON.stringify(b.mints)).toContain(SETTINGS_TOKEN_NAME);
-    expect(JSON.stringify(b.mints)).toContain(serialiseHex(createAccountRedeemer(0)));
+    expect(b.inputs.map((i) => i.txHash)).toContain(SEED.txHash);
+    expect(b.prototype.body.mint).toEqual({ [script.hash]: { [SETTINGS_TOKEN_NAME]: "1" } });
+    expect(redeemer(b, "MINT", 0)?.data).toBe(serialiseHex(createAccountRedeemer(0)));
     expect(b.outputs[0]!.address).toBe(toBech32(address, 0));
-    expect(b.outputs[0]!.amount).toContainEqual({ unit: script.hash + SETTINGS_TOKEN_NAME, quantity: "1" });
-    expect(JSON.stringify(b.outputs[0]!.datum)).toContain(serialiseHex(accountSettingsData(SETTINGS)));
-    expect(b.requiredSignatures).toEqual([ALICE]);
-    expect(b.certificates).toEqual([]);
+    expect(b.outputs[0]!.value[script.hash + SETTINGS_TOKEN_NAME]).toBe(1n);
+    expect(b.outputs[0]!.value.lovelace).toBe(3_000_000n);
+    expect(b.outputs[0]!.datum).toEqual({ type: "inline", data: { type: "CBOR", content: serialiseHex(accountSettingsData(SETTINGS)) } });
+    expect(b.prototype.body.required_signers).toEqual([ALICE]);
+    expect(certKinds(b)).toEqual([]);
   });
 
-  it("smart account: create with registerStake also registers Script(h), witnessed by the account", () => {
+  it("smart account: create with registerStake also registers Script(h), witnessed by the account", async () => {
     const script = smartAccountScript(SEED, 0);
     const address = smartAccountAddress(script.hash, "self");
-    const seed = utxo(SEED.txHash, SEED.index, toBech32(ALICE_ADDRESS, 0), 10_000_000n);
-    const b = body(
-      smartAccountCreate(new MeshTxBuilder(), {
-        script, seed, settings: SETTINGS, address, creator: ALICE, registerStake: true, networkId: 0,
+    const seed = utxo(SEED.txHash, SEED.index, ALICE_BECH32, 10_000_000n);
+    const b = await build(
+      smartAccountCreate({
+        script, seed, settings: SETTINGS, address, creator: ALICE, lovelace: 3_000_000n, registerStake: true, networkId: 0,
       }),
     );
     // Everything else is the plain creation.
-    expect(JSON.stringify(b.mints)).toContain(serialiseHex(createAccountRedeemer(0)));
-    expect(b.outputs).toHaveLength(1);
-    expect(b.requiredSignatures).toEqual([ALICE]);
-    expect(b.certificates).toHaveLength(1);
-    expect(b.certificates[0]).toMatchObject({
-      type: "ScriptCertificate",
-      certType: { type: "RegisterStake", stakeKeyAddress: script.rewardAddress },
-      scriptSource: { type: "Provided", script: { code: script.code, version: "V3" } },
-      redeemer: { data: { type: "CBOR", content: serialiseHex(registerStakeRedeemer) } },
-    });
+    expect(redeemer(b, "MINT", 0)?.data).toBe(serialiseHex(createAccountRedeemer(0)));
+    expect(b.outputs.filter((o) => !o.change)).toHaveLength(1);
+    expect(b.prototype.body.required_signers).toEqual([ALICE]);
+    // One Conway registration (certificate 7, never the legacy 0) of
+    // Script(h), with the keyDeposit, witnessed by the account script with
+    // the registration redeemer.
+    expect(certKinds(b)).toEqual([7]);
+    expect(b.prototype.body.certs).toEqual([
+      {
+        type: "STAKE_REGISTRATION",
+        value: { stake_credential: { type: "SCRIPT", value: script.hash }, coin: String(DEFAULT_PROTOCOL_PARAMETERS.keyDeposit) },
+      },
+    ]);
+    expect(redeemer(b, "CERT", 0)?.data).toBe(serialiseHex(registerStakeRedeemer));
+    // Mint and certificate share the one attached script.
+    expect(b.prototype.witness_set.plutus_v3_scripts).toHaveLength(1);
   });
 
-  it("smart account: the registration redeemer decodes as AccountRedeemer Publish, no witnesses", () => {
-    // Publish { witnesses: [], deadline: 0 } = constr 3 [[], 0]
-    expect(serialiseHex(registerStakeRedeemer)).toBe(serialiseHex(constr(3, [[], int(0)])));
-  });
-
-  it("registerScriptStake: a rule's stake registration, with the given redeemer", () => {
+  it("registerScriptStake: a rule's stake registration, with the given redeemer", async () => {
     const rule = ruleScript("spend_limit", 0);
-    const b = body(registerScriptStake(new MeshTxBuilder(), { script: rule, redeemer: 0n }));
-    expect(b.certificates).toHaveLength(1);
-    expect(b.certificates[0]).toMatchObject({
-      type: "ScriptCertificate",
-      certType: { type: "RegisterStake", stakeKeyAddress: rule.rewardAddress },
-      scriptSource: { type: "Provided", script: { code: rule.code, version: "V3" } },
-      redeemer: { data: { type: "CBOR", content: serialiseHex(0n) } },
-    });
-    expect(b.requiredSignatures).toEqual([]);
+    const b = await build(registerScriptStake({ script: rule, redeemer: 0n }));
+    expect(certKinds(b)).toEqual([7]);
+    expect(b.prototype.body.certs).toEqual([
+      {
+        type: "STAKE_REGISTRATION",
+        value: { stake_credential: { type: "SCRIPT", value: rule.hash }, coin: String(DEFAULT_PROTOCOL_PARAMETERS.keyDeposit) },
+      },
+    ]);
+    expect(redeemer(b, "CERT", 0)?.data).toBe(serialiseHex(0n));
+    expect(b.prototype.body.required_signers).toBeUndefined();
   });
 
   it("smart account: create refuses invalid settings, another address or a non-member creator", () => {
     const script = smartAccountScript(SEED, 0);
     const address = smartAccountAddress(script.hash, "self");
-    const seed = utxo(SEED.txHash, SEED.index, toBech32(ALICE_ADDRESS, 0), 10_000_000n);
-    const create = (over: Partial<Parameters<typeof smartAccountCreate>[1]>) => () =>
-      smartAccountCreate(new MeshTxBuilder(), { script, seed, settings: SETTINGS, address, creator: ALICE, networkId: 0, ...over });
+    const seed = utxo(SEED.txHash, SEED.index, ALICE_BECH32, 10_000_000n);
+    const create = (over: Partial<Parameters<typeof smartAccountCreate>[0]>) => () =>
+      smartAccountCreate({ script, seed, settings: SETTINGS, address, creator: ALICE, networkId: 0, ...over });
     expect(create({ settings: { ...SETTINGS, threshold: 0 } })).toThrow(/threshold/);
     expect(create({ address: ALICE_ADDRESS })).toThrow(/account address/);
     expect(create({ creator: "ee".repeat(28) })).toThrow(/creator/);
   });
 
-  it("smart account: spend rules run as withdraw-zero next to Execute", () => {
+  it("smart account: create locks 2 ADA with the NFT by default, and says when the datum needs more", async () => {
+    const script = smartAccountScript(SEED, 0);
+    const address = smartAccountAddress(script.hash, "self");
+    const seed = utxo(SEED.txHash, SEED.index, ALICE_BECH32, 10_000_000n);
+    const small: AccountSettings = { signers: [SIGNERS[0]!, SIGNERS[1]!], threshold: 2, spendRules: [] };
+    const b = await build(smartAccountCreate({ script, seed, settings: small, address, creator: ALICE, networkId: 0 }));
+    expect(b.outputs[0]!.value.lovelace).toBe(2_000_000n);
+    // Seven signers need more than 2 ADA of min-ADA: the build names the output.
+    await expect(
+      build(smartAccountCreate({ script, seed, settings: SETTINGS, address, creator: ALICE, networkId: 0 })),
+    ).rejects.toMatchObject({ code: "OUTPUT_BELOW_MIN_COIN", label: "settings" });
+  });
+
+  it("smart account: spend rules run as withdraw-zero next to Execute", async () => {
     const script = smartAccountScript(SEED, 0);
     const rules = [ruleScript("unlock_after", 0), ruleScript("spend_limit", 0)];
     expect(rules[0]!.hash).not.toBe(rules[1]!.hash);
     const address = toBech32(smartAccountAddress(script.hash, "self"), 0);
-    const b = body(
-      smartAccountExecute(new MeshTxBuilder(), {
+    const b = await build(
+      smartAccountExecute({
         script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, rules,
         utxos: [utxo("11".repeat(32), 0, address, 50_000_000n)], outputs: OUTPUTS,
         witnesses: [], cardanoSigners: [ALICE], networkId: 0,
       }),
     );
-    expect(b.withdrawals).toHaveLength(3);
-    for (const r of rules) expect(JSON.stringify(b.withdrawals)).toContain(r.rewardAddress);
+    expect(b.prototype.body.withdrawals).toEqual({
+      [script.rewardAddress]: "0",
+      [rules[0]!.rewardAddress]: "0",
+      [rules[1]!.rewardAddress]: "0",
+    });
+    const rewards = b.redeemers.filter((r) => r.tag === "REWARD");
+    expect(rewards).toHaveLength(3);
+    expect(rewards.filter((r) => r.data === serialiseHex(0n))).toHaveLength(2);
   });
 
-  it("smart account: settings change spends the settings UTxO alone and returns the NFT", () => {
+  it("smart account: settings change spends the settings UTxO alone and returns the NFT", async () => {
     const script = smartAccountScript(SEED, 0);
     const current = settingsUtxo(script);
     const next: AccountSettings = { ...SETTINGS, threshold: 4 };
-    const b = body(
-      smartAccountUpdateSettings(new MeshTxBuilder(), {
+    const b = await build(
+      smartAccountUpdateSettings({
         script, settingsUtxo: current, signers: SIGNERS, settings: next,
         witnesses: [], cardanoSigners: [ALICE], networkId: 0,
       }),
     );
-    expect(b.inputs).toHaveLength(1);
-    expect(b.inputs[0]!.txIn.txHash).toBe(current.input.txHash);
+    const spent = b.redeemers.filter((r) => r.tag === "SPEND");
+    expect(spent).toHaveLength(1);
+    expect(b.inputs.map((i) => i.txHash)).toContain(current.input.txHash);
     expect(b.referenceInputs).toEqual([]);
-    expect(b.withdrawals).toHaveLength(1);
-    expect(b.outputs).toHaveLength(1);
+    expect(Object.keys(b.prototype.body.withdrawals ?? {})).toEqual([script.rewardAddress]);
+    expect(b.outputs.filter((o) => !o.change)).toHaveLength(1);
     expect(b.outputs[0]!.address).toBe(current.output.address);
-    expect(b.outputs[0]!.amount).toEqual(expect.arrayContaining(current.output.amount));
-    expect(JSON.stringify(b.outputs[0]!.datum)).toContain(serialiseHex(accountSettingsData(next)));
+    expect(b.outputs[0]!.value).toEqual({ lovelace: 3_000_000n, [script.hash + SETTINGS_TOKEN_NAME]: 1n });
+    expect(b.outputs[0]!.datum).toEqual({ type: "inline", data: { type: "CBOR", content: serialiseHex(accountSettingsData(next)) } });
     expect(() =>
-      smartAccountUpdateSettings(new MeshTxBuilder(), {
+      smartAccountUpdateSettings({
         script, settingsUtxo: current, signers: SIGNERS, settings: { ...next, signers: SIGNERS.slice(1, 3), threshold: 1 },
         witnesses: [], cardanoSigners: [ALICE], networkId: 0,
       }),
@@ -239,7 +325,7 @@ describe("transaction builders", () => {
     const address = toBech32(smartAccountAddress(script.hash, "self"), 0);
     const current = settingsUtxo(script);
     expect(() =>
-      smartAccountExecute(new MeshTxBuilder(), {
+      smartAccountExecute({
         script, settingsUtxo: current, signers: SIGNERS,
         utxos: [current, utxo("11".repeat(32), 0, address, 50_000_000n)], outputs: OUTPUTS,
         witnesses: [], cardanoSigners: [ALICE], networkId: 0,
@@ -251,30 +337,37 @@ describe("transaction builders", () => {
     const script = payrollScript();
     const address = payrollAddress(script.hash, { type: "key", hash: "5a".repeat(28) });
     const trie = await buildTrie(BENEFICIARIES);
-    const create = payrollCreate(new MeshTxBuilder(), {
-      address, root: rootOf(trie), terms: TERMS, value: { "": { "": 7_252_000_000n } }, networkId: 0,
-    });
-    expect(body(create).outputs[0]!.address).toBe(toBech32(address, 0));
+    const locked = 7_252_000_000n;
+    const fund = { ...payer, utxos: [...payer.utxos, utxo("ac".repeat(32), 0, ALICE_BECH32, 8_000_000_000n)] };
+    const create = await builder.build(
+      payrollCreate({ address, root: rootOf(trie), terms: TERMS, value: { "": { "": locked } }, networkId: 0 }),
+      { payer: fund },
+    );
+    expect(create.outputs[0]!.address).toBe(toBech32(address, 0));
+    expect(create.outputs[0]!.value.lovelace).toBe(locked);
 
     const planned = await planBatch(trie, BENEFICIARIES.slice(0, 2));
-    const claim = payrollClaim(new MeshTxBuilder(), {
-      script,
-      payroll: utxo("33".repeat(32), 1, toBech32(address, 0), 7_252_000_000n, "d87980"),
-      payrollRef: { txHash: "33".repeat(32), index: 1 },
-      terms: TERMS,
-      planned,
-      rootAfter: planned[1]!.rootAfter,
-      rest: { "": { "": 7_252_000_000n - 5_500_000_000n } },
-      validFromSlot: 1000,
-      networkId: 0,
-    });
-    const outs = body(claim).outputs;
+    const payrollRef = { txHash: "33".repeat(32), index: 1 };
+    const b = await build(
+      payrollClaim({
+        script,
+        payroll: utxo("33".repeat(32), 1, toBech32(address, 0), locked, "d87980"),
+        payrollRef,
+        terms: TERMS,
+        planned,
+        rootAfter: planned[1]!.rootAfter,
+        rest: { "": { "": locked - 5_500_000_000n } },
+        validFromSlot: 1000,
+        networkId: 0,
+      }),
+    );
+    const outs = b.outputs.filter((o) => !o.change);
     expect(outs).toHaveLength(3);
     expect(outs[0]!.address).toBe(toBech32(BENEFICIARIES[0]!.beneficiary, 0));
     expect(outs[1]!.address).toBe(toBech32(BENEFICIARIES[1]!.beneficiary, 0));
     expect(outs[2]!.address).toBe(toBech32(address, 0)); // same stake credential
-    expect(outs[0]!.datum?.type).toBe("Inline");
-    expect(claim.meshTxBuilderBody.validityRange.invalidBefore).toBe(1000);
+    expect(outs[0]!.datum).toEqual({ type: "inline", data: { type: "CBOR", content: serialiseHex(outRefData(payrollRef)) } });
+    expect(b.validity?.invalidBefore).toBe(1000);
   });
 
   // A DeFi order: value sent to a protocol script with the protocol's datum.
@@ -286,7 +379,7 @@ describe("transaction builders", () => {
     referenceScript: null,
   });
 
-  it("smart account: DeFi outputs with inline datum or datum hash are approved with their datum", () => {
+  it("smart account: DeFi outputs with inline datum or datum hash are approved with their datum", async () => {
     const script = smartAccountScript(SEED, 0);
     const address = toBech32(smartAccountAddress(script.hash, "self"), 0);
     const utxos = [utxo("11".repeat(32), 0, address, 50_000_000n)];
@@ -299,13 +392,16 @@ describe("transaction builders", () => {
       outputsHash([inline]),
     );
 
-    const tx = smartAccountExecute(new MeshTxBuilder(), {
-      script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos, outputs: [inline, hashed], witnesses: [], cardanoSigners: [ALICE], networkId: 0,
-    });
-    const outs = body(tx).outputs;
-    expect(outs[0]!.datum).toMatchObject({ type: "Inline" });
-    expect(outs[1]!.datum).toMatchObject({ type: "Embedded" });
-    expect(JSON.stringify(outs[1]!.datum)).toContain(serialiseHex(ORDER_DATUM));
+    const b = await build(
+      smartAccountExecute({
+        script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos, outputs: [inline, hashed], witnesses: [], cardanoSigners: [ALICE], networkId: 0,
+      }),
+    );
+    expect(b.outputs[0]!.datum).toEqual({ type: "inline", data: { type: "CBOR", content: serialiseHex(ORDER_DATUM) } });
+    expect(b.outputs[1]!.datum).toEqual({ type: "hash", hash: datumHash(ORDER_DATUM) });
+    // The hashed datum itself is published in the witness set.
+    const published = deserializeTx(b.tx).witnessSet().plutusData()?.values() ?? [];
+    expect(published.map((d) => d.toCbor())).toEqual([serialiseHex(ORDER_DATUM)]);
   });
 
   it("smart account: a datum hash that does not match its datum is refused", () => {
@@ -314,24 +410,29 @@ describe("transaction builders", () => {
     const noData = order({ type: "hash", hash: datumHash(ORDER_DATUM) });
     for (const o of [bad, noData]) {
       expect(() =>
-        smartAccountExecute(new MeshTxBuilder(), {
+        smartAccountExecute({
           script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos: [], outputs: [o], witnesses: [], cardanoSigners: [ALICE], networkId: 0,
         }),
       ).toThrow(/datum hash/);
     }
   });
 
-  it("smart account: approved outputs can start after protocol outputs", () => {
+  it("smart account: approved outputs can start after protocol outputs", async () => {
     const script = smartAccountScript(SEED, 0);
-    const tx = new MeshTxBuilder().txOut(toBech32(ALICE_ADDRESS, 0), [{ unit: "lovelace", quantity: "2000000" }]);
-    smartAccountExecute(tx, {
-      script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos: [], outputs: OUTPUTS, outputsStart: 1, witnesses: [], cardanoSigners: [ALICE], networkId: 0,
-    });
-    const b = body(tx);
-    expect(b.outputs).toHaveLength(1 + OUTPUTS.length);
+    const address = toBech32(smartAccountAddress(script.hash, "self"), 0);
+    const utxos = [utxo("11".repeat(32), 0, address, 120_000_000n)];
+    const refs = utxos.map((u) => ({ txHash: u.input.txHash, index: u.input.outputIndex }));
+    const b = await build([
+      output({ address: ALICE_BECH32, value: { lovelace: 2_000_000n } }),
+      ...smartAccountExecute({
+        script, settingsUtxo: settingsUtxo(script), signers: SIGNERS, utxos, outputs: OUTPUTS, outputsStart: 1, witnesses: [], cardanoSigners: [ALICE], networkId: 0,
+      }),
+    ]);
+    expect(b.outputs.filter((o) => !o.change)).toHaveLength(1 + OUTPUTS.length);
+    expect(b.outputs[0]!.address).toBe(ALICE_BECH32);
     expect(b.outputs[1]!.address).toBe(toBech32(OUTPUTS[0]!.address, 0));
-    const expected = executeRedeemer([], [], outputsHash(OUTPUTS), 1, OUTPUTS.length);
-    expect(JSON.stringify(b.withdrawals[0])).toContain(serialiseHex(expected));
+    const expected = executeRedeemer([], refs, outputsHash(OUTPUTS), 1, OUTPUTS.length);
+    expect(redeemer(b, "REWARD", 0)?.data).toBe(serialiseHex(expected));
   });
 
   it("payroll: the last claim closes the UTxO, the leftover goes to the submitter's change", async () => {
@@ -339,19 +440,52 @@ describe("transaction builders", () => {
     const address = payrollAddress(script.hash, { type: "key", hash: "5a".repeat(28) });
     const trie = await buildTrie(BENEFICIARIES);
     const planned = await planBatch(trie, BENEFICIARIES);
-    const claim = payrollClaim(new MeshTxBuilder(), {
-      script,
-      payroll: utxo("33".repeat(32), 1, toBech32(address, 0), 7_252_000_000n, "d87980"),
-      payrollRef: { txHash: "33".repeat(32), index: 1 },
-      terms: TERMS,
-      planned,
-      rootAfter: planned[planned.length - 1]!.rootAfter,
-      rest: { "": { "": 2_000_000n } },
-      validFromSlot: 1000,
-      networkId: 0,
-    });
-    const outs = body(claim).outputs;
+    const b = await build(
+      payrollClaim({
+        script,
+        payroll: utxo("33".repeat(32), 1, toBech32(address, 0), 7_252_000_000n, "d87980"),
+        payrollRef: { txHash: "33".repeat(32), index: 1 },
+        terms: TERMS,
+        planned,
+        rootAfter: planned[planned.length - 1]!.rootAfter,
+        rest: { "": { "": 2_000_000n } },
+        validFromSlot: 1000,
+        networkId: 0,
+      }),
+    );
+    const outs = b.outputs.filter((o) => !o.change);
     expect(outs).toHaveLength(BENEFICIARIES.length);
-    for (const o of outs) expect(o.address).not.toBe(toBech32(address, 0));
+    for (const o of b.outputs) expect(o.address).not.toBe(toBech32(address, 0));
+    expect(b.change.every((c) => c.address === ALICE_BECH32)).toBe(true);
+  });
+
+  it("backend flow: unsigned CBOR and hash, kept as JSON, the wallet's witness set added later", async () => {
+    // A creator with a real key: the backend never holds it, the wallet signs.
+    const sk = privateKey("builders/creator");
+    const keyHash = bytesToHex(blake2b(ed25519.getPublicKey(sk), { dkLen: 28 }));
+    const creatorAddress = toBech32({ payment: { type: "key", hash: keyHash }, stake: null }, 0);
+    const wallet = { changeAddress: creatorAddress, utxos: [utxo("cc".repeat(32), 0, creatorAddress, 30_000_000n)] };
+    const seed = utxo("cd".repeat(32), 1, creatorAddress, 5_000_000n);
+    const script = smartAccountScript({ txHash: seed.input.txHash, index: 1 }, 0);
+    const settings: AccountSettings = { signers: [{ type: "cardano", keyHash }, SIGNERS[1]!], threshold: 1, spendRules: [] };
+
+    const built = await builder.build(
+      smartAccountCreate({
+        script, seed, settings, address: smartAccountAddress(script.hash, "self"), creator: keyHash, registerStake: true, networkId: 0,
+      }),
+      { payer: wallet },
+    );
+    expect(built.txHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(built.missing.map((k) => k.keyHash)).toEqual([keyHash]);
+
+    // Stored between requests, then restored to take the witnesses.
+    const again = await builder.restore(JSON.parse(JSON.stringify(built)));
+    expect(again.txHash).toBe(built.txHash);
+    // What a CIP-30 wallet returns from signTx(tx, true): a witness set.
+    const witnessSet = await signWitnesses(keySigner(bytesToHex(sk)), again.tx);
+    await again.addWitnesses(witnessSet);
+    expect(again.missing).toEqual([]);
+    expect(again.signedTx).toBeDefined();
+    expect(deserializeTx(again.signedTx!).getId()).toBe(built.txHash);
   });
 });

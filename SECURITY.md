@@ -354,14 +354,16 @@ and is refused with 1.
 
 ## 4. Off-chain notes
 
-- **CIP-69, no datum on account UTxOs**: Mesh needs a datum source for
-  every script input. `txInInlineDatumPresent()` satisfies it without
-  adding a datum witness, also for UTxOs without a datum. No dummy datum.
-- **Mesh `YaciProvider` evaluator (Mesh 2.0.1)**: it does not know the
-  `withdraw` redeemer tag and rejects every withdraw-zero transaction.
-  `DevnetProvider` (`off-chain/src/node.ts`) parses the result itself. The
-  devnet tests that check refusals now expect a script evaluation failure,
-  so they cannot pass for an unrelated reason.
+- **CIP-69, no datum on account UTxOs**: the builders give `spend.plutus`
+  the UTxO without a `datum`, so Mesh reads it from the output (inline, or
+  none) and adds no datum witness. No dummy datum.
+- **Script evaluation**: `TxBuilder` evaluates locally by default. Mesh's
+  `YaciProvider` evaluator (Mesh 2.0.1) does not know the `withdraw`
+  redeemer tag and rejects every withdraw-zero transaction; with
+  `evaluator: provider` on the devnet, use `DevnetProvider`
+  (`off-chain/src/node.ts`), which parses the result itself. The devnet
+  tests that check refusals expect `EVALUATION_FAILED` from the build, so
+  they cannot pass for an unrelated reason.
 - **Datum hash outputs**: the builder checks `hash = blake2b_256(cbor(data))`
   and embeds the datum in the witness set.
 - **Payroll history**: `PayrollStore.append` checks every event against

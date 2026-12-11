@@ -54,8 +54,9 @@ per drop (for example 12 unlock dates × 2 shards, or 24 × 1); a bigger schedul
 - `amount` in the asset's display unit (ADA with 6 decimals, a token with its decimals), so a
   community manager can paste a spreadsheet. The backend turns it into base units and refuses a
   row with more decimals than the asset has.
-- Addresses: this network, a **payment key** (a recipient must be able to sign in to claim);
-  script addresses and other networks are refused with the line numbers (`INVALID_RECIPIENT`).
+- Addresses: this network, a **payment key** (a recipient must be able to sign in to claim, and a
+  payout to a script address would arrive with the claim's tag as its datum); script addresses
+  and other networks are refused with the line numbers (`INVALID_RECIPIENT`).
 - The same address twice is refused (`DUPLICATE_RECIPIENT`, with the lines), as the trie key is the address and a silent sum hides mistakes.
 - Amounts must be positive; a vesting split must leave every tranche at least 1 base unit.
 - Upload: the dApp reads the file and sends the rows as JSON to the preview; the backend
@@ -88,6 +89,14 @@ whose address has the same **payment key** as one of their wallets, across organ
   a member. The reservation, window, discard and `CLAIM_IN_FLIGHT` are those of payroll.
 - The validator pays the leaf's address whoever submits: the wallet check only keeps the backend
   from building claims for strangers (fees, contention). The payout cannot be redirected.
+- **One claim per payroll UTxO.** The validator's claim path accepts exactly one payroll input
+  (`single_script_input`, against double satisfaction), so a recipient with two unlocked dates
+  makes two claims. The dApp lists them and claims one at a time; there is no "claim all".
+- A leaf is the **whole address** (`cbor(Address)`, stake part included) and the payout goes to
+  exactly that address. Two CSV rows with the same payment key and different stake parts are two
+  leaves; the same wallet sees and claims both.
+- A token claim's payout needs its min-ADA (about 1.2 ADA), added by whoever submits: the
+  recipient, as for payroll. The onboarding note of P9 applies.
 
 **Privacy.** Salaries are private; a drop is public by nature (P1 has a public drop page). The
 drop detail with its leaves is visible to the organization's admins and
@@ -109,7 +118,9 @@ For the hackathon:
 1. **Through the API: drops up to 10,000 rows** (§2.2), stored and claimed like payroll.
 2. **M6.6 measures 10 and 1,000,000 rows off chain** (`off-chain/test`), as the P0 probe did:
    trie build time, root, the funding transaction's size and fee for both, which must be the same
-   within a few bytes. Recorded in PROGRESS for M7.6.
+   within a few bytes. The **claim** does grow with the trie (its proof is longer, about log₁₆ of
+   the leaves): also measure a claim against the 1,000,000-leaf trie (proof size, transaction
+   size, execution units). Recorded in PROGRESS for M7.6.
 3. Recorded as a known limit, with the fix: a persistent trie (an MPF store in Postgres instead
    of a rebuild from the leaves) and a `created` event that references the leaves instead of
    carrying them. Not in the hackathon.
@@ -124,7 +135,8 @@ PRD §11: a flat fee per drop, hypothesis USD 20, in the drop's asset, priced li
 As in payroll, per payroll UTxO (one unlock date, one shard), through the same `reclaim`
 proposal. The drop detail offers "Take back unclaimed" on each unlock date whose claim date has
 passed, and on future ones too (the company changing its mind). Batching several UTxOs in one
-reclaim is left out: a reclaim is already 12.2 kB on preprod.
+reclaim is left out: the validator allows it (its reclaim path has no single-input check), but a
+reclaim is already 12.2 kB on preprod.
 
 ## 3. Database and model
 

@@ -10,6 +10,7 @@
 import type { OrganizationSummary } from "@khoom/model";
 import {
   Coins,
+  Gift,
   Landmark,
   LayoutDashboard,
   type LucideIcon,
@@ -46,6 +47,12 @@ const PERSONAL: Item[] = [
     icon: LayoutDashboard,
     tooltip: "Your keys, invitations and claims",
   },
+  {
+    href: "/rewards",
+    label: "My rewards",
+    icon: Gift,
+    tooltip: "Reward drops paid to your wallets",
+  },
 ];
 
 /** An organization's pages, filtered by what this member may see. */
@@ -81,6 +88,11 @@ function organizationItems(organization: OrganizationSummary): Item[] {
             icon: Receipt,
             tooltip: "Fund every salary in one transaction",
           } as Item,
+        ]
+      : []),
+    // Drops are followed by admins and signers alike; only an admin proposes one.
+    ...(roles.isAdmin || roles.isSigner
+      ? [
           {
             href: `/o/${id}/rewards`,
             label: "Rewards",

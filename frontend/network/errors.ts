@@ -16,6 +16,8 @@ export class ApiRequestError extends Error {
     message?: string,
     /** When asking again may succeed (`ApiError.retryAfter`), for a refusal that only lasts a while. */
     readonly retryAfter?: string,
+    /** The lines of an uploaded file at fault (`ApiError.lines`), e.g. a drop's CSV. */
+    readonly lines?: readonly number[],
   ) {
     super(message ?? code);
     this.name = "ApiRequestError";
@@ -31,6 +33,6 @@ export class ApiRequestError extends Error {
 export async function toApiRequestError(res: Response): Promise<ApiRequestError> {
   const body: unknown = await res.json().catch(() => null);
   return Value.Check(ApiError, body)
-    ? new ApiRequestError(res.status, body.code, body.message, body.retryAfter)
+    ? new ApiRequestError(res.status, body.code, body.message, body.retryAfter, body.lines)
     : new ApiRequestError(res.status, "INVALID_RESPONSE");
 }

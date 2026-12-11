@@ -176,6 +176,8 @@ export function transactionHeadline(transaction: Pick<TransactionSummary, "summa
       return "Treasury created";
     case "payroll_funding":
       return `${assetAmount({ unit: summary.unit, quantity: summary.runTotal })} · ${plural(summary.paydays.length, "month")}, ${plural(summary.employees.length, "employee")}`;
+    case "reward_funding":
+      return `${assetAmount({ unit: summary.unit, quantity: summary.total })} · ${plural(summary.recipients, "recipient")}, ${plural(summary.unlocks.length, "unlock")}`;
     case "reclaim":
       return `${assetAmount({ unit: summary.unit, quantity: summary.unclaimed })} unclaimed, payday ${paydayText(summary.payday)}`;
     default:
@@ -196,6 +198,8 @@ export function transactionTitle(transaction: Pick<TransactionSummary, "summary"
       return "Treasury creation";
     case "payroll_funding":
       return summary.label ? `Payroll run: ${summary.label}` : "Payroll run";
+    case "reward_funding":
+      return `Reward drop: ${summary.label}`;
     case "reclaim":
       return `Take back ${summary.label ?? "payroll"} of ${paydayText(summary.payday)}`;
     default:

@@ -1,6 +1,8 @@
 "use client";
 
-// Claiming one month of salary from the employee's own wallet (docs/PAYROLL-PLAN.md §2.5, §7.2).
+// Claiming one month of salary from the employee's own wallet (docs/PAYROLL-PLAN.md §2.5, §7.2),
+// or one tranche of a reward drop from the recipient's (docs/REWARDS-PLAN.md §2.5): the same
+// claim, only the words differ.
 //
 //   prepare  any Cardano wallet hands over its UTxOs and collateral; the backend builds the claim
 //            for it, with its exact fee, and holds the payroll for ten minutes. Nothing is signed;
@@ -11,7 +13,7 @@
 // nothing. The list names it (`claimTransactionId`) and the dialog opens on it again, and asking
 // to prepare again returns the same unsigned claim.
 //
-// A colleague's claim holding the payroll (`CLAIM_IN_FLIGHT`) is waited for: a countdown to the
+// Someone else's claim holding the payroll (`CLAIM_IN_FLIGHT`) is waited for: a countdown to the
 // moment the API gave, then one more try on its own. Nothing has been signed at that point, so
 // nothing is asked twice.
 
@@ -48,10 +50,14 @@ import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import {
   claimAmount,
+  claimDayLabel,
   claimNeeds,
+  claimNoun,
+  claimOthers,
   claimTitle,
   countdownText,
   heldByColleague,
+  isReward,
   paydayText,
   retryAt,
   walletLooksShort,
@@ -68,13 +74,16 @@ const ANY_ACCOUNT: readonly string[] = [];
 
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
+/** "a colleague" → "A colleague", to start a sentence. */
+const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Why a claim ended, when the backend did not say. */
 const ENDED: Record<string, string> = {
   DISCARDED: "You withdrew it before signing. Nothing was paid.",
   TRANSACTION_EXPIRED:
-    "The ten minutes to sign it passed, so the payroll was freed for your colleagues. Nothing was paid: prepare it again.",
+    "The ten minutes to sign it passed, so the payroll was freed for the others who claim from it. Nothing was paid: prepare it again.",
   INPUTS_SPENT:
-    "Something it was going to spend was spent elsewhere first, perhaps by a colleague's claim. Nothing was paid: prepare it again.",
+    "Something it was going to spend was spent elsewhere first, perhaps by another claim of the same payroll. Nothing was paid: prepare it again.",
 };
 
 /** A claim panel state the parent keeps: which salary, and whether the dialog is open. */
@@ -122,9 +131,10 @@ function ClaimFlow({ claim, onClose }: { claim: MyClaim; onClose: () => void }) 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Claim your salary</DialogTitle>
+        <DialogTitle>Claim your {claimNoun(claim)}</DialogTitle>
         <DialogDescription>
-          {claimTitle(claim)} from {claim.organization.name}, payday {paydayText(claim.payday)}.
+          {claimTitle(claim)} from {claim.organization.name}, {claimDayLabel(claim).toLowerCase()}{" "}
+          {paydayText(claim.payday)}.
         </DialogDescription>
       </DialogHeader>
 
@@ -159,17 +169,19 @@ function ClaimFlow({ claim, onClose }: { claim: MyClaim; onClose: () => void }) 
   );
 }
 
-/** Salary, destination and, once prepared, the exact fee: what the wallet is about to show. */
+/** Amount, destination and, once prepared, the exact fee: what the wallet is about to show. */
 function ClaimFacts({ claim, built }: { claim: MyClaim; built?: BuiltTransactionView }) {
   return (
     <dl className="grid gap-x-4 gap-y-1.5 rounded-2xl border border-border/60 px-3 py-2.5 text-xs sm:grid-cols-[8.5rem_minmax(0,1fr)]">
-      <dt className="text-muted-foreground">Salary</dt>
+      <dt className="text-muted-foreground">{isReward(claim) ? "Reward" : "Salary"}</dt>
       <dd className="font-medium tabular-nums">{claimAmount(claim)}</dd>
       <dt className="text-muted-foreground">Paid to</dt>
       <dd className="space-y-0.5">
         <span className="block font-mono break-all">{claim.address}</span>
         <span className="block text-muted-foreground">
-          The address of your invitation, whatever wallet pays.
+          {isReward(claim)
+            ? "The address in the drop, whatever wallet pays."
+            : "The address of your invitation, whatever wallet pays."}
         </span>
       </dd>
       <dt className="text-muted-foreground">{built ? "Network fee, exact" : "Network fee"}</dt>
@@ -205,7 +217,7 @@ function PrepareStep({
   const create = useCreateClaim();
   const [phase, setPhase] = useState<"idle" | "reading" | "building">("idle");
   const [error, setError] = useState<string | null>(null);
-  /** While a colleague's claim holds the payroll: when Khoom asks again on its own. */
+  /** While someone else's claim holds the payroll: when Khoom asks again on its own. */
   const [waitUntil, setWaitUntil] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const now = useClock(waitUntil !== null);
@@ -267,8 +279,9 @@ function PrepareStep({
 
       {heldByColleague(claim) && waitUntil === null ? (
         <p className="text-xs text-pretty text-muted-foreground">
-          A colleague is claiming from this payroll right now. You can still prepare yours: if the
-          payroll is still in use, Khoom waits for it and tries again once, on its own.
+          {sentenceCase(claimOthers(claim))} is claiming from this payroll right now. You can still
+          prepare yours: if the payroll is still in use, Khoom waits for it and tries again once, on
+          its own.
         </p>
       ) : null}
 
@@ -276,7 +289,7 @@ function PrepareStep({
         state={signing.state}
         accept={ANY_ACCOUNT}
         anyWallet
-        why="it pays the network fee and shows the collateral, and the salary still goes to the address above"
+        why={`it pays the network fee and shows the collateral, and the ${claimNoun(claim)} still goes to the address above`}
       />
 
       {short && lovelace ? (
@@ -296,7 +309,7 @@ function PrepareStep({
           <Hourglass aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
           <div className="min-w-0 flex-1 space-y-1 text-xs text-pretty">
             <p className="font-medium">
-              A colleague is claiming from this payroll. Trying again in{" "}
+              {sentenceCase(claimOthers(claim))} is claiming from this payroll. Trying again in{" "}
               <span className="tabular-nums">{countdownText(waitUntil - now)}</span>.
             </p>
             <p className="text-muted-foreground">
@@ -384,7 +397,7 @@ function ClaimProgress({
         <Outcome
           icon={<Loader2 aria-hidden="true" className="size-5 animate-spin text-primary" />}
           title="Submitted. Waiting for confirmation."
-          text="Usually under a minute. You can close this: Khoom follows it, and your salary list shows it once it lands."
+          text="Usually under a minute. You can close this: Khoom follows it, and your list shows it once it lands."
         >
           <TxLink hash={hash} />
         </Outcome>
@@ -475,7 +488,7 @@ function SignStep({
     }
   };
 
-  // Withdrawing frees the payroll for colleagues at once, instead of after the window.
+  // Withdrawing frees the payroll for the others at once, instead of after the window.
   const withdraw = () => {
     setError(null);
     discard.mutate(undefined, {
@@ -501,7 +514,8 @@ function SignStep({
             <span>
               Sign before {time.format(deadline)}{" "}
               <span className="tabular-nums">({countdownText(deadline - now)} left)</span>. Until
-              then it holds the payroll for your colleagues.
+              then it holds the payroll for{" "}
+              {isReward(claim) ? "the other recipients" : "your colleagues"}.
             </span>
           )}
         </p>

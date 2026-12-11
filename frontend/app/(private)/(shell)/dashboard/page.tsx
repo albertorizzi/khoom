@@ -41,8 +41,9 @@ import { useMyInvitations } from "@/hooks/api/use-invitations-api";
 import { useOrganizations } from "@/hooks/api/use-organizations-api";
 import { useClock } from "@/hooks/use-clock";
 import { rememberOrganization } from "@/lib/active-org";
-import { groupClaims, paydayText } from "@/lib/claims";
+import { groupClaims, isReward, paydayText } from "@/lib/claims";
 import { errorMessage } from "@/lib/errors";
+import { MY_REWARDS_HREF } from "@/lib/rewards";
 
 export default function DashboardPage() {
   // The guard is here and not in the layout: see `app/(private)/(shell)/layout.tsx`.
@@ -174,9 +175,10 @@ function Personal() {
 }
 
 /**
- * What the user can claim now, in every organization, each from their own wallet. The full
- * history of one organization is on its "My salary" page; here only what waits for them, and
- * the next payday when nothing does.
+ * What the user can claim now, in every organization, each from their own wallet: salaries and
+ * reward drops together, a reward tagged as such. The full history of one organization's salary
+ * is on its "My salary" page, every reward on "My rewards"; here only what waits for them, and
+ * the next date when nothing does.
  */
 function YourClaims() {
   const { data: claims, isPending, isError, error } = useMyClaims();
@@ -184,6 +186,7 @@ function YourClaims() {
   const dialog = useClaimDialog(claims);
   const now = useClock(true, 60_000);
   const next = groups.upcoming[0];
+  const hasRewards = (claims ?? []).some(isReward);
 
   return (
     <Section>
@@ -191,7 +194,14 @@ function YourClaims() {
         icon={Coins}
         title="Your claims"
         count={groups.claimable.length > 0 ? `${groups.claimable.length}` : undefined}
-        description="Salaries you can claim, each from your own wallet: nobody else has to act, and nobody can claim for you."
+        description="Salaries and rewards you can claim, each from your own wallet: nobody else has to act, and nobody can claim for you."
+        action={
+          hasRewards ? (
+            <Button variant="ghost" size="sm" asChild>
+              <Link href={MY_REWARDS_HREF}>My rewards</Link>
+            </Button>
+          ) : null
+        }
       />
       <SectionPanel divided={groups.claimable.length > 0}>
         {isPending ? (
@@ -209,13 +219,26 @@ function YourClaims() {
               claim={claim}
               now={now}
               showOrganization
+              showSource
               onClaim={dialog.start}
             />
           ))
         ) : (
           <p className="px-3.5 py-6 text-center text-sm text-pretty text-muted-foreground">
             Nothing to claim right now.
-            {next ? (
+            {next && isReward(next) ? (
+              <>
+                {" "}
+                Your next reward unlocks on {paydayText(next.payday)}:{" "}
+                <Link
+                  href={MY_REWARDS_HREF}
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
+                  {next.label ?? "a drop"} from {next.organization.name}
+                </Link>
+                .
+              </>
+            ) : next ? (
               <>
                 {" "}
                 Your next payday is {paydayText(next.payday)} at{" "}

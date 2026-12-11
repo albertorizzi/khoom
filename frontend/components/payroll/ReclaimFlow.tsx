@@ -5,6 +5,9 @@
 // means; the review shows what the backend fixed (the payroll UTxO, one ordinary treasury UTxO,
 // and everything back to the treasury), with the approvers; "Propose reclaim" publishes it and
 // opens its proposal page.
+//
+// A reward drop's payroll (one unlock date, one group of recipients) is taken back the same way,
+// from the drop's page: `drop` names it and says where to go back to.
 
 import type { PayrollPeriodDetail, TreasuryAccount } from "@khoom/model";
 import { Loader2, Undo2 } from "lucide-react";
@@ -37,13 +40,17 @@ const STEPS = ["Take back", "Review"] as const;
 export function ReclaimFlow({
   period,
   account,
+  drop,
 }: {
   period: PayrollPeriodDetail;
   account: TreasuryAccount;
+  /** When the payroll is a reward drop's: its name and page. */
+  drop?: { label: string; href: string };
 }) {
   const path = { organizationId: account.organizationId, accountId: account.id };
   const flow = useProposalFlow(path);
-  const back = periodHref(account.organizationId, period.id);
+  const back = drop?.href ?? periodHref(account.organizationId, period.id);
+  const people = drop ? "recipients" : "employees";
   const reviewed = flow.reviewed;
   const unclaimedLeaves = period.leaves.filter((leaf) => leaf.claimTxHash === null);
 
@@ -51,15 +58,19 @@ export function ReclaimFlow({
     <ProposalFrame
       eyebrow={account.name}
       title="Take back unclaimed"
-      description={`${periodTitle(period)}, payday ${paydayText(period.payday)}. What nobody claimed goes back to the treasury once your team approves it.`}
+      description={`${drop ? `${drop.label}, unlock` : `${periodTitle(period)}, payday`} ${paydayText(period.payday)}. What nobody claimed goes back to the treasury once your team approves it.`}
       closeHref={back}
-      closeLabel="Close and go back to the payroll"
+      closeLabel={drop ? "Close and go back to the drop" : "Close and go back to the payroll"}
       steps={STEPS}
       step={reviewed ? 1 : 0}
     >
       {reviewed && reviewed.preview.summary.kind === "reclaim" ? (
         <>
-          <ReclaimSummaryView summary={reviewed.preview.summary} treasuryName={account.name} />
+          <ReclaimSummaryView
+            summary={reviewed.preview.summary}
+            treasuryName={account.name}
+            people={people}
+          />
           <WhoPaysSection
             treasuryName={account.name}
             preview={reviewed.preview}
@@ -86,10 +97,10 @@ export function ReclaimFlow({
             <div className="flex flex-col items-start gap-3 px-3.5 py-5">
               <p className="text-sm text-pretty text-muted-foreground">
                 {period.pendingReclaimId
-                  ? "A proposal to take this month back is already under way."
+                  ? `A proposal to take this ${drop ? "payroll" : "month"} back is already under way.`
                   : period.status === "emptied"
-                    ? "Every employee has claimed this month: nothing is left to take back."
-                    : "This month was already taken back."}
+                    ? `Every one of its ${people} has claimed it: nothing is left to take back.`
+                    : `This ${drop ? "payroll" : "month"} was already taken back.`}
               </p>
               <div className="flex flex-wrap gap-2">
                 {period.pendingReclaimId ? (
@@ -116,7 +127,9 @@ export function ReclaimFlow({
             />
             <SectionPanel>
               <dl className="divide-y divide-border/60">
-                <Fact label="Claimed so far">{claimedLine(period)} employees</Fact>
+                <Fact label="Claimed so far">
+                  {claimedLine(period)} {people}
+                </Fact>
                 <Fact label="Unclaimed">
                   <span className="text-base font-semibold tabular-nums">
                     {unclaimedText(period)}
@@ -125,12 +138,14 @@ export function ReclaimFlow({
                 <Fact label="Not claimed by">
                   {unclaimedLeaves.length === 0
                     ? "Nobody"
-                    : unclaimedLeaves
-                        .map((leaf) => leaf.displayName ?? "a former member")
-                        .join(", ")}
+                    : drop
+                      ? `${unclaimedLeaves.length.toLocaleString("en")} ${unclaimedLeaves.length === 1 ? "recipient" : "recipients"}`
+                      : unclaimedLeaves
+                          .map((leaf) => leaf.displayName ?? "a former member")
+                          .join(", ")}
                   <span className="block text-xs text-pretty text-muted-foreground">
-                    Once it is taken back they cannot claim this month. While the proposal is
-                    pending, Khoom builds no new claim of it.
+                    Once it is taken back they cannot claim {drop ? "it" : "this month"}. While the
+                    proposal is pending, Khoom builds no new claim of it.
                   </span>
                 </Fact>
               </dl>

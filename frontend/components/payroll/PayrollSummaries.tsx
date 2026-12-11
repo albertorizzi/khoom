@@ -208,12 +208,16 @@ export function ReclaimSummaryView({
   treasuryName,
   title = "Review the reclaim",
   payrollHref,
+  people = "employees",
 }: {
   summary: ReclaimSummary;
   treasuryName: string;
   title?: ReactNode;
   payrollHref?: string;
+  /** Who claims from it: a payroll's employees, or a reward drop's recipients. */
+  people?: "employees" | "recipients";
 }) {
+  const when = people === "employees" ? "this month" : "it";
   return (
     <Section>
       <SectionHeader
@@ -224,7 +228,8 @@ export function ReclaimSummaryView({
       <SectionPanel>
         <dl className="divide-y divide-border/60">
           <Fact label="Payroll">
-            {summary.label ?? "Payroll"}, payday {paydayText(summary.payday)}
+            {summary.label ?? "Payroll"}, {people === "employees" ? "payday" : "unlock"}{" "}
+            {paydayText(summary.payday)}
           </Fact>
           <Fact label="Unclaimed">
             <span className="text-base font-semibold tabular-nums">
@@ -232,8 +237,8 @@ export function ReclaimSummaryView({
             </span>
             <span className="block text-xs text-muted-foreground">
               {summary.leavesLeft === 1
-                ? "1 employee has not claimed. Once it is taken back, they cannot claim this month."
-                : `${summary.leavesLeft} employees have not claimed. Once it is taken back, they cannot claim this month.`}
+                ? `1 ${people.slice(0, -1)} has not claimed. Once it is taken back, they cannot claim ${when}.`
+                : `${summary.leavesLeft} ${people} have not claimed. Once it is taken back, they cannot claim ${when}.`}
             </span>
           </Fact>
           <Fact label={`Back to ${treasuryName}`}>

@@ -18,6 +18,8 @@ export * from "./auth/proof.js";
 export { bitcoinAddressInfo } from "./auth/bitcoin.js";
 export * from "./smart-account/intent.js";
 export * from "./smart-account/wallets.js";
+export * from "./smart-account/payment.js";
+export * from "./smart-account/transaction-check.js";
 export * from "./payroll/payroll.js";
 export * from "./backend/payroll-store.js";
 export * from "./tx/builders.js";

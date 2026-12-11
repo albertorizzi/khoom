@@ -24,7 +24,7 @@
 | M1 | Wallet sign-in (R1) | M0 | `[~]` backend and dApp done, wallet switcher left |
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
-| M4 | Proposals and co-signing (R4) | M3 | `[~]` tables and the witness pipeline (M4.1, M4.5) in |
+| M4 | Proposals and co-signing (R4) | M3 | `[~]` built and green on the devnet end to end; the preprod run (the "done when") and a browser pass remain |
 | M5 | Payroll (R6) | M4 | `[ ]` |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
@@ -147,18 +147,18 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
 | M4.1 | BE | `transactions`, `transaction_signatures`, `reserved_utxos` + the reservation rule (primary key refuses a double reservation) | M0.11 | `[x]` nothing reserves yet: M4.2 does |
-| M4.2 | BE | **Phase 1 — intent:** `POST /api/accounts/:id/transactions` for `spend` and `settings_change`; coin selection over the account's UTxOs, `spendDigest`, reservation | M4.1, M3.3 | `[ ]` |
-| M4.3 | BE | **Phase 2 — external approvals:** `POST /api/transactions/:id/approvals`; verify, normalise and store Ethereum / Bitcoin signatures over the digest | M4.2 | `[ ]` |
-| M4.4 | BE | **Phase 3 — final transaction:** `POST /api/transactions/:id/build` with the proposer's change address, UTxOs and collateral → `smartAccountExecute`, store and return unsigned CBOR | M4.3 | `[ ]` |
-| M4.5 | BE | **Phase 4 — Cardano witnesses:** `POST /api/transactions/:id/witnesses`, verify, merge (the builder's stored record: `restore` → `addWitnesses`), submit once no required key is missing, follow to `confirmed` on `GET /api/transactions/:id` (retryable submits resent) | M4.4 | `[x]` built generically, exercised by the treasury creation |
-| M4.6 | BE | Expiry: a reserved UTxO spent elsewhere or a confirmed settings change voids the approvals → `expired`; chain watcher that keeps `transactions` and reservations honest | M4.5 | `[ ]` |
-| M4.7 | BE | Settings change over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the current settings | M4.5 | `[ ]` |
-| M4.8 | MODEL | Transaction, intent, approval and witness schemas (expand `model/src/transactions.ts`) | M4.2 | `[~]` `WalletContext`, `UnsignedTransaction`, `AddWitness` in; intents and approvals left |
-| M4.9 | FE | Pending transactions list with a human-readable summary per intent kind | M4.8 | `[ ]` |
-| M4.10 | FE | Signer flow: external signature (phase 2), `signTx(cbor, true)` + witness upload (phase 4), progress `k / M`, expired state | M4.9 | `[ ]` |
-| M4.11 | FE | Propose a plain payment from the treasury (the simplest intent, used to exercise the whole flow) | M4.10 | `[ ]` |
-| M4.12 | FE | Change signers / threshold from the UI, shown as "pending signer change" until confirmed | M4.7 | `[ ]` |
-| M4.13 | BE | Tests: fewer than M, no Cardano signature, digest mismatch, non-signer key, parallel spends on different UTxOs, refusal on a reserved UTxO | M4.6 | `[ ]` |
+| M4.2 | BE | **Phase 1 — intent:** `POST /api/accounts/:id/transactions` for `spend` and `settings_change`; coin selection over the account's UTxOs, `spendDigest`, reservation | M4.1, M3.3 | `[x]` `POST /api/accounts/:id/transactions` (+ `/preview`), coin selection that never spends the settings UTxO, `spendDigest`, reservations (`backend/src/transactions/proposals.ts`) |
+| M4.3 | BE | **Phase 2 — external approvals:** `POST /api/transactions/:id/approvals`; verify, normalise and store Ethereum / Bitcoin signatures over the digest | M4.2 | `[x]` selected-group policy, recover + compare key, low-S, `approvals` table (`backend/src/transactions/approvals.ts`) |
+| M4.4 | BE | **Phase 3 — final transaction:** `POST /api/transactions/:id/build` with the proposer's change address, UTxOs and collateral → `smartAccountExecute`, store and return unsigned CBOR | M4.3 | `[x]` proposer-only build with a fresh wallet context, `checkFinalBody` before storing, payer inputs reserved (`backend/src/transactions/build.ts`, `chain/recipes/spend.ts`) |
+| M4.5 | BE | **Phase 4 — Cardano witnesses:** `POST /api/transactions/:id/witnesses`, verify, merge (the builder's stored record: `restore` → `addWitnesses`), submit once no required key is missing, follow to `confirmed` on `GET /api/transactions/:id` (retryable submits resent) | M4.4 | `[x]` built generically; proposals record the still-missing keys at every witness and submit at the last one |
+| M4.6 | BE | Expiry: a reserved UTxO spent elsewhere or a confirmed settings change voids the approvals → `expired`; chain watcher that keeps `transactions` and reservations honest | M4.5 | `[x]` 24 h unbuilt / 60 min validity (capped to the devnet's horizon), INPUTS_SPENT / SETTINGS_CHANGED / DISCARDED, background reconciliation every 15 s (`backend/src/transactions/reconcile.ts`) |
+| M4.7 | BE | Settings change over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the current settings | M4.5 | `[x]` `smartAccountUpdateSettings` recipe, `SETTINGS_TOPUP_REQUIRED`; on confirmation settings and members replaced, other proposals expired |
+| M4.8 | MODEL | Transaction, intent, approval and witness schemas (expand `model/src/transactions.ts`) | M4.2 | `[x]` `model/src/proposals.ts`; balance split into available / reserved / settings |
+| M4.9 | FE | Pending transactions list with a human-readable summary per intent kind | M4.8 | `[x]` Transactions tab, Pending / History, cursor paging, "Needs you" badge; not yet tried in a browser |
+| M4.10 | FE | Signer flow: external signature (phase 2), `signTx(cbor, true)` + witness upload (phase 4), progress `k / M`, expired state | M4.9 | `[x]` proposal page: approve (Ethereum / Bitcoin), prepare, `signTx(cbor, true)`, withdraw; a shared link survives sign-in (`/login?next=`); not yet tried in a browser |
+| M4.11 | FE | Propose a plain payment from the treasury (the simplest intent, used to exercise the whole flow) | M4.10 | `[x]` New payment → Review → proposal; not yet tried in a browser |
+| M4.12 | FE | Change signers / threshold from the UI, shown as "pending signer change" until confirmed | M4.7 | `[x]` settings change flow and pending banner; not yet tried in a browser |
+| M4.13 | BE | Tests: fewer than M, no Cardano signature, digest mismatch, non-signer key, parallel spends on different UTxOs, refusal on a reserved UTxO | M4.6 | `[x]` `backend/test/proposals.test.ts` (26 cases) + devnet walk-through: payment with a Cardano and an Ethereum approval, and with two Cardano signers |
 
 **Done when:** with M = 2 and signers {Cardano, Ethereum}, a payment goes intent → external approval → build → witnesses → submitted → confirmed on preprod, entirely inside Khoom.
 

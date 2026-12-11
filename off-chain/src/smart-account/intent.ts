@@ -133,6 +133,47 @@ export function accountSettingsData(s: AccountSettings): PData {
   ]);
 }
 
+const SIGNER_TYPES = Object.fromEntries(
+  Object.entries(SIGNER_INDEX).map(([type, index]) => [index, type]),
+) as Record<number, Signer["type"]>;
+
+/**
+ * The settings an account's datum holds: the inverse of `accountSettingsData`. Throws on data
+ * that is not `AccountSettings`.
+ */
+export function accountSettingsFromData(d: PData): AccountSettings {
+  const fail = (why: string): never => {
+    throw new Error(`not account settings: ${why}`);
+  };
+  if (typeof d !== "object" || d instanceof Uint8Array || Array.isArray(d) || !("constr" in d) || d.constr !== 0) {
+    return fail("expected constructor 0");
+  }
+  const [signers, threshold, rules] = d.fields;
+  if (!Array.isArray(signers)) return fail("signers is not a list");
+  if (typeof threshold !== "bigint") return fail("threshold is not an integer");
+  if (!rules || typeof rules !== "object" || rules instanceof Uint8Array || Array.isArray(rules) || !("map" in rules)) {
+    return fail("spend rules is not a map");
+  }
+  const ruleEntries: [PData, PData][] = rules.map;
+  return {
+    signers: signers.map((s): Signer => {
+      if (typeof s !== "object" || s instanceof Uint8Array || Array.isArray(s) || !("constr" in s)) {
+        return fail("a signer is not a constructor");
+      }
+      const type = SIGNER_TYPES[s.constr];
+      const key = s.fields[0];
+      if (!type || !(key instanceof Uint8Array)) return fail("unknown signer");
+      const hex = bytesToHex(key);
+      return type === "cardano" ? { type, keyHash: hex } : { type, publicKey: hex };
+    }),
+    threshold: Number(threshold),
+    spendRules: ruleEntries.map(([script, config]): SpendRule => {
+      if (!(script instanceof Uint8Array)) return fail("a spend rule key is not a script hash");
+      return { script: bytesToHex(script), config };
+    }),
+  };
+}
+
 /** Mint redeemer `CreateAccount { output_index }`. */
 export function createAccountRedeemer(outputIndex: number): PData {
   return constr(0, [int(outputIndex)]);

@@ -1,11 +1,12 @@
 "use client";
 
-// "Is the right Cardano key connected?", answered on screen before the button that needs it.
+// "Is the right key connected?", answered on screen before the button that needs it.
 //
-// `useSigningWallet` decides; this shows the answer and the way to fix it: the Cardano wallets
-// of this browser when none (or another chain's) is connected, and the address to switch to
-// when the wallet is on another account. Connecting prompts the extension and nothing else:
-// it signs nothing and costs nothing.
+// `useSigningWallet` decides; this shows the answer and the way to fix it: the wallets of the
+// chain that has to sign when none (or another chain's) is connected, and the address to
+// switch to when the wallet is on another account. Connecting prompts the extension and
+// nothing else: it signs nothing and costs nothing. The treasury creation and a proposal's
+// Cardano signature use it for Cardano, an external approval for Ethereum or Bitcoin.
 
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -15,13 +16,22 @@ import type { SigningWalletState } from "@/hooks/use-signing-wallet";
 import { useWallets } from "@/hooks/use-wallets";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
-import { useConnectedWallet, useWalletStore, type WalletEntry } from "@/lib/wallets";
+import {
+  CHAIN_LABEL,
+  type Chain,
+  useConnectedWallet,
+  useWalletStore,
+  type WalletEntry,
+} from "@/lib/wallets";
 
-export function ConnectCardanoWallet({
+export function ConnectSigningWallet({
+  chain = "cardano",
   state,
   accept,
   why,
 }: {
+  /** The chain that has to sign, under the wallet layer's name. */
+  chain?: Chain;
   state: SigningWalletState;
   /** The addresses that will do: the first one is named when the wallet is on another account. */
   accept: readonly string[];
@@ -55,27 +65,28 @@ export function ConnectCardanoWallet({
   }
 
   // Installed first: the one the user already has is the one they want.
-  const cardano = (wallets ?? [])
-    .filter((entry) => entry.chain === "cardano")
+  const label = CHAIN_LABEL[chain];
+  const choices = (wallets ?? [])
+    .filter((entry) => entry.chain === chain)
     .sort((a, b) => Number(b.installed) - Number(a.installed));
 
   return (
     <div className="space-y-3 rounded-2xl border border-dashed border-border p-3">
       <p className="flex items-start gap-2 text-xs text-pretty text-muted-foreground">
-        <ChainGlyph chain="cardano" className="mt-0.5 size-3.5" />
+        <ChainGlyph chain={chain} className="mt-0.5 size-3.5" />
         <span>
           {state === "wrong-account"
             ? `Your wallet is on another account. Switch it to ${
                 accept[0] ? shortAddress(accept[0], 12, 6) : "the account you signed in with"
               } and connect it again: ${why}.`
             : state === "wrong-chain"
-              ? `The wallet connected is not a Cardano one. Connect the Cardano wallet you signed in with: ${why}.`
-              : `Connect the Cardano wallet you signed in with: ${why}.`}
+              ? `The wallet connected is not a ${label} one. Connect the ${label} wallet you signed in with: ${why}.`
+              : `Connect the ${label} wallet you signed in with: ${why}.`}
         </span>
       </p>
 
       <div className="flex flex-col gap-2">
-        {cardano.map((entry) => (
+        {choices.map((entry) => (
           <WalletRow
             key={entry.id}
             entry={entry}
@@ -99,8 +110,8 @@ export function ConnectCardanoWallet({
             Looking for wallets in this browser…
           </p>
         ) : null}
-        {wallets !== null && cardano.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No Cardano wallet found in this browser.</p>
+        {wallets !== null && choices.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No {label} wallet found in this browser.</p>
         ) : null}
       </div>
 
@@ -112,3 +123,8 @@ export function ConnectCardanoWallet({
     </div>
   );
 }
+
+/** The Cardano case, which the treasury creation and every final signature need. */
+export const ConnectCardanoWallet = (
+  props: Omit<Parameters<typeof ConnectSigningWallet>[0], "chain">,
+) => <ConnectSigningWallet chain="cardano" {...props} />;

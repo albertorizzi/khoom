@@ -1,21 +1,30 @@
 // A chain that touches no network: the real `TxBuilder` over fixed protocol parameters and a
-// stub provider, so a route test builds, restores and signs real transactions. `confirmed`
-// and `submitted` let a test steer what the chain answers.
+// stub provider, so a route test builds, restores and signs real transactions. `confirmed`,
+// `statuses`, `utxos`, `tip` and `submitted` let a test steer what the chain answers.
 import {
   DEFAULT_PROTOCOL_PARAMETERS,
   DEFAULT_V1_COST_MODEL_LIST,
   DEFAULT_V2_COST_MODEL_LIST,
   DEFAULT_V3_COST_MODEL_LIST,
   MeshWallet,
+  SLOT_CONFIG_NETWORK,
   TxBuilder,
+  type UTxO,
+  unixTimeToEnclosingSlot,
 } from "@meshsdk/core";
 import { toTxUnspentOutput } from "@meshsdk/core-cst";
-import type { Chain } from "../../src/chain/provider.ts";
+import type { Chain, TxStatus } from "../../src/chain/provider.ts";
 import { MNEMONIC_A } from "./auth.ts";
 
 export type FakeChain = Chain & {
-  /** Transaction hashes `confirm` reports as on chain. */
+  /** Transaction hashes `confirm` reports as on chain (and `txStatus` as `valid`). */
   confirmed: Set<string>;
+  /** What `txStatus` answers per transaction hash; `absent` for any other. */
+  statuses: Map<string, TxStatus>;
+  /** The UTxOs at each bech32 address, as `utxosAt` and the provider serve them. */
+  utxos: Map<string, UTxO[]>;
+  /** The slot `tipSlot` answers: the preprod slot of the current time unless a test moves it. */
+  tip: { slot: number };
   /** Signed transactions handed to the provider, in order. */
   submitted: string[];
   /** Makes the next submit fail like an unreachable node. */
@@ -26,6 +35,10 @@ export function fakeChain(): FakeChain {
   const confirmed = new Set<string>();
   const submitted: string[] = [];
   const failSubmit: { next: boolean; error?: unknown } = { next: false };
+  const statuses = new Map<string, TxStatus>();
+  const utxos = new Map<string, UTxO[]>();
+  const tip = { slot: unixTimeToEnclosingSlot(Date.now(), SLOT_CONFIG_NETWORK.preprod) };
+  const all = () => [...utxos.values()].flat();
   const provider = {
     async submitTx(tx: string) {
       if (failSubmit.next) {
@@ -35,11 +48,13 @@ export function fakeChain(): FakeChain {
       submitted.push(tx);
       return "";
     },
-    async fetchUTxOs() {
-      return [];
+    async fetchUTxOs(txHash: string, index?: number) {
+      return all().filter(
+        (u) => u.input.txHash === txHash && (index === undefined || u.input.outputIndex === index),
+      );
     },
-    async fetchAddressUTxOs() {
-      return [];
+    async fetchAddressUTxOs(address: string) {
+      return utxos.get(address) ?? [];
     },
   };
   const builder = new TxBuilder({
@@ -58,10 +73,19 @@ export function fakeChain(): FakeChain {
     networkId: 0,
     builder,
     confirmed,
+    statuses,
+    utxos,
+    tip,
     submitted,
     failSubmit,
-    confirm: async (txHash) => confirmed.has(txHash),
-    utxosAt: async () => [],
+    confirm: async (txHash) => {
+      const status = statuses.get(txHash);
+      return confirmed.has(txHash) || status === "valid" || status === "included";
+    },
+    utxosAt: async (address) => utxos.get(address) ?? [],
+    txStatus: async (txHash) =>
+      statuses.get(txHash) ?? (confirmed.has(txHash) ? "valid" : "absent"),
+    tipSlot: async () => tip.slot,
   };
 }
 

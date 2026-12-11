@@ -64,7 +64,11 @@ CREATE TABLE account_members (
   PRIMARY KEY (account_id, member_id)
 );
 
--- Pending external approvals of a smart-account spend.
+-- Pending external approvals of a smart-account proposal (spend or settings
+-- change): only from the signers selected for it, removed when it is
+-- confirmed, fails or expires. The permanent record is in the backend's
+-- transaction_signatures. The backend's port adds transaction_id (the
+-- proposal's transactions row) and keeps the intent there, not here.
 CREATE TABLE approvals (
   id           BIGSERIAL PRIMARY KEY,
   account_id   BIGINT NOT NULL REFERENCES accounts(id),

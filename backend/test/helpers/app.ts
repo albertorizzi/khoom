@@ -1,5 +1,6 @@
 // A whole API on a throwaway database: PGlite in memory, with the migrations applied. No
-// Docker, no DATABASE_URL, nothing shared between test files.
+// Docker, no DATABASE_URL, nothing shared between test files. No background reconciliation:
+// reads and mutations bring a transaction up to date, which is what the tests steer.
 import { buildApp } from "../../src/app.ts";
 import type { Chain } from "../../src/chain/provider.ts";
 import { createDb } from "../../src/db/client.ts";
@@ -16,6 +17,7 @@ export async function testApp(
     },
     db,
     chain: env.chain ?? null,
+    reconcileIntervalMs: 0,
   });
   return {
     app,

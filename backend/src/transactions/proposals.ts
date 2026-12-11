@@ -1,0 +1,427 @@
+// Previewing and publishing a proposal of a treasury (plan §2, §5.1, §8): a payment or a
+// settings change. Both are checked against the treasury's settings as they are on chain,
+// prepared off-chain (inputs, approved outputs, digest), and, on publication, stored with their
+// inputs reserved in one database transaction. Nothing here signs or spends a fee.
+import { createHash } from "node:crypto";
+import type {
+  ApprovedOutput,
+  CreateTransaction,
+  Participant,
+  PreviewTransaction,
+  SettingsChangeRequest,
+  SpendRequest,
+  TransactionPreview,
+} from "@khoom/model";
+import {
+  amountsView,
+  digestText,
+  fromBech32,
+  hexToBytes,
+  loadOutputs,
+  minLovelace,
+  PaymentError,
+  preparePayment,
+  ruleScript,
+  SETTINGS_TOKEN_NAME,
+  settingsOutput,
+  spendDigest,
+  storeOutputs,
+  valueOf,
+} from "@khoom/off-chain";
+import type { UTxO } from "@meshsdk/core";
+import { and, eq, inArray } from "drizzle-orm";
+import { resolveSettings, type SignerCandidate, type StoredSettings, sameSettings, settingsOfDatum, toAccountSettings, toSettingsView } from "../accounts/settings.ts";
+import { type AccountRow, requireAccount } from "../accounts/views.ts";
+import { chainGuard } from "../chain/errors.ts";
+import type { Chain } from "../chain/provider.ts";
+import type { Db } from "../db/client.ts";
+import { members, reservedUtxos, transactions, userWallets } from "../db/schema.ts";
+import { apiError } from "../errors.ts";
+import { type ProposalIntent, refKeyOf, type SettingsChangeIntent, type SpendIntent, type StoredInput } from "./intents.ts";
+
+type MemberRow = typeof members.$inferSelect;
+
+/** An unbuilt proposal stops being usable this long after publication. */
+export const PROPOSAL_TTL_MS = 24 * 60 * 60_000;
+/** A rounded-up fee for a payment from the treasury, paid by the proposer's wallet. */
+export const SPEND_FEE_ESTIMATE = 800_000n;
+/** Collateral a wallet commonly shows for a script transaction; not spent. */
+export const SPEND_COLLATERAL = 5_000_000n;
+
+/** What every proposal of a treasury is checked against, read fresh from the chain. */
+export type ProposalContext = {
+  account: AccountRow;
+  me: MemberRow;
+  stored: StoredSettings;
+  /** The proposer's place in the signer list. */
+  proposerIndex: number;
+  utxos: UTxO[];
+  settingsUtxo: UTxO;
+  /** Out refs of the treasury held by pending transactions. */
+  reserved: Set<string>;
+  coinsPerUtxoSize: number;
+};
+
+const utxoKey = (u: UTxO) => `${u.input.txHash}#${u.input.outputIndex}`;
+
+/** The settings UTxO among a treasury's UTxOs, or null. */
+export function findSettingsUtxo(utxos: readonly UTxO[], scriptHash: string): UTxO | null {
+  const nft = scriptHash + SETTINGS_TOKEN_NAME;
+  return utxos.find((u) => u.output.amount.some((a) => a.unit === nft && a.quantity === "1")) ?? null;
+}
+
+/**
+ * The caller may propose for this treasury: an admin of its organization whose registered
+ * Cardano key, verified as one of their wallets, is a current signer of it. Then reads the
+ * treasury's UTxOs and checks that its settings on chain are the ones Khoom holds.
+ */
+export async function proposalContext(db: Db, chain: Chain, accountId: string, userId: string): Promise<ProposalContext> {
+  const { account, member: me } = await requireAccount(db, accountId, userId, { admin: true });
+  if (account.status !== "active") {
+    throw apiError(409, "ACCOUNT_NOT_ACTIVE", "This treasury is not active yet: finish its creation first.");
+  }
+  const stored = account.settings as StoredSettings;
+  const key = me.signerType === "cardano" ? me.signerKey?.toLowerCase() : undefined;
+  const proposerIndex = key
+    ? stored.signers.findIndex((s) => s.memberId === me.id && s.chain === "cardano" && s.key === key)
+    : -1;
+  const [wallet] = key
+    ? await db
+        .select({ id: userWallets.id })
+        .from(userWallets)
+        .where(and(eq(userWallets.userId, userId), eq(userWallets.chain, "cardano"), eq(userWallets.key, key)))
+    : [];
+  if (proposerIndex < 0 || !wallet) {
+    throw apiError(
+      403,
+      "PROPOSER_NOT_CARDANO_SIGNER",
+      "Only an admin who signs for this treasury with a Cardano wallet can propose a transaction from it.",
+    );
+  }
+
+  const utxos = await chainGuard(() => chain.utxosAt(account.address));
+  const settingsUtxo = findSettingsUtxo(utxos, account.scriptHash);
+  const onChain = settingsOfDatum(settingsUtxo?.output.plutusData);
+  if (!settingsUtxo || !onChain) {
+    throw apiError(409, "SETTINGS_CHANGED", "The treasury's settings cannot be read on chain. Try again in a moment.");
+  }
+  if (!sameSettings(onChain, toAccountSettings(stored))) {
+    throw apiError(
+      409,
+      "SETTINGS_CHANGED",
+      "The treasury's settings on chain differ from the ones Khoom shows. Wait for the pending settings change to be recorded.",
+    );
+  }
+  const keys = utxos.map(utxoKey);
+  const reserved = new Set(
+    keys.length === 0
+      ? []
+      : (await db.select({ utxo: reservedUtxos.utxo }).from(reservedUtxos).where(inArray(reservedUtxos.utxo, keys))).map(
+          (r) => r.utxo,
+        ),
+  );
+  const { params } = await chainGuard(() => chain.builder.chain());
+  return { account, me, stored, proposerIndex, utxos, settingsUtxo, reserved, coinsPerUtxoSize: params.coinsPerUtxoSize };
+}
+
+/**
+ * The approving group: exactly M current signers, the proposer among them, as ascending
+ * indices. Without a choice, the proposer then the next signers in the on-chain order.
+ */
+export function resolveParticipants(stored: StoredSettings, proposerIndex: number, approverMemberIds?: readonly string[]): number[] {
+  const m = stored.threshold;
+  if (!approverMemberIds) {
+    const others = stored.signers.map((_, i) => i).filter((i) => i !== proposerIndex);
+    return [proposerIndex, ...others].slice(0, m).sort((a, b) => a - b);
+  }
+  const indices = approverMemberIds.map((id) => stored.signers.findIndex((s) => s.memberId === id));
+  const invalid = (why: string) => apiError(400, "INVALID_APPROVERS", why);
+  if (indices.some((i) => i < 0)) throw invalid("Every approver must be a current signer of this treasury.");
+  if (new Set(indices).size !== indices.length) throw invalid("An approver is listed twice.");
+  if (indices.length !== m) throw invalid(`Choose exactly ${m} approvers: this treasury needs ${m} signatures.`);
+  if (!indices.includes(proposerIndex)) throw invalid("You prepare and sign this transaction: keep yourself among the approvers.");
+  return [...indices].sort((a, b) => a - b);
+}
+
+/** The scripts of the treasury's spend rules this backend can run; refuses any other. */
+export function ruleScriptsOf(stored: StoredSettings, networkId: 0 | 1) {
+  const known = [ruleScript("unlock_after", networkId), ruleScript("spend_limit", networkId)];
+  return (stored.spendRules ?? []).map((rule) => {
+    const script = known.find((k) => k.hash === rule.script.toLowerCase());
+    if (!script) {
+      throw apiError(
+        422,
+        "UNSUPPORTED_SPEND_RULE",
+        `This treasury runs a spend rule Khoom cannot execute yet (${rule.script}). Its funds can still be moved with another tool.`,
+      );
+    }
+    return script;
+  });
+}
+
+async function memberNames(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db.select({ id: members.id, displayName: members.displayName }).from(members).where(inArray(members.id, [...ids]));
+  return new Map(rows.map((r) => [r.id, r.displayName]));
+}
+
+/** Participant rows of a group before anyone has approved. */
+function initialParticipants(stored: StoredSettings, indices: number[], proposerIndex: number, names: Map<string, string>): Participant[] {
+  return indices.map((index) => {
+    const s = stored.signers[index]!;
+    return {
+      memberId: s.memberId,
+      displayName: names.get(s.memberId) ?? "Former member",
+      chain: s.chain,
+      key: s.key,
+      index,
+      isProposer: index === proposerIndex,
+      state: s.chain === "cardano" ? "waiting_transaction" : "waiting_approval",
+    };
+  });
+}
+
+const storedInput = (u: UTxO): StoredInput => ({
+  txHash: u.input.txHash,
+  outputIndex: u.input.outputIndex,
+  assets: amountsView(valueOf(u)),
+});
+
+/** The approved outputs as the API states them. */
+export function outputsView(outputs: ProposalIntent["outputs"], accountAddress: string): ApprovedOutput[] {
+  return outputs.map((o) => ({
+    address: o.address,
+    assets: o.assets,
+    datum: o.datum.type === "none" ? null : o.datum.cbor,
+    toTreasury: o.address === accountAddress,
+  }));
+}
+
+/** A deterministic hash of what a review shows: request, group, settings, inputs, outputs. */
+function previewHashOf(content: unknown): string {
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
+}
+
+const mapPaymentError = (error: unknown): never => {
+  if (error instanceof PaymentError) {
+    const status = error.code === "FUNDS_RESERVED" ? 409 : error.code === "INSUFFICIENT_TREASURY_FUNDS" ? 422 : 400;
+    throw apiError(status, error.code, error.message);
+  }
+  throw error;
+};
+
+/** Prepares a payment for review: the intent it would store, and the preview. */
+async function prepareSpend(db: Db, chain: Chain, ctx: ProposalContext, request: SpendRequest, approverMemberIds?: readonly string[]) {
+  ruleScriptsOf(ctx.stored, chain.networkId);
+  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  let prepared: ReturnType<typeof preparePayment>;
+  try {
+    prepared = preparePayment({
+      accountHash: ctx.account.scriptHash,
+      accountAddress: ctx.account.address,
+      networkId: chain.networkId,
+      utxos: ctx.utxos,
+      reserved: ctx.reserved,
+      request: { recipient: request.recipient, unit: request.unit, quantity: BigInt(request.quantity) },
+      coinsPerUtxoSize: ctx.coinsPerUtxoSize,
+    });
+  } catch (error) {
+    return mapPaymentError(error);
+  }
+  const outputs = storeOutputs(prepared.outputs, chain.networkId);
+  const settingsRef = { txHash: ctx.settingsUtxo.input.txHash, outputIndex: ctx.settingsUtxo.input.outputIndex };
+  const inputs = prepared.inputs.map(storedInput);
+  const purpose = request.purpose?.trim() || null;
+  const summary = {
+    kind: "spend" as const,
+    recipient: request.recipient,
+    unit: request.unit,
+    quantity: request.quantity,
+    accompanyingLovelace: prepared.accompanyingLovelace.toString(),
+    treasuryDebit: amountsView(prepared.debit),
+    treasuryRemainder: amountsView(prepared.remainder),
+    purpose,
+  };
+  const keys = participants.map((i) => ctx.stored.signers[i]!.key);
+  const previewHash = previewHashOf({ kind: "spend", request: summary, keys, settingsRef, inputs, outputs });
+  const intent: SpendIntent = {
+    version: 1,
+    kind: "spend",
+    purpose,
+    request: { recipient: request.recipient, unit: request.unit, quantity: request.quantity },
+    settingsRef,
+    settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
+    settingsSnapshot: ctx.stored,
+    participants,
+    proposerIndex: ctx.proposerIndex,
+    inputs,
+    outputs,
+    previewHash,
+    summary,
+  };
+  return { intent, digest: prepared.digest };
+}
+
+/** Prepares a settings change for review. Spends the settings UTxO alone. */
+async function prepareSettingsChange(
+  db: Db,
+  chain: Chain,
+  ctx: ProposalContext,
+  request: SettingsChangeRequest,
+  approverMemberIds?: readonly string[],
+) {
+  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const candidates: SignerCandidate[] = (
+    await db
+      .select()
+      .from(members)
+      .where(and(eq(members.organizationId, ctx.account.organizationId), inArray(members.id, request.signerMemberIds)))
+  ).map((m) => ({ memberId: m.id, displayName: m.displayName, isSigner: m.isSigner, chain: m.signerType, key: m.signerKey }));
+  const next = resolveSettings({
+    signerMemberIds: request.signerMemberIds,
+    threshold: request.threshold,
+    candidates,
+    spendRules: ctx.stored.spendRules ?? [],
+  });
+  if (sameSettings(next.settings, toAccountSettings(ctx.stored))) {
+    throw apiError(400, "NO_CHANGE", "These are the treasury's current signers and threshold.");
+  }
+  const settingsKey = utxoKey(ctx.settingsUtxo);
+  if (ctx.reserved.has(settingsKey)) {
+    throw apiError(409, "FUNDS_RESERVED", "Another settings change of this treasury is pending: wait for it first.");
+  }
+  const value = valueOf(ctx.settingsUtxo);
+  const nft = ctx.account.scriptHash + SETTINGS_TOKEN_NAME;
+  if (Object.entries(value).some(([unit, q]) => unit !== "lovelace" && unit !== nft && q > 0n)) {
+    throw apiError(422, "SETTINGS_TOPUP_REQUIRED", "The settings UTxO holds other tokens; they must be moved before changing the settings.");
+  }
+  const lovelace = value.lovelace ?? 0n;
+  const address = fromBech32(ctx.account.address);
+  const out = settingsOutput({ code: "", hash: ctx.account.scriptHash, rewardAddress: "" }, address, next.settings, lovelace);
+  const needed = minLovelace(out, chain.networkId, ctx.coinsPerUtxoSize);
+  if (needed > lovelace) {
+    throw apiError(
+      422,
+      "SETTINGS_TOPUP_REQUIRED",
+      `These settings need ${needed} lovelace with the settings token, and it holds ${lovelace}. Choose fewer signers.`,
+    );
+  }
+  const settingsRef = { txHash: ctx.settingsUtxo.input.txHash, outputIndex: ctx.settingsUtxo.input.outputIndex };
+  const outputs = storeOutputs([out], chain.networkId);
+  const digest = Buffer.from(spendDigest(ctx.account.scriptHash, [{ txHash: settingsRef.txHash, index: settingsRef.outputIndex }], [out])).toString("hex");
+  const names = await memberNames(db, [...ctx.stored.signers.map((s) => s.memberId), ...next.stored.signers.map((s) => s.memberId)]);
+  const purpose = request.purpose?.trim() || null;
+  const summary = {
+    kind: "settings_change" as const,
+    before: { signers: toSettingsView(ctx.stored, names).signers, threshold: ctx.stored.threshold },
+    after: { signers: toSettingsView(next.stored, names).signers, threshold: next.stored.threshold },
+    purpose,
+  };
+  const inputs = [storedInput(ctx.settingsUtxo)];
+  const keys = participants.map((i) => ctx.stored.signers[i]!.key);
+  const previewHash = previewHashOf({ kind: "settings_change", next: next.stored, keys, settingsRef, inputs, outputs });
+  const intent: SettingsChangeIntent = {
+    version: 1,
+    kind: "settings_change",
+    purpose,
+    request: { signerMemberIds: request.signerMemberIds, threshold: request.threshold },
+    nextSettings: next.stored,
+    settingsRef,
+    settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
+    settingsSnapshot: ctx.stored,
+    participants,
+    proposerIndex: ctx.proposerIndex,
+    inputs,
+    outputs,
+    previewHash,
+    summary,
+  };
+  return { intent, digest };
+}
+
+async function prepare(db: Db, chain: Chain, ctx: ProposalContext, body: PreviewTransaction) {
+  return body.kind === "spend"
+    ? prepareSpend(db, chain, ctx, body.request, body.approverMemberIds)
+    : prepareSettingsChange(db, chain, ctx, body.request, body.approverMemberIds);
+}
+
+/** The preview of a proposal: nothing is stored or reserved. */
+export async function previewProposal(
+  db: Db,
+  chain: Chain,
+  input: { accountId: string; userId: string; body: PreviewTransaction },
+): Promise<TransactionPreview> {
+  const ctx = await proposalContext(db, chain, input.accountId, input.userId);
+  const { intent } = await prepare(db, chain, ctx, input.body);
+  const names = await memberNames(db, ctx.stored.signers.map((s) => s.memberId));
+  return {
+    kind: intent.kind,
+    summary: intent.summary,
+    participants: initialParticipants(ctx.stored, intent.participants, ctx.proposerIndex, names),
+    eligibleApprovers: toSettingsView(ctx.stored, names).signers,
+    threshold: ctx.stored.threshold,
+    inputs: intent.inputs.map(({ txHash, outputIndex }) => ({ txHash, outputIndex })),
+    outputs: outputsView(intent.outputs, ctx.account.address),
+    estimatedFee: SPEND_FEE_ESTIMATE.toString(),
+    collateral: SPEND_COLLATERAL.toString(),
+    previewHash: intent.previewHash,
+  };
+}
+
+/** Whether a database error is the reservation's primary key refusing a second hold. */
+function isReservationConflict(error: unknown): boolean {
+  type PgError = { code?: string; constraint?: string };
+  const e = error as (PgError & { cause?: PgError }) | null;
+  const pg = e?.code === "23505" ? e : e?.cause?.code === "23505" ? e.cause : undefined;
+  return pg?.constraint === "reserved_utxos_pkey";
+}
+
+/**
+ * Publishes a proposal: prepares it again against fresh chain state, refuses it when that is not
+ * what was reviewed, and stores it with its inputs reserved, all or nothing. Returns the id.
+ */
+export async function createProposal(
+  db: Db,
+  chain: Chain,
+  input: { accountId: string; userId: string; body: CreateTransaction },
+): Promise<string> {
+  const ctx = await proposalContext(db, chain, input.accountId, input.userId);
+  const { intent, digest } = await prepare(db, chain, ctx, input.body);
+  if (intent.previewHash !== input.body.previewHash) {
+    throw apiError(
+      409,
+      "PREVIEW_STALE",
+      "The treasury's funds or settings changed since your review. Review the proposal again before creating it.",
+    );
+  }
+  try {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(transactions)
+        .values({
+          organizationId: ctx.account.organizationId,
+          accountId: ctx.account.id,
+          kind: intent.kind,
+          status: "awaiting_approvals",
+          digest,
+          intent,
+          threshold: ctx.stored.threshold,
+          proposedBy: input.userId,
+          proposalExpiresAt: new Date(Date.now() + PROPOSAL_TTL_MS),
+        })
+        .returning({ id: transactions.id });
+      if (!row) throw new Error("the proposal was not stored");
+      await tx.insert(reservedUtxos).values(intent.inputs.map((i) => ({ utxo: refKeyOf(i), transactionId: row.id })));
+      return row.id;
+    });
+  } catch (error) {
+    if (!isReservationConflict(error)) throw error;
+    throw apiError(409, "FUNDS_RESERVED", "Another proposal took these funds a moment ago. Review the proposal again.");
+  }
+}
+
+/** The external signature's bytes check: the digest text a wallet signs. */
+export const approvalMessageOf = (digest: string) => digestText(hexToBytes(digest));
+
+/** The approved outputs of a stored intent, as the off-chain builders take them. */
+export const approvedOutputs = (intent: ProposalIntent) => loadOutputs(intent.outputs);

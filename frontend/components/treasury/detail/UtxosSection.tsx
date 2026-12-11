@@ -2,6 +2,7 @@
 
 import type { AccountUtxo, TreasuryAccount } from "@khoom/model";
 import { ChevronDown, ExternalLink, Layers } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,11 +12,12 @@ import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { errorMessage } from "@/lib/errors";
 import { explorerAddress, explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
-import { ada, assetAmount, fundAssets } from "@/lib/treasury";
+import { ada, assetAmount, fundAssets, transactionHref } from "@/lib/treasury";
 
 /**
- * Collapsed by default: the funds are any UTxOs at the address, and a spend consumes as many
- * as it needs. From M4 on this is where a UTxO held by a pending proposal is marked reserved.
+ * "Technical details" under the assets, collapsed by default: the funds are any UTxOs at the
+ * address, and a spend consumes as many as it needs, whole. A UTxO held by a pending proposal
+ * is marked reserved and links to it. Nobody making a payment needs to open this.
  */
 export function UtxosSection({ account }: { account: TreasuryAccount }) {
   const [open, setOpen] = useState(false);
@@ -26,8 +28,8 @@ export function UtxosSection({ account }: { account: TreasuryAccount }) {
     <Section>
       <SectionHeader
         icon={Layers}
-        title="UTxOs"
-        count={utxos ? `${utxos.length}` : undefined}
+        title="Technical details"
+        count={utxos ? `${utxos.length} ${utxos.length === 1 ? "UTxO" : "UTxOs"}` : undefined}
         action={
           <Button
             variant="ghost"
@@ -106,6 +108,19 @@ function UtxoRow({ utxo, account }: { utxo: AccountUtxo; account: TreasuryAccoun
               title="It carries the settings NFT: signers, threshold and rules. It is never spent as funds."
             >
               Holds the settings
+            </Badge>
+          ) : null}
+          {utxo.reservedByTransactionId ? (
+            <Badge variant="outline" asChild>
+              <Link
+                href={transactionHref(
+                  { organizationId: account.organizationId, accountId: account.id },
+                  utxo.reservedByTransactionId,
+                )}
+                title="Held whole by a pending proposal until it confirms, fails or is withdrawn. Open it."
+              >
+                Reserved
+              </Link>
             </Badge>
           ) : null}
         </span>

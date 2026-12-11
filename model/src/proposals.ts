@@ -1,0 +1,346 @@
+// Proposals: a payment or a settings change of a treasury, from the proposer's review to the
+// chain. One lifecycle for every kind (PRD R4):
+//   1. an admin who is a Cardano signer of the treasury previews and publishes it; its account
+//      UTxOs are reserved and the exact outputs and digest are fixed;
+//   2. the selected Ethereum / Bitcoin signers approve the digest;
+//   3. the proposer prepares the final transaction with their wallet (fee and collateral);
+//   4. the selected Cardano signers sign it, and the backend submits it.
+//
+//   POST /api/accounts/:accountId/transactions/preview   PreviewTransaction → TransactionPreview
+//   POST /api/accounts/:accountId/transactions           CreateTransaction → TransactionDetail
+//   GET  /api/accounts/:accountId/transactions           ?filter&cursor&limit → TransactionList
+//   GET  /api/transactions/:id                           → TransactionDetail
+//   POST /api/transactions/:id/approvals                 AddApproval → TransactionDetail
+//   POST /api/transactions/:id/build                     BuildTransaction → TransactionDetail
+//   POST /api/transactions/:id/witnesses                 AddWitness → TransactionDetail
+//   POST /api/transactions/:id/discard                   → TransactionDetail (unbuilt only)
+import { type Static, Type } from "typebox";
+import { AssetAmount, SignerRef } from "./accounts.ts";
+import { Chain } from "./auth.ts";
+import {
+  Address,
+  AssetUnit,
+  CborHex,
+  Hash28,
+  IsoDateTime,
+  Lovelace,
+  Quantity,
+  TxHash,
+  Uuid,
+} from "./common.ts";
+import { TransactionKind, TransactionStatus, WalletContext } from "./transactions.ts";
+
+/**
+ * What a transaction waits for, derived from its status and its approvals and witnesses:
+ * - `external_approvals`: selected Ethereum / Bitcoin signers have not all approved yet;
+ * - `ready_to_build`: every external approval is in, the proposer prepares the transaction;
+ * - `cardano_signatures`: the final transaction waits for Cardano witnesses;
+ * - `sending`: every witness is in, the submit is retried after an uncertain delivery;
+ * - then `submitted`, `confirmed`, `failed`, `expired`.
+ */
+export const TransactionPhase = Type.Union([
+  Type.Literal("external_approvals"),
+  Type.Literal("ready_to_build"),
+  Type.Literal("cardano_signatures"),
+  Type.Literal("sending"),
+  Type.Literal("submitted"),
+  Type.Literal("confirmed"),
+  Type.Literal("failed"),
+  Type.Literal("expired"),
+]);
+export type TransactionPhase = Static<typeof TransactionPhase>;
+
+/** A plain payment: one recipient, one asset. */
+export const SpendRequest = Type.Object({
+  /** A wallet address (key payment part) on the treasury's network. */
+  recipient: Address,
+  unit: AssetUnit,
+  /** In the asset's smallest unit (lovelace for ADA). */
+  quantity: Quantity,
+  /** Off-chain context for the team, e.g. "December hosting". Not on chain. */
+  purpose: Type.Optional(Type.String({ maxLength: 120 })),
+});
+export type SpendRequest = Static<typeof SpendRequest>;
+
+/** The next signers and threshold. Spend rules are kept as they are. */
+export const SettingsChangeRequest = Type.Object({
+  signerMemberIds: Type.Array(Uuid, { minItems: 1 }),
+  threshold: Type.Integer({ minimum: 1 }),
+  purpose: Type.Optional(Type.String({ maxLength: 120 })),
+});
+export type SettingsChangeRequest = Static<typeof SettingsChangeRequest>;
+
+/**
+ * A proposal to review. `approverMemberIds`: exactly M current signers of the treasury, the
+ * proposer among them; left out, the default group (the proposer, then the next signers in the
+ * on-chain order).
+ */
+export const PreviewTransaction = Type.Union([
+  Type.Object({
+    kind: Type.Literal("spend"),
+    request: SpendRequest,
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
+  }),
+  Type.Object({
+    kind: Type.Literal("settings_change"),
+    request: SettingsChangeRequest,
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
+  }),
+]);
+export type PreviewTransaction = Static<typeof PreviewTransaction>;
+
+/**
+ * Publishing what was reviewed. `previewHash` is the preview's: when the terms changed since
+ * (funds, minimum ADA, settings), the answer is PREVIEW_STALE with nothing stored.
+ */
+export const CreateTransaction = Type.Union([
+  Type.Object({
+    kind: Type.Literal("spend"),
+    request: SpendRequest,
+    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  }),
+  Type.Object({
+    kind: Type.Literal("settings_change"),
+    request: SettingsChangeRequest,
+    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  }),
+]);
+export type CreateTransaction = Static<typeof CreateTransaction>;
+
+/** A UTxO's place on chain. */
+export const OutRefView = Type.Object({
+  txHash: TxHash,
+  outputIndex: Type.Integer({ minimum: 0 }),
+});
+export type OutRefView = Static<typeof OutRefView>;
+
+/** One approved output, as the signers approve it. */
+export const ApprovedOutput = Type.Object({
+  address: Address,
+  assets: Type.Array(AssetAmount),
+  /** `none`, or the inline datum's CBOR. */
+  datum: Type.Union([Type.Null(), CborHex]),
+  /** Whether it goes back to the treasury (its change). */
+  toTreasury: Type.Boolean(),
+});
+export type ApprovedOutput = Static<typeof ApprovedOutput>;
+
+export const SpendSummary = Type.Object({
+  kind: Type.Literal("spend"),
+  recipient: Address,
+  unit: AssetUnit,
+  quantity: Quantity,
+  /** Lovelace that travels with a token payment, paid by the treasury. "0" for ADA. */
+  accompanyingLovelace: Lovelace,
+  /** Everything leaving the treasury. */
+  treasuryDebit: Type.Array(AssetAmount),
+  /** What the selected UTxOs bring back to the treasury. */
+  treasuryRemainder: Type.Array(AssetAmount),
+  purpose: Type.Union([Type.String(), Type.Null()]),
+});
+export type SpendSummary = Static<typeof SpendSummary>;
+
+export const SettingsSide = Type.Object({
+  signers: Type.Array(SignerRef),
+  threshold: Type.Integer({ minimum: 1 }),
+});
+export type SettingsSide = Static<typeof SettingsSide>;
+
+export const SettingsChangeSummary = Type.Object({
+  kind: Type.Literal("settings_change"),
+  before: SettingsSide,
+  after: SettingsSide,
+  purpose: Type.Union([Type.String(), Type.Null()]),
+});
+export type SettingsChangeSummary = Static<typeof SettingsChangeSummary>;
+
+/** Kinds without a summary of their own yet (treasury creation, later payroll, rewards…). */
+export const OtherSummary = Type.Object({
+  kind: Type.Union([
+    Type.Literal("account_create"),
+    Type.Literal("payroll_funding"),
+    Type.Literal("reward_funding"),
+    Type.Literal("swap"),
+    Type.Literal("claim"),
+    Type.Literal("reclaim"),
+  ]),
+  purpose: Type.Union([Type.String(), Type.Null()]),
+});
+export type OtherSummary = Static<typeof OtherSummary>;
+
+export const ProposalSummary = Type.Union([SpendSummary, SettingsChangeSummary, OtherSummary]);
+export type ProposalSummary = Static<typeof ProposalSummary>;
+
+/**
+ * Where a selected signer stands:
+ * - external signers: `waiting_approval`, then `approved`;
+ * - Cardano signers: `waiting_transaction` until it is prepared, `waiting_signature`, `signed`.
+ */
+export const ParticipantState = Type.Union([
+  Type.Literal("waiting_approval"),
+  Type.Literal("approved"),
+  Type.Literal("waiting_transaction"),
+  Type.Literal("waiting_signature"),
+  Type.Literal("signed"),
+]);
+export type ParticipantState = Static<typeof ParticipantState>;
+
+export const Participant = Type.Object({
+  memberId: Uuid,
+  displayName: Type.String(),
+  chain: Chain,
+  key: Type.String({ pattern: "^([0-9a-f]{2})+$" }),
+  /** Index in the treasury's signer list. */
+  index: Type.Integer({ minimum: 0 }),
+  isProposer: Type.Boolean(),
+  state: ParticipantState,
+});
+export type Participant = Static<typeof Participant>;
+
+/** What reviewing a proposal shows. Nothing is stored or reserved. */
+export const TransactionPreview = Type.Object({
+  kind: Type.Union([Type.Literal("spend"), Type.Literal("settings_change")]),
+  summary: ProposalSummary,
+  /** The approving group: exactly `threshold` signers, the proposer first. */
+  participants: Type.Array(Participant),
+  /** Every current signer of the treasury, for "Change approvers". */
+  eligibleApprovers: Type.Array(SignerRef),
+  threshold: Type.Integer({ minimum: 1 }),
+  inputs: Type.Array(OutRefView),
+  outputs: Type.Array(ApprovedOutput),
+  /** What the proposer's wallet pays later, estimated. The exact fee is shown before signing. */
+  estimatedFee: Lovelace,
+  /** Collateral the proposer's wallet must show; not spent. */
+  collateral: Lovelace,
+  /** Content hash of what was reviewed; send it back to publish. */
+  previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+});
+export type TransactionPreview = Static<typeof TransactionPreview>;
+
+/** What the caller is expected to do next, if anything. A hint: every mutation checks again. */
+export const MyAction = Type.Union([
+  Type.Literal("approve"),
+  Type.Literal("build"),
+  Type.Literal("sign"),
+  Type.Null(),
+]);
+export type MyAction = Static<typeof MyAction>;
+
+export const TransactionSummary = Type.Object({
+  id: Uuid,
+  organizationId: Uuid,
+  accountId: Type.Union([Uuid, Type.Null()]),
+  kind: TransactionKind,
+  status: TransactionStatus,
+  phase: TransactionPhase,
+  summary: ProposalSummary,
+  proposedBy: Type.Union([Type.Object({ memberId: Uuid, displayName: Type.String() }), Type.Null()]),
+  createdAt: IsoDateTime,
+  /** An unbuilt proposal expires then. */
+  proposalExpiresAt: Type.Union([IsoDateTime, Type.Null()]),
+  /** The final transaction's validity limit, as encoded in it. */
+  validUntil: Type.Union([IsoDateTime, Type.Null()]),
+  /** Verified approvals of the treasury's signers (external approvals + Cardano witnesses). */
+  approvals: Type.Object({
+    collected: Type.Integer({ minimum: 0 }),
+    required: Type.Integer({ minimum: 0 }),
+  }),
+  myAction: MyAction,
+  txHash: Type.Union([TxHash, Type.Null()]),
+  /** Why it failed or expired, or the last submit error while it is retried. */
+  error: Type.Union([Type.Object({ code: Type.String(), message: Type.String() }), Type.Null()]),
+});
+export type TransactionSummary = Static<typeof TransactionSummary>;
+
+export const MissingKey = Type.Object({
+  keyHash: Hash28,
+  /** Why the body needs it, as the builder names it (for example "signer"). */
+  roles: Type.Array(Type.String()),
+});
+export type MissingKey = Static<typeof MissingKey>;
+
+/** The final transaction, once prepared. */
+export const BuiltTransactionView = Type.Object({
+  /** What `signTx(cbor, true)` signs. */
+  cbor: CborHex,
+  txHash: TxHash,
+  /** Exact fee, paid by the proposer's wallet. */
+  fee: Lovelace,
+  validUntil: Type.Union([IsoDateTime, Type.Null()]),
+  /** Every key that must witness the body. */
+  requiredKeys: Type.Array(Hash28),
+  /** Those not collected yet. */
+  missingKeys: Type.Array(MissingKey),
+  /** Whether the backend has everything it needs to submit. */
+  canSubmit: Type.Boolean(),
+});
+export type BuiltTransactionView = Static<typeof BuiltTransactionView>;
+
+export const TransactionDetail = Type.Evaluate(
+  Type.Intersect([
+    TransactionSummary,
+    Type.Object({
+      participants: Type.Array(Participant),
+      /** Every current signer of the treasury, selected or not. */
+      treasurySigners: Type.Array(SignerRef),
+      threshold: Type.Integer({ minimum: 1 }),
+      /** What external signers sign, lowercase hex; null for kinds without one. */
+      digest: Type.Union([Type.String({ pattern: "^[0-9a-f]{64}$" }), Type.Null()]),
+      /** The exact text a wallet signs: the digest as 64 uppercase hex characters. */
+      approvalMessage: Type.Union([Type.String({ pattern: "^[0-9A-F]{64}$" }), Type.Null()]),
+      inputs: Type.Array(OutRefView),
+      outputs: Type.Array(ApprovedOutput),
+      settingsRef: Type.Union([OutRefView, Type.Null()]),
+      built: Type.Union([BuiltTransactionView, Type.Null()]),
+      /**
+       * Compatibility with the creation flow: the body to sign, the keys it needs, how many
+       * Cardano witnesses are in. For a proposal use `built`, `participants` and `approvals`.
+       */
+      unsignedCbor: Type.Union([CborHex, Type.Null()]),
+      requiredCardanoSigners: Type.Array(Hash28),
+      collected: Type.Integer({ minimum: 0 }),
+    }),
+  ]),
+);
+export type TransactionDetail = Static<typeof TransactionDetail>;
+
+/**
+ * An external signer's approval: what the wallet returned for `approvalMessage`
+ * (`personal_sign` 0x-hex on Ethereum, BIP-137 base64 on Bitcoin). The backend resolves the
+ * signer and the digest from the caller and the proposal.
+ */
+export const AddApproval = Type.Object({
+  signature: Type.String({ minLength: 1, maxLength: 200 }),
+});
+export type AddApproval = Static<typeof AddApproval>;
+
+/** The proposer's wallet, freshly read: it pays the fee and shows the collateral. */
+export const BuildTransaction = Type.Object({
+  wallet: WalletContext,
+});
+export type BuildTransaction = Static<typeof BuildTransaction>;
+
+export const TransactionFilter = Type.Union([
+  Type.Literal("pending"),
+  Type.Literal("history"),
+  Type.Literal("all"),
+]);
+export type TransactionFilter = Static<typeof TransactionFilter>;
+
+export const TransactionListQuery = Type.Object({
+  filter: Type.Optional(TransactionFilter),
+  /** `nextCursor` of the previous page. */
+  cursor: Type.Optional(Type.String({ maxLength: 200 })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
+});
+export type TransactionListQuery = Static<typeof TransactionListQuery>;
+
+export const TransactionList = Type.Object({
+  items: Type.Array(TransactionSummary),
+  nextCursor: Type.Union([Type.String(), Type.Null()]),
+  /** Pending transactions of the treasury, whatever the filter. */
+  pendingCount: Type.Integer({ minimum: 0 }),
+});
+export type TransactionList = Static<typeof TransactionList>;

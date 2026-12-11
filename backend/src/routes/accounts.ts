@@ -24,35 +24,57 @@ import {
   toTreasuryAccount,
   toTreasuryAccounts,
 } from "../accounts/views.ts";
-import { accounts, transactionSignatures, transactions } from "../db/schema.ts";
+import { accounts, reservedUtxos, transactionSignatures, transactions } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
 import { sessionUserId } from "../plugins/session.ts";
-import { type Log, refreshTransaction } from "../transactions/service.ts";
+import { reconcileTransaction } from "../transactions/reconcile.ts";
+import type { Log } from "../transactions/service.ts";
 
 /**
  * Totals and UTxOs at a treasury's address: every asset, the settings NFT included, lovelace
  * first. The UTxO holding the NFT is marked, being the treasury's settings and not its funds.
  */
-export function balanceOf(utxos: readonly UTxO[], scriptHash: string): AccountBalance {
+export function balanceOf(
+  utxos: readonly UTxO[],
+  scriptHash: string,
+  reservedBy: ReadonlyMap<string, string> = new Map(),
+): AccountBalance {
   const nft = scriptHash + SETTINGS_TOKEN_NAME;
-  const totals = new Map<string, bigint>([["lovelace", 0n]]);
+  const fresh = () => new Map<string, bigint>([["lovelace", 0n]]);
+  const totals = fresh();
+  const available = fresh();
+  const reserved = fresh();
+  const settings = fresh();
+  const addTo = (m: Map<string, bigint>, unit: string, q: bigint) => m.set(unit, (m.get(unit) ?? 0n) + q);
+  const view = (m: Map<string, bigint>) =>
+    [...m].filter(([unit, q]) => unit === "lovelace" || q !== 0n).map(([unit, quantity]) => ({ unit, quantity: quantity.toString() }));
   const list = utxos.map((u) => {
-    const own = new Map<string, bigint>([["lovelace", 0n]]);
-    for (const a of u.output.amount) {
-      own.set(a.unit, (own.get(a.unit) ?? 0n) + BigInt(a.quantity));
-      totals.set(a.unit, (totals.get(a.unit) ?? 0n) + BigInt(a.quantity));
+    const own = fresh();
+    for (const a of u.output.amount) addTo(own, a.unit, BigInt(a.quantity));
+    const holdsSettings = (own.get(nft) ?? 0n) > 0n;
+    const holder = reservedBy.get(`${u.input.txHash}#${u.input.outputIndex}`) ?? null;
+    // A reserved UTxO is held whole, not only the part a payment takes.
+    const bucket = holdsSettings ? settings : holder ? reserved : available;
+    for (const [unit, q] of own) {
+      addTo(totals, unit, q);
+      addTo(bucket, unit, q);
     }
     return {
       txHash: u.input.txHash,
       outputIndex: u.input.outputIndex,
       lovelace: (own.get("lovelace") ?? 0n).toString(),
       assets: [...own].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() })),
-      holdsSettings: (own.get(nft) ?? 0n) > 0n,
+      holdsSettings,
+      reservedByTransactionId: holder,
     };
   });
   return {
-    assets: [...totals].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() })),
+    assets: view(totals),
+    availableAssets: view(available),
+    // Nothing held by a pending spend is an empty list, not "0 lovelace reserved".
+    reservedAssets: view(reserved).filter((a) => a.quantity !== "0"),
+    settingsAssets: view(settings),
     utxoCount: utxos.length,
     utxos: list,
   };
@@ -71,7 +93,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
 }> = async (app, opts) => {
   const db = app.db;
   const now = opts.now ?? Date.now;
-  const balances = new Map<string, { at: number; balance: AccountBalance }>();
+  const balances = new Map<string, { at: number; utxos: UTxO[] }>();
   app.addHook("preHandler", app.requireSession);
 
   /**
@@ -88,7 +110,7 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
       .orderBy(desc(transactions.createdAt))
       .limit(1);
     if (!creation) return account;
-    const after = await refreshTransaction(db, app.chain, creation, log);
+    const after = await reconcileTransaction(db, app.chain, creation, log);
     if (after.status === creation.status) return account;
     const [current] = await db.select().from(accounts).where(eq(accounts.id, account.id));
     return current ?? account;
@@ -184,11 +206,18 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         sessionUserId(request),
       );
       const cached = balances.get(account.id);
-      if (cached && now() - cached.at < BALANCE_TTL_MS) return cached.balance;
-      const utxos = await app.requireChain().utxosAt(account.address);
-      const balance = balanceOf(utxos, account.scriptHash);
-      balances.set(account.id, { at: now(), balance });
-      return balance;
+      const utxos =
+        cached && now() - cached.at < BALANCE_TTL_MS
+          ? cached.utxos
+          : await app.requireChain().utxosAt(account.address);
+      if (!cached || cached.utxos !== utxos) balances.set(account.id, { at: now(), utxos });
+      // Reservations are read every time: they change with proposals, not with the chain.
+      const keys = utxos.map((u) => `${u.input.txHash}#${u.input.outputIndex}`);
+      const held =
+        keys.length === 0
+          ? []
+          : await db.select().from(reservedUtxos).where(inArray(reservedUtxos.utxo, keys));
+      return balanceOf(utxos, account.scriptHash, new Map(held.map((r) => [r.utxo, r.transactionId])));
     },
   );
 

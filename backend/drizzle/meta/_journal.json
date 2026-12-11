@@ -43,6 +43,13 @@
       "when": 1796988964196,
       "tag": "0005_transactions_built_record",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796997504571,
+      "tag": "0006_proposals_and_approvals",
+      "breakpoints": true
     }
   ]
 }

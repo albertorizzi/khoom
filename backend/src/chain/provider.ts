@@ -38,7 +38,26 @@ export type Chain = {
   confirm(txHash: string, address?: string): Promise<boolean>;
   /** The UTxOs at an address, through the same provider. */
   utxosAt(address: string): Promise<Awaited<ReturnType<ChainProvider["fetchAddressUTxOs"]>>>;
+  /**
+   * What the chain says of a transaction, from the transaction itself (not from an output that
+   * may already be spent): `absent` while no block holds it, `valid` once included with its
+   * scripts passing, `invalid` when included with a failed script (only collateral taken),
+   * `included` when the provider does not report script validity. Throws CHAIN_UNAVAILABLE
+   * (retryable) on an outage: an outage is never an answer.
+   */
+  txStatus(txHash: string): Promise<TxStatus>;
+  /** The slot of the chain's latest block. Throws CHAIN_UNAVAILABLE on an outage. */
+  tipSlot(): Promise<number>;
 };
+
+export type TxStatus = "absent" | "valid" | "invalid" | "included";
+
+const unavailable = (cause: unknown) =>
+  new ChainError("CHAIN_UNAVAILABLE", "The chain could not be reached. Try again in a moment.", {
+    statusCode: 503,
+    retryable: true,
+    cause,
+  });
 
 /**
  * The provider config the environment describes, or null when it describes none. Same rule as
@@ -100,6 +119,35 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
       }
     },
     utxosAt: (address) => provider.fetchAddressUTxOs(address),
+    async txStatus(txHash) {
+      try {
+        // The raw answer, not `fetchTxInfo`: Blockfrost (Demeter) names the block `block` and
+        // the script outcome `valid_contract`; Yaci Store says `block_height` and `invalid`.
+        const info = (await provider.get(`txs/${txHash}`)) as {
+          block?: unknown;
+          block_height?: unknown;
+          valid_contract?: unknown;
+          invalid?: unknown;
+        } | null;
+        if (!info || (info.block == null && info.block_height == null)) return "absent";
+        if (info.valid_contract === false || info.invalid === true) return "invalid";
+        if (info.valid_contract === true || info.invalid === false) return "valid";
+        return "included";
+      } catch (error) {
+        if (isNotFound(error)) return "absent";
+        throw unavailable(error);
+      }
+    },
+    async tipSlot() {
+      try {
+        const block = (await provider.get("blocks/latest")) as { slot?: unknown };
+        const slot = Number(block?.slot);
+        if (!Number.isFinite(slot)) throw new Error("no slot in the latest block");
+        return slot;
+      } catch (error) {
+        throw unavailable(error);
+      }
+    },
   };
 }
 

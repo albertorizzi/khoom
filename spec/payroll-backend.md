@@ -57,7 +57,7 @@ Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), to 
 | `payroll_leaves` | the leaves at creation: beneficiary (CBOR hex + bech32), amount | **no** |
 | `payroll_events` | append-only log: created, claimed (with removed leaves), reclaimed | **append-only** |
 | `payroll_removed_leaves` | every leaf removed, with the claim transaction and the root after it | **append-only** |
-| `approvals` | external signatures collected for a pending spend: digest, signer index, signature | until submitted |
+| `approvals` | external signatures collected for a pending proposal: transaction, digest, signer index, signature | until the proposal is confirmed, failed or expired |
 
 Why the history matters: the chain keeps only the current root. To build a
 proof you need every leaf still in the trie, which means the leaves at
@@ -137,28 +137,45 @@ may submit a claim with other tools; the contract lets anyone submit one).
 
 ## 5. Smart account approvals
 
+The flow as Khoom runs it (proposals, the approving group, the final-body
+check, expiry) is specified in [treasury.md](treasury.md#proposals-payments-and-settings-changes).
+In short:
+
 0. Read the settings UTxO (the one holding the NFT `hash + "settings"`) at
    the account address: its datum gives the current signers, threshold and
    spend rules. It goes in every spend as a reference input, and every
    rule's script runs as a withdrawal (`smartAccountExecute` adds both).
-1. Build the intent: account UTxOs and outputs. Approve every output that
+1. Choose the approving group: exactly `threshold` distinct current
+   signers, the proposer (a Cardano signer) among them. The group may hold
+   several Cardano signers and any number of external ones, none included:
+   only the selected signers are asked to act, and the group is fixed when
+   the proposal is published.
+2. Build the intent: account UTxOs and outputs. Approve every output that
    value goes to, the change included (spec/smart-account.md, "DeFi
-   actions").
-2. `digest = spendDigest(hash, utxos, outputs)`. Show `digestText(digest)`
-   (uppercase hex) to each external member, who signs it with their
-   wallet.
-3. Store each signature in `approvals`. Convert and check it right away
+   actions"). Reserve the selected UTxOs (`reserved_utxos`) in the same
+   database transaction that stores the proposal.
+3. `digest = spendDigest(hash, utxos, outputs)`. Show `digestText(digest)`
+   (uppercase hex) to each selected external signer, who signs it with
+   their wallet.
+4. Convert and check each signature right away
    (`fromBitcoinWalletSignature` / `fromEthereumWalletSignature`, then
-   `verifyDigest`).
-4. When `threshold - 1` external approvals are stored (a Cardano member is
-   always needed), build with `smartAccountExecute` and ask a Cardano
-   member to sign the body. Submit.
-5. If an account UTxO is spent in the meantime, every approval for that
-   digest is void. Delete them and start again.
-6. Settings change: the same flow over the settings UTxO alone and its new
+   `verifyDigest` against the selected signer's key), then store it in
+   `approvals` with its `transaction_id` (one per digest and signer index)
+   and in `transaction_signatures`.
+5. When every selected external signer has approved (at once, if the group
+   has none), the proposer builds with `smartAccountExecute`, the external
+   approvals in the redeemer and the selected Cardano signers as required
+   signers. Check the built body against the intent before storing it. Each
+   selected Cardano signer signs the body; submit once no required key is
+   missing.
+6. If an account UTxO is spent in the meantime, or the settings change,
+   every approval for that digest is void: the proposal expires and its
+   `approvals` rows and reservations are deleted. The signatures stay in
+   `transaction_signatures`.
+7. Settings change: the same flow over the settings UTxO alone and its new
    output (`smartAccountUpdateSettings`), approved with the **current**
-   settings. After it confirms, update `accounts.settings` and the members'
-   `signer_index`.
+   settings and threshold. After it confirms, update `accounts.settings` and
+   the members' `signer_index`.
 
 ## 6. Keys and trust
 

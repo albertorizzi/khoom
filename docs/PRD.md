@@ -213,17 +213,25 @@ Bitcoin sign-in, wallet linking and signer invitations are included now (decided
 
 **R4. Proposals and co-signing.** Any treasury spend (payment, payroll funding, reward drop, swap) and any settings change (signers, threshold, spend rules) becomes a *pending transaction*, signed in two phases. **The backend builds every transaction and submits it; the frontend only connects the wallet and signs** (§10).
 
-1. **Intent.** The proposer describes the spend (outputs, amounts) through the API. The backend picks the treasury UTxOs to spend, computes `spendDigest(h, utxos, outputs)` with `@khoom/off-chain` and stores it. Those UTxOs are now reserved.
-2. **External approvals.** Ethereum and Bitcoin signers sign the digest (`hex(digest)`, 64 uppercase hex characters) with `personal_sign` or the Bitcoin wallet's `signMessage`; the backend checks each signature, normalises it and stores it.
-3. **Final transaction.** When the external approvals plus the Cardano signers expected to sign reach M, the proposer asks the backend for the final transaction, sending its wallet's change address, UTxOs and collateral (CIP-30 `getChangeAddress`, `getUtxos`, `getCollateral`). The backend builds it with `smartAccountExecute` (the settings UTxO as a reference input, the `Execute` withdrawal carrying the external signatures, a withdrawal for each spend rule, the Cardano signers as required signers), stores it and returns the unsigned CBOR. The proposer's wallet pays the fee and the collateral.
-4. **Cardano witnesses.** Each Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness against the body, merges it into the stored transaction (Mesh's `BuiltTx.addWitnesses`) and, once no required key is missing, submits.
+**Who proposes and pays (decided 11 Dec).** The proposer is an admin whose registered Cardano key is a signer in this treasury's current settings. The same Cardano wallet publishes the proposal, prepares the final transaction, pays its fee and collateral, and signs it: no handoff to another payer. Ethereum and Bitcoin signers approve and pay nothing.
 
-A settings change follows the same flow over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the **current** settings; it moves no funds.
+**The approving group.** A proposal selects exactly M distinct current signers, the proposer among them: by default the proposer and the next signers in the on-chain order, changeable at review. Only they are asked to act, and the group is fixed at publication. A 2-of-3 treasury {Cardano A, Ethereum B, Cardano C} can use {A, B} or {A, C}.
+
+1. **Intent.** The proposer describes the spend through the API (P0: one recipient, one asset). The backend picks the treasury UTxOs, spends each in full into the approved outputs (the recipient's, then explicit change back to the treasury with every other asset; min-ADA from the treasury; never the settings NFT), computes `spendDigest(h, utxos, outputs)` with `@khoom/off-chain` and stores the proposal. Those UTxOs are now reserved.
+2. **External approvals.** The selected Ethereum and Bitcoin signers sign the digest (`hex(digest)`, 64 uppercase hex characters) with `personal_sign` or the Bitcoin wallet's `signMessage`; the backend checks each signature against the digest and the signer's key, normalises it and stores it. A group with no external signer skips this phase.
+3. **Final transaction.** When every selected external signer has approved, the proposer asks the backend for the final transaction, sending its wallet's change address, UTxOs and collateral (CIP-30 `getChangeAddress`, `getUtxos`, `getCollateral`). The backend builds it with `smartAccountExecute` (the settings UTxO as a reference input, the `Execute` withdrawal carrying the external signatures, a withdrawal for each spend rule, the selected Cardano signers as required signers, a validity limit about 60 minutes ahead), checks it against the approved intent, stores it, reserves the wallet inputs it consumes and returns the unsigned CBOR with its exact fee.
+4. **Cardano witnesses.** Each selected Cardano signer, the proposer included, signs that exact CBOR with `signTx(cbor, true)` and sends only the witness set back. The backend verifies each witness against the body, merges it into the stored transaction (Mesh's `BuiltTx.addWitnesses`) and, once no required key is missing, submits.
+
+A settings change follows the same flow over the settings UTxO alone (`smartAccountUpdateSettings`), approved with the **current** settings and threshold; the proposer need not stay in the new set, and it moves no funds.
+
+**Lifecycle.** `awaiting_approvals` (no body yet) → `awaiting_signatures` → `submitted` → `confirmed`, or `failed` / `expired` with a reason. An unbuilt proposal expires 24 hours after publication; a built one when its validity limit passes. It also expires when a reserved UTxO is spent elsewhere or the settings change, in Khoom or outside it. The backend checks pending proposals against the chain on every read and in a background pass, so this happens with no browser open. Before the build, the proposer or an admin can **withdraw** a proposal: it expires and its UTxOs are freed. Expiry and withdrawal are Khoom's decisions, not on-chain revocations: an external signature over the digest stays valid while its UTxOs are unspent. Details: [`spec/treasury.md`](../spec/treasury.md).
 
 - [ ] Signers see pending transactions with a human-readable summary (outputs, amounts, purpose).
 - [ ] With M = 2 and signers {Cardano A, Ethereum B}, a spend approved by B (phase 2) and A (phases 3–4) is submitted and confirmed.
 - [ ] Fewer than M valid approvals, no Cardano signature, an approval over a different digest, or a key that isn't a signer: the transaction is rejected by `smart_account` and refused by the backend before submission.
 - [ ] If a reserved UTxO is spent elsewhere, or a settings change confirms, the pending transaction becomes `expired` and accepts no more signatures.
+- [ ] Only an admin who is a Cardano signer of the treasury can propose; a group that is not exactly M current signers including the proposer is refused.
+- [ ] Every treasury UTxO a spend consumes ends up in the approved outputs: the payer's change never carries treasury funds.
 - [ ] **Spends in parallel:** several spends can be pending at once when they spend different UTxOs; a proposal that needs a UTxO reserved by another is refused. One spend can consume as many treasury UTxOs as it needs.
 
 **R5. `smart_account` validator** ([spec](../spec/smart-account.md)). Parameterised by a seed UTxO; signers, M and spend rules live in the datum of a settings NFT at the account address. A spend is approved when at least M distinct signers of the current settings approved and at least one of them is a Cardano key in the transaction's required signers; external keys approve through signatures over `spendDigest` in the `Execute` redeemer (Bitcoin BIP-137, Ethereum EIP-191, secp256k1, Schnorr, Ed25519). Every spend runs the account's spend rules.
@@ -299,7 +307,7 @@ The chain is the source of truth for funds and signer sets; the database is what
 members                 team registry: name, role, signer_type, signer_key, payout_address
 accounts                smart accounts: seed, mirrored settings, script hash, address
 account_members         member ↔ account, with the signer index in the current settings
-approvals               external signatures for a pending spend: digest, intent, signer index
+approvals               external signatures for a pending proposal: transaction_id, digest, signer index
 payrolls                one row per payroll UTxO: owner, asset, claim_after, roots, live UTxO
 payroll_leaves          APPEND-ONLY: the leaves at creation
 payroll_events          APPEND-ONLY: created, claimed, reclaimed
@@ -310,11 +318,13 @@ payroll_removed_leaves  APPEND-ONLY: every leaf removed by a claim
 
 ```
 transactions            id, org_id, account_id, kind (account_create | spend | settings_change | payroll_funding |
-                        reward_funding | swap | claim | reclaim), status (awaiting_signatures | submitted |
-                        confirmed | failed | expired), digest, intent (jsonb: utxos + outputs),
-                        unsigned_cbor, built_record (the builder's JSON: body + witnesses so far),
-                        required_signers, threshold, tx_hash, proposed_by, submitted_by,
-                        created_at, submitted_at, confirmed_at, error
+                        reward_funding | swap | claim | reclaim), status (awaiting_approvals |
+                        awaiting_signatures | submitted | confirmed | failed | expired), digest,
+                        intent (jsonb: utxos + outputs, settings snapshot, selected signers),
+                        unsigned_cbor (null until built), built_record (the builder's JSON: body +
+                        witnesses so far), build (fee, payer inputs, validity), required_signers,
+                        threshold, proposal_expires_at, valid_until, tx_hash, proposed_by,
+                        submitted_by, created_at, submitted_at, confirmed_at, error, error_code
 transaction_signatures  transaction_id, user_id, member_id, kind (external | cardano_witness), signature, created_at
 reserved_utxos          utxo (primary key), transaction_id
 ```
@@ -339,7 +349,7 @@ invitations             org_id, chain, key, roles, salary fields, status, accept
 - **The signer set is a snapshot.** `accounts.settings` mirrors the settings NFT datum and changes only after an approved settings change confirms; `is_signer` is what the admin wants. A mismatch is shown as "pending signer change".
 - **Payroll snapshots.** A payroll run copies each selected employee's address and amount into `payroll_leaves`; later salary changes don't touch funded months.
 - **One table for every transaction.** A treasury spend collects M signatures; a claim has one. Status, signers, proposer, submitter and timestamps live in `transactions` and `transaction_signatures`, so the history of everything Khoom put on chain is in one place.
-- **Reserved UTxOs, enforced by the database.** A pending spend inserts its UTxOs into `reserved_utxos`, whose primary key refuses a second reservation of the same UTxO (R4). The rows go when the transaction is submitted, expires or fails.
+- **Reserved UTxOs, enforced by the database.** A proposal inserts its treasury UTxOs into `reserved_utxos` when it is published, and the wallet inputs of its final transaction when it is built; the primary key refuses a second reservation of the same UTxO (R4). The rows, and the proposal's `approvals`, go when it is confirmed, fails or expires; its signatures stay in `transaction_signatures`.
 
 **Claims and the Merkle state.** On-chain there is only the root. To build a proof, the backend needs every leaf still in the trie, so it keeps the append-only log ([spec/payroll-backend.md](../spec/payroll-backend.md) §2–4). Rules:
 

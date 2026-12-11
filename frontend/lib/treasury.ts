@@ -127,3 +127,76 @@ export function creationHref(
   const base = `/o/${account.organizationId}/treasury/new?account=${account.id}`;
   return account.creationTransactionId ? `${base}&tx=${account.creationTransactionId}` : base;
 }
+
+export type ProposeBlocker = "not-active" | "not-admin" | "not-cardano-signer";
+
+/**
+ * Why this user cannot propose an outflow from this treasury, or null when they can: an admin
+ * whose registered Cardano key is a current signer of it (TRANSACTIONS-PLAN §2.1). The API
+ * checks again; this only decides whether the button works and what it says.
+ */
+export function proposeBlocker({
+  isAdmin,
+  account,
+  wallets,
+}: {
+  isAdmin: boolean;
+  account: Pick<TreasuryAccount, "status" | "settings">;
+  wallets: readonly { chain: Chain; key: string }[] | undefined;
+}): ProposeBlocker | null {
+  if (account.status !== "active") return "not-active";
+  if (!isAdmin) return "not-admin";
+  const mine = account.settings.signers.some(
+    (signer) =>
+      signer.chain === "cardano" &&
+      (wallets ?? []).some(
+        (wallet) => wallet.chain === "cardano" && wallet.key.toLowerCase() === signer.key,
+      ),
+  );
+  return mine ? null : "not-cardano-signer";
+}
+
+export const PROPOSE_BLOCKER_SENTENCE: Record<ProposeBlocker, string> = {
+  "not-active": "The treasury is not active yet: nothing can leave it until it is created.",
+  "not-admin":
+    "Only an admin who signs for this treasury with Cardano can propose a payment. You can still approve the ones that need you.",
+  "not-cardano-signer":
+    "A proposal is prepared and paid for from a Cardano wallet that signs for this treasury, and yours is not one of its signers.",
+};
+
+/** The three tabs of a treasury's page, in the `?tab=` they are linked by. */
+export const TREASURY_TABS = ["transactions", "assets", "settings"] as const;
+export type TreasuryTab = (typeof TREASURY_TABS)[number];
+
+/** A missing or unknown `?tab=` opens the Transactions tab. */
+export const parseTreasuryTab = (value: string | null): TreasuryTab =>
+  (TREASURY_TABS as readonly string[]).includes(value ?? "")
+    ? (value as TreasuryTab)
+    : "transactions";
+
+type TreasuryPath = { organizationId: string; accountId: string };
+
+export const treasuryHref = ({ organizationId, accountId }: TreasuryPath, tab?: TreasuryTab) =>
+  `/o/${organizationId}/treasury/${accountId}${tab ? `?tab=${tab}` : ""}`;
+
+export const transactionHref = (path: TreasuryPath, transactionId: string) =>
+  `/o/${path.organizationId}/treasury/${path.accountId}/transactions/${transactionId}`;
+
+/** The payment form, optionally prefilled from an earlier request that expired or failed. */
+export function newPaymentHref(
+  path: TreasuryPath,
+  prefill?: { recipient: string; unit: string; quantity: string; purpose: string | null },
+): string {
+  const base = `/o/${path.organizationId}/treasury/${path.accountId}/transactions/new`;
+  if (!prefill) return base;
+  const query = new URLSearchParams({
+    recipient: prefill.recipient,
+    unit: prefill.unit,
+    quantity: prefill.quantity,
+  });
+  if (prefill.purpose) query.set("purpose", prefill.purpose);
+  return `${base}?${query}`;
+}
+
+export const settingsChangeHref = (path: TreasuryPath) =>
+  `/o/${path.organizationId}/treasury/${path.accountId}/settings/change`;

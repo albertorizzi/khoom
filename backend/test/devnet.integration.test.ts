@@ -1,7 +1,11 @@
 // The treasury walk-through on a local Yaci DevKit devnet, through the API: an admin previews
 // and creates a 2-of-3 treasury (two Cardano signers, one Ethereum), signs the creation with
 // `signTx(cbor, true)` as the dApp does, follows it to `confirmed`, sees the treasury `active`,
-// and sees a plain payment from an unrelated wallet (the devnet faucet) in its balance.
+// and sees a plain payment from an unrelated wallet (the devnet faucet) in its balance. Then
+// the treasury pays: Alice proposes an ADA payment to Bob approved by {Alice, Eve (Ethereum)},
+// Eve approves the digest with her Ethereum wallet, Alice prepares the final transaction with
+// her wallet and signs it, and the backend submits it and follows it to `confirmed`. A second
+// payment is approved by two Cardano signers, Alice and Bob.
 //
 // The chain is the real one the server would create from the environment, pointed at the
 // devnet. Runs only when INDEXER_URL and YACI_ADMIN_URL are set (`just test-integration` sets
@@ -13,19 +17,28 @@ import type {
   AccountPreview,
   CreatedAccount,
   OrganizationSummary,
+  TransactionDetail,
+  TransactionPreview,
   TreasuryAccount,
   UnsignedTransaction,
 } from "@khoom/model";
-import { cardanoTestWallet } from "@khoom/off-chain";
+import { cardanoTestWallet, ethereumWalletSign } from "@khoom/off-chain";
 import type { DevnetProvider } from "@khoom/off-chain/node";
 import { MeshWallet, type UTxO } from "@meshsdk/core";
 import { deserializeTx, toTxUnspentOutput } from "@meshsdk/core-cst";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Chain, createChain } from "../src/chain/provider.ts";
-import { members } from "../src/db/schema.ts";
+import { members, userWallets } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
-import { type CardanoTestWallet, ethKey, ethPublicKeyOf, signInCardano } from "./helpers/auth.ts";
+import {
+  type CardanoTestWallet,
+  ethKey,
+  ethPublicKeyOf,
+  signInCardano,
+  signInEthereum,
+} from "./helpers/auth.ts";
 
 /** The root .env under the process environment, as the off-chain devnet test reads them. */
 function readEnv(): Record<string, string> {
@@ -45,7 +58,8 @@ const env = readEnv();
 const enabled = !!env.INDEXER_URL && !!env.YACI_ADMIN_URL;
 const CHAIN_TIMEOUT = 300_000;
 const ADA = 1_000_000n;
-const ETH_SIGNER = ethPublicKeyOf(ethKey("55"));
+const EVE_KEY = ethKey("55");
+const ETH_SIGNER = ethPublicKeyOf(EVE_KEY);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const lovelaceOf = (us: readonly UTxO[]) =>
@@ -61,12 +75,16 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
   let alice: CardanoTestWallet;
   /** Alice's wallet as the browser has it: the same mnemonic, answering `signTx`. */
   let aliceWallet: MeshWallet;
+  let bob: CardanoTestWallet;
+  let bobWallet: MeshWallet;
   let cookie: string;
+  /** The treasury the first test creates; the payments spend from it. */
+  let account: TreasuryAccount | undefined;
   let org: OrganizationSummary;
   let ids: { alice: string; bob: string; eve: string };
 
-  const send = (method: "GET" | "POST", url: string, payload?: object) =>
-    app.inject({ method, url, payload, headers: { cookie } });
+  const send = (method: "GET" | "POST", url: string, payload?: object, as = cookie) =>
+    app.inject({ method, url, payload, headers: { cookie: as } });
 
   /** Waits until `check` holds, polling every two seconds. */
   async function until<T>(what: string, read: () => Promise<T>, check: (v: T) => boolean) {
@@ -108,7 +126,10 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     alice = await cardanoTestWallet(words);
     aliceWallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
     await aliceWallet.init();
-    const bob = await cardanoTestWallet(MeshWallet.brew() as string[]);
+    const bobWords = MeshWallet.brew() as string[];
+    bob = await cardanoTestWallet(bobWords);
+    bobWallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: bobWords } });
+    await bobWallet.init();
 
     cookie = await signInCardano(app, alice);
     const created = await send("POST", "/api/organizations", {
@@ -187,15 +208,16 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
       wallet: await walletContext(),
     });
     expect(createRes.statusCode, createRes.body).toBe(200);
-    const { account, transaction } = createRes.json() as CreatedAccount;
-    expect(account.status).toBe("creating");
+    const { account: made, transaction } = createRes.json() as CreatedAccount;
+    account = made;
+    expect(made.status).toBe("creating");
     expect(transaction.requiredCardanoSigners).toEqual([alice.keyHash]);
     const body = deserializeTx(transaction.unsignedCbor).body();
     expect(body.outputs()[0]?.amount().coin().toString()).toBe(preview.cost.settingsOutput);
     const registrations = (body.certs()?.values() ?? [])
       .map((c) => c.asRegistrationCert()?.stakeCredential())
       .filter((c) => c !== undefined);
-    expect(registrations.map((c) => c.hash)).toEqual([account.scriptHash]);
+    expect(registrations.map((c) => c.hash)).toEqual([made.scriptHash]);
 
     // 3. Alice signs it in her wallet; with her witness it is complete and goes out.
     const witness = await aliceWallet.signTx(transaction.unsignedCbor, true);
@@ -213,23 +235,172 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
       (t) => t.status !== "submitted",
     );
     expect(confirmed.status).toBe("confirmed");
-    const active = (await send("GET", `/api/accounts/${account.id}`)).json() as TreasuryAccount;
+    const active = (await send("GET", `/api/accounts/${made.id}`)).json() as TreasuryAccount;
     expect(active.status).toBe("active");
     expect(active.settings.threshold).toBe(2);
 
     // 5. A deposit is a plain payment to the address, here from the faucet.
-    await topup(account.address, 25);
+    await topup(made.address, 25);
     await until(
       "the deposit",
-      () => chain.utxosAt(account.address),
+      () => chain.utxosAt(made.address),
       (us) => us.length >= 2,
     );
-    const balanceRes = await send("GET", `/api/accounts/${account.id}/balance`);
+    const balanceRes = await send("GET", `/api/accounts/${made.id}/balance`);
     expect(balanceRes.statusCode, balanceRes.body).toBe(200);
     const balance = balanceRes.json() as AccountBalance;
     expect(balance.utxoCount).toBe(2);
     expect(balance.utxos.filter((u) => u.holdsSettings)).toHaveLength(1);
     const lovelace = balance.assets.find((a) => a.unit === "lovelace")?.quantity;
     expect(BigInt(lovelace ?? "0")).toBe(BigInt(preview.cost.settingsOutput) + 25n * ADA);
+  });
+
+  /** Signs a member in and links their user to their member row, as accepting an invitation does. */
+  async function link(memberId: string, signIn: () => Promise<string>, key: string) {
+    const memberCookie = await signIn();
+    const [wallet] = await harness.db.select().from(userWallets).where(eq(userWallets.key, key));
+    if (!wallet) throw new Error("no wallet after sign-in");
+    await harness.db.update(members).set({ userId: wallet.userId }).where(eq(members.id, memberId));
+    return memberCookie;
+  }
+
+  /** Alice previews and publishes an ADA payment to Bob, approved by `approvers`. */
+  async function propose(quantity: bigint, approvers: string[]) {
+    if (!account) throw new Error("the treasury was not created");
+    const request = { recipient: bob.address, unit: "lovelace", quantity: quantity.toString() };
+    const previewRes = await send("POST", `/api/accounts/${account.id}/transactions/preview`, {
+      kind: "spend",
+      request,
+      approverMemberIds: approvers,
+    });
+    expect(previewRes.statusCode, previewRes.body).toBe(200);
+    const reviewed = previewRes.json() as TransactionPreview;
+    expect(reviewed.participants.map((p) => p.memberId).sort()).toEqual([...approvers].sort());
+    const createRes = await send("POST", `/api/accounts/${account.id}/transactions`, {
+      kind: "spend",
+      request,
+      approverMemberIds: approvers,
+      previewHash: reviewed.previewHash,
+    });
+    expect(createRes.statusCode, createRes.body).toBe(200);
+    return createRes.json() as TransactionDetail;
+  }
+
+  /** Alice prepares the final transaction with her wallet as it is now. */
+  async function prepare(id: string) {
+    const res = await send("POST", `/api/transactions/${id}/build`, {
+      wallet: await walletContext(),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const built = res.json() as TransactionDetail;
+    expect(built.status).toBe("awaiting_signatures");
+    if (!built.built) throw new Error("no built transaction");
+    return built.built;
+  }
+
+  /** Follows a submitted transaction to the chain, and waits until the treasury shows it. */
+  async function confirmed(id: string, treasuryLovelace: bigint) {
+    if (!account) throw new Error("the treasury was not created");
+    const final = await until(
+      "the payment to confirm",
+      async () => (await send("GET", `/api/transactions/${id}`)).json() as TransactionDetail,
+      (t) => t.status !== "submitted",
+    );
+    expect(final.status).toBe("confirmed");
+    const url = `/api/accounts/${account.id}/balance`;
+    // The balance is served again for a while: read until it shows the spend.
+    const balance = await until(
+      "the treasury balance after the payment",
+      async () => (await send("GET", url)).json() as AccountBalance,
+      (b) =>
+        BigInt(b.assets.find((a) => a.unit === "lovelace")?.quantity ?? "0") === treasuryLovelace,
+    );
+    expect(balance.utxos.filter((u) => u.reservedByTransactionId !== null)).toEqual([]);
+    expect(balance.reservedAssets).toEqual([]);
+    expect(balance.utxos.filter((u) => u.holdsSettings)).toHaveLength(1);
+    return final;
+  }
+
+  const treasuryLovelace = async () => {
+    if (!account) throw new Error("the treasury was not created");
+    return lovelaceOf(await chain.utxosAt(account.address));
+  };
+
+  it("pays from the treasury with a Cardano and an Ethereum approval", async () => {
+    if (!account) throw new Error("the treasury was not created");
+    const amount = 10n * ADA;
+    const before = await treasuryLovelace();
+    const bobBefore = lovelaceOf(await chain.utxosAt(bob.address));
+
+    // 1. Alice proposes; the treasury's input is reserved and the digest fixed.
+    const proposal = await propose(amount, [ids.alice, ids.eve]);
+    expect(proposal.status).toBe("awaiting_approvals");
+    expect(proposal.phase).toBe("external_approvals");
+    expect(proposal.approvalMessage).toBe(proposal.digest?.toUpperCase());
+
+    // 2. Eve signs in with her Ethereum wallet and approves the exact message.
+    const eveCookie = await link(ids.eve, () => signInEthereum(app, EVE_KEY), ETH_SIGNER);
+    const approved = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/approvals`,
+      { signature: ethereumWalletSign(EVE_KEY, proposal.approvalMessage as string) },
+      eveCookie,
+    );
+    expect(approved.statusCode, approved.body).toBe(200);
+    expect((approved.json() as TransactionDetail).phase).toBe("ready_to_build");
+
+    // 3. Alice prepares it with her wallet (fee and collateral are hers) and signs it.
+    const built = await prepare(proposal.id);
+    expect(built.requiredKeys).toContain(alice.keyHash);
+    const witness = await aliceWallet.signTx(built.cbor, true);
+    const signed = await send("POST", `/api/transactions/${proposal.id}/witnesses`, { witness });
+    expect(signed.statusCode, signed.body).toBe(200);
+    expect((signed.json() as TransactionDetail).status).toBe("submitted");
+
+    // 4. The backend follows it to the chain; the treasury paid exactly the amount.
+    await confirmed(proposal.id, before - amount);
+    const bobAfter = await until(
+      "Bob's payment",
+      async () => lovelaceOf(await chain.utxosAt(bob.address)),
+      (n) => n >= bobBefore + amount,
+    );
+    expect(bobAfter).toBe(bobBefore + amount);
+  });
+
+  it("pays from the treasury with two Cardano signers", async () => {
+    if (!account) throw new Error("the treasury was not created");
+    const amount = 5n * ADA;
+    const before = await treasuryLovelace();
+    const bobBefore = lovelaceOf(await chain.utxosAt(bob.address));
+
+    const proposal = await propose(amount, [ids.alice, ids.bob]);
+    // Nobody to wait for outside Cardano: Alice prepares it at once.
+    expect(proposal.phase).toBe("ready_to_build");
+    const built = await prepare(proposal.id);
+    expect(built.requiredKeys).toEqual(expect.arrayContaining([alice.keyHash, bob.keyHash]));
+
+    const first = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
+      witness: await aliceWallet.signTx(built.cbor, true),
+    });
+    expect(first.statusCode, first.body).toBe(200);
+    expect((first.json() as TransactionDetail).status).toBe("awaiting_signatures");
+
+    const bobCookie = await link(ids.bob, () => signInCardano(app, bob), bob.keyHash);
+    const second = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/witnesses`,
+      { witness: await bobWallet.signTx(built.cbor, true) },
+      bobCookie,
+    );
+    expect(second.statusCode, second.body).toBe(200);
+    expect((second.json() as TransactionDetail).status).toBe("submitted");
+
+    await confirmed(proposal.id, before - amount);
+    const bobAfter = await until(
+      "Bob's second payment",
+      async () => lovelaceOf(await chain.utxosAt(bob.address)),
+      (n) => n >= bobBefore + amount,
+    );
+    expect(bobAfter).toBe(bobBefore + amount);
   });
 });

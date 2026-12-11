@@ -10,7 +10,7 @@ import type {
 } from "@khoom/model";
 import { fromBech32 } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { Chain } from "../chain/provider.ts";
 import {
   accountCreate,
@@ -100,7 +100,8 @@ const sameRef = (a: { txHash: string; outputIndex: number }, b: unknown) => {
  * Picks the seed. A UTxO no treasury was made from comes first. Failing that, one that seeded a
  * creation of this organization that never reached the chain (abandoned before signing, or
  * failed): starting again from it makes the same address, so that row is taken over and its
- * old transaction expires. A UTxO whose creation was submitted, or that seeds another
+ * old transaction expires. A UTxO whose creation was submitted (or may have been: a signed one
+ * whose submit could not reach the chain), or that seeds another
  * organization's treasury, is never reused.
  */
 async function chooseSeed(
@@ -133,7 +134,15 @@ async function chooseSeed(
                   transactions.accountId,
                   seeded.map((a) => a.id),
                 ),
-                inArray(transactions.status, ["submitted", "confirmed"]),
+                // Sent, or fully signed with a submit whose outcome is unknown (it carries an
+                // error and is sent again on the next read): either may land.
+                or(
+                  inArray(transactions.status, ["submitted", "confirmed"]),
+                  and(
+                    eq(transactions.status, "awaiting_signatures"),
+                    isNotNull(transactions.error),
+                  ),
+                ),
               ),
             )
         ).map((t) => t.accountId),
@@ -215,61 +224,87 @@ export async function createAccount(
     lovelace: built.meta.lovelace,
   };
 
-  return db.transaction(async (tx) => {
-    const values = {
-      organizationId: input.organizationId,
-      name: body.name,
-      parameters: { seed: built.meta.seed },
-      settings: stored,
-      scriptHash: built.meta.scriptHash,
-      address: built.meta.address,
-      stake: body.stake,
-      network: input.network,
-      status: "creating" as const,
-      createdBy: input.userId,
-    };
-    let account: AccountRow | undefined;
-    if (takeOver) {
-      // The same seed makes the same address: this is that treasury, started again.
-      [account] = await tx
-        .update(accounts)
-        .set(values)
-        .where(eq(accounts.id, takeOver.id))
-        .returning();
-      await tx.delete(accountMembers).where(eq(accountMembers.accountId, takeOver.id));
-      await tx
-        .update(transactions)
-        .set({ status: "expired" })
-        .where(
-          and(
-            eq(transactions.accountId, takeOver.id),
-            eq(transactions.status, "awaiting_signatures"),
-          ),
-        );
-    } else {
-      [account] = await tx.insert(accounts).values(values).returning();
-    }
-    if (!account) throw new Error("the account was not stored");
-    await tx.insert(accountMembers).values(
-      stored.signers.map((s, signerIndex) => ({
+  return storeCreation(async () =>
+    db.transaction(async (tx) => {
+      const values = {
+        organizationId: input.organizationId,
+        name: body.name,
+        parameters: { seed: built.meta.seed },
+        settings: stored,
+        scriptHash: built.meta.scriptHash,
+        address: built.meta.address,
+        stake: body.stake,
+        network: input.network,
+        status: "creating" as const,
+        createdBy: input.userId,
+      };
+      let account: AccountRow | undefined;
+      if (takeOver) {
+        // The same seed makes the same address: this is that treasury, started again.
+        [account] = await tx
+          .update(accounts)
+          .set(values)
+          .where(eq(accounts.id, takeOver.id))
+          .returning();
+        await tx.delete(accountMembers).where(eq(accountMembers.accountId, takeOver.id));
+        await tx
+          .update(transactions)
+          .set({ status: "expired" })
+          .where(
+            and(
+              eq(transactions.accountId, takeOver.id),
+              eq(transactions.status, "awaiting_signatures"),
+            ),
+          );
+      } else {
+        [account] = await tx.insert(accounts).values(values).returning();
+      }
+      if (!account) throw new Error("the account was not stored");
+      await tx.insert(accountMembers).values(
+        stored.signers.map((s, signerIndex) => ({
+          accountId: account.id,
+          memberId: s.memberId,
+          signerIndex,
+        })),
+      );
+      // The creation needs the creator's witness only: one signature, whatever the threshold.
+      const transaction = await insertTransaction(tx, {
+        organizationId: input.organizationId,
         accountId: account.id,
-        memberId: s.memberId,
-        signerIndex,
-      })),
+        kind: "account_create",
+        intent,
+        built,
+        proposedBy: input.userId,
+        threshold: 1,
+      });
+      return {
+        account: await toTreasuryAccount(tx, account),
+        transaction: await transactionView(tx, transaction),
+      };
+    }),
+  );
+}
+
+/** Postgres' unique violation, as either driver reports it (Drizzle may wrap it). */
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+/**
+ * Runs the insert of a creation. Two creations from the same seed (the same request sent twice)
+ * make the same address; the second meets the unique address and script hash and is told so,
+ * instead of an internal error.
+ */
+async function storeCreation<T>(store: () => Promise<T>): Promise<T> {
+  try {
+    return await store();
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    throw apiError(
+      409,
+      "CREATION_IN_PROGRESS",
+      "This treasury is already being created from the same wallet. Open it from the list instead of starting again.",
     );
-    // The creation needs the creator's witness only: one signature, whatever the threshold.
-    const transaction = await insertTransaction(tx, {
-      organizationId: input.organizationId,
-      accountId: account.id,
-      kind: "account_create",
-      intent,
-      built,
-      proposedBy: input.userId,
-      threshold: 1,
-    });
-    return {
-      account: await toTreasuryAccount(tx, account),
-      transaction: await transactionView(tx, transaction),
-    };
-  });
+  }
 }

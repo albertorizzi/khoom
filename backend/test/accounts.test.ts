@@ -16,6 +16,7 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { build } from "../src/chain/builder.ts";
+import { accountFor } from "../src/chain/recipes/account-create.ts";
 import {
   accountMembers,
   accounts,
@@ -24,6 +25,7 @@ import {
   transactions,
   userWallets,
 } from "../src/db/schema.ts";
+import { RESUBMIT_AFTER_MS } from "../src/transactions/service.ts";
 import { testApp } from "./helpers/app.ts";
 import {
   type CardanoTestWallet,
@@ -316,6 +318,26 @@ describe("treasury creation", () => {
     expect(res.json().code).toBe("CREATOR_NOT_A_SIGNER");
   });
 
+  it("answers 409 when the same creation is stored twice at once", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    // What a concurrent first request leaves behind: a row with this seed's address that the
+    // seed choice did not see yet.
+    const made = accountFor({ txHash: "aa".repeat(32), outputIndex: 0 }, 0);
+    await s.db.insert(accounts).values({
+      organizationId: s.org.id,
+      name: "Operations",
+      parameters: {},
+      settings: { signers: [], threshold: 1, spendRules: [] },
+      scriptHash: made.scriptHash,
+      address: made.bech32,
+      network: "preprod",
+    });
+    const { res } = await create(s);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("CREATION_IN_PROGRESS");
+  });
+
   it("starting again from the same wallet takes over the unsigned treasury", async () => {
     const s = await setup();
     await using _ = s.harness;
@@ -418,29 +440,133 @@ describe("transaction pipeline", () => {
     expect(read.json()).toMatchObject({ status: "awaiting_signatures", collected: 0 });
   });
 
-  it("marks the transaction and the treasury failed when the submit fails, keeping the witness", async () => {
+  /** The creation, signed by Alice, with the submit made to fail as `error` says. */
+  async function signedWithFailingSubmit(s: Setup, error?: unknown) {
+    const chain = s.chain as FakeChain;
+    const made = await created(s);
+    chain.failSubmit.next = true;
+    chain.failSubmit.error = error;
+    const res = await send(
+      s.app,
+      "POST",
+      `/api/transactions/${made.transaction.id}/witnesses`,
+      s.aliceCookie,
+      { witness: await made.wallet.signTx(made.transaction.unsignedCbor) },
+    );
+    chain.failSubmit.error = undefined;
+    return { ...made, res, chain };
+  }
+  const readTx = async (s: Setup, id: string) =>
+    (await send(s.app, "GET", `/api/transactions/${id}`, s.aliceCookie)).json();
+  const readAccount = async (s: Setup, id: string) =>
+    (await send(s.app, "GET", `/api/accounts/${id}`, s.aliceCookie)).json();
+  const rowOf = async (s: Setup, id: string) =>
+    (await s.db.select().from(transactions).where(eq(transactions.id, id)))[0];
+
+  it("keeps the signed transaction when the chain cannot be reached, and sends it on the next read", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account, transaction, res, chain } = await signedWithFailingSubmit(s);
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe("CHAIN_UNAVAILABLE");
+    // Nothing is lost and nothing has failed: the witness and the record are kept.
+    const row = await rowOf(s, transaction.id);
+    expect(row?.status).toBe("awaiting_signatures");
+    expect(row?.error).toMatch(/could not be reached/);
+    expect(row?.builtRecord).toBeTruthy();
+    expect(row?.submittedAt).toBeNull();
+    expect((await readAccount(s, account.id)).status).toBe("creating");
+    expect(chain.submitted).toHaveLength(0);
+
+    // The next read sends the same bytes.
+    expect(await readTx(s, transaction.id)).toMatchObject({ status: "submitted", collected: 1 });
+    expect(chain.submitted).toHaveLength(1);
+    expect((await rowOf(s, transaction.id))?.error).toBeNull();
+    chain.confirmed.add(transaction.txHash as string);
+    expect((await readTx(s, transaction.id)).status).toBe("confirmed");
+    expect((await readAccount(s, account.id)).status).toBe("active");
+  });
+
+  it("confirms a retried transaction whose first submit did go through", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account, transaction, chain } = await signedWithFailingSubmit(s);
+    // The node got it after all: it is on chain before anything was sent again.
+    chain.confirmed.add(transaction.txHash as string);
+    expect((await readTx(s, transaction.id)).status).toBe("confirmed");
+    expect(chain.submitted).toHaveLength(0);
+    const row = await rowOf(s, transaction.id);
+    expect(row?.submittedAt).not.toBeNull();
+    expect(row?.confirmedAt).not.toBeNull();
+    expect((await readAccount(s, account.id)).status).toBe("active");
+  });
+
+  it("does not let a creation that may have been sent be started again", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    await signedWithFailingSubmit(s);
+    const { res } = await create(s);
+    expect(res.statusCode).toBe(422);
+    expect(res.json().code).toBe("NO_SEED_UTXO");
+  });
+
+  it("keeps retrying while the chain stays unreachable", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { transaction, chain } = await signedWithFailingSubmit(s);
+    chain.failSubmit.next = true;
+    expect((await readTx(s, transaction.id)).status).toBe("awaiting_signatures");
+    expect((await readTx(s, transaction.id)).status).toBe("submitted");
+  });
+
+  it("fails the transaction and the treasury when the ledger refuses it", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const { account, transaction, res } = await signedWithFailingSubmit(s, {
+      status: 400,
+      message: "BadInputsUTxO",
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe("TX_REJECTED");
+    expect(await readTx(s, transaction.id)).toMatchObject({ status: "failed", collected: 1 });
+    expect((await rowOf(s, transaction.id))?.error).toMatch(/refused/);
+    expect((await readAccount(s, account.id)).status).toBe("failed");
+  });
+
+  it("sends a submitted transaction again once it has been off chain too long", async () => {
     const s = await setup();
     await using _ = s.harness;
     const chain = s.chain as FakeChain;
     const { account, transaction, wallet } = await created(s);
+    const url = `/api/transactions/${transaction.id}`;
+    await send(s.app, "POST", `${url}/witnesses`, s.aliceCookie, {
+      witness: await wallet.signTx(transaction.unsignedCbor),
+    });
+    expect(chain.submitted).toHaveLength(1);
+    // A fresh submission is only looked up.
+    expect((await readTx(s, transaction.id)).status).toBe("submitted");
+    expect(chain.submitted).toHaveLength(1);
+
+    const age = async () =>
+      s.db
+        .update(transactions)
+        .set({ submittedAt: new Date(Date.now() - RESUBMIT_AFTER_MS - 1_000) })
+        .where(eq(transactions.id, transaction.id));
+    await age();
+    expect((await readTx(s, transaction.id)).status).toBe("submitted");
+    expect(chain.submitted).toEqual([chain.submitted[0], chain.submitted[0]]);
+
+    // Refused this time: bytes delivered before may already be in a block, so the refusal is
+    // not a failure. It stays submitted, and is confirmed once the chain shows it.
+    await age();
     chain.failSubmit.next = true;
-    const res = await send(
-      s.app,
-      "POST",
-      `/api/transactions/${transaction.id}/witnesses`,
-      s.aliceCookie,
-      { witness: await wallet.signTx(transaction.unsignedCbor) },
-    );
-    expect(res.statusCode).toBe(503);
-    expect(res.json().code).toBe("CHAIN_UNAVAILABLE");
-    const read = (
-      await send(s.app, "GET", `/api/transactions/${transaction.id}`, s.aliceCookie)
-    ).json();
-    expect(read).toMatchObject({ status: "failed", collected: 1 });
-    const [row] = await s.db.select().from(transactions).where(eq(transactions.id, transaction.id));
-    expect(row?.error).toMatch(/could not be reached/);
-    const acc = (await send(s.app, "GET", `/api/accounts/${account.id}`, s.aliceCookie)).json();
-    expect(acc.status).toBe("failed");
+    chain.failSubmit.error = { status: 400, message: "BadInputsUTxO" };
+    expect((await readTx(s, transaction.id)).status).toBe("submitted");
+    expect(chain.failSubmit.next).toBe(false);
+    expect((await readAccount(s, account.id)).status).toBe("creating");
+    chain.confirmed.add(transaction.txHash as string);
+    expect((await readTx(s, transaction.id)).status).toBe("confirmed");
+    expect((await readAccount(s, account.id)).status).toBe("active");
   });
 
   it("hides a transaction from someone outside the organization", async () => {

@@ -5,7 +5,7 @@
 // whether it landed. What a kind of transaction does to the rest of the database when it
 // confirms or fails lives in `effects.ts`; nothing here knows a recipe.
 import type { TransactionKind, UnsignedTransaction } from "@khoom/model";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, inArray } from "drizzle-orm";
 import { addWitnesses, type BuiltTransaction, submitRecord } from "../chain/builder.ts";
 import { ChainError } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
@@ -107,9 +107,128 @@ export async function requireTransaction(db: DbOrTx, transactionId: string, user
 }
 
 /**
- * The lazy confirmation: a `submitted` transaction is looked up on chain, and when it is there
- * it becomes `confirmed`, with what that means for its kind (a created account becomes active).
- * Without a chain, or while the chain cannot be reached, the stored state is the answer.
+ * How long a submitted transaction may stay off chain before its bytes are sent again. A node
+ * can drop a transaction from its mempool; the same bytes are the same transaction, so sending
+ * them again is safe.
+ */
+export const RESUBMIT_AFTER_MS = 2 * 60_000;
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Outcome = { row: TransactionRow; failure: ChainError | null };
+
+/**
+ * Whether the transaction is on chain: true, false, or null when the chain cannot be reached
+ * now (the stored state then stands).
+ */
+async function onChain(db: DbOrTx, chain: Chain, row: TransactionRow, log?: Log) {
+  if (!row.txHash) return false;
+  try {
+    const address = await effectsOf(row.kind).watchAddress?.(db as Db, row);
+    return await chain.confirm(row.txHash, address);
+  } catch (error) {
+    if (error instanceof ChainError && error.retryable) {
+      log?.warn({ err: error, transactionId: row.id }, "confirmation check failed; will retry");
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** Marks a transaction confirmed, from `submitted` or from a retry nobody saw go through. */
+async function markConfirmed(tx: Tx, row: TransactionRow): Promise<TransactionRow> {
+  const now = new Date();
+  const [confirmed] = await tx
+    .update(transactions)
+    .set({
+      status: "confirmed",
+      confirmedAt: now,
+      submittedAt: row.submittedAt ?? now,
+      error: null,
+    })
+    .where(
+      and(
+        eq(transactions.id, row.id),
+        inArray(transactions.status, ["submitted", "awaiting_signatures"]),
+      ),
+    )
+    .returning();
+  // Another poll got there first: its answer stands.
+  if (!confirmed) {
+    const [current] = await tx.select().from(transactions).where(eq(transactions.id, row.id));
+    return current ?? row;
+  }
+  await effectsOf(row.kind).confirmed?.(tx, confirmed);
+  return confirmed;
+}
+
+async function markFailed(tx: Tx, row: TransactionRow, record: string, error: ChainError) {
+  const [failed] = await tx
+    .update(transactions)
+    .set({ builtRecord: record, status: "failed", error: error.message })
+    .where(eq(transactions.id, row.id))
+    .returning();
+  if (failed) await effectsOf(failed.kind).failed?.(tx, failed);
+  return failed ?? row;
+}
+
+/**
+ * Sends the stored bytes of a fully signed transaction, in the database transaction that holds
+ * its row. A failure the chain may recover from (it could not be reached: the outcome is
+ * unknown) keeps the status, the record and the error, for the next read to send again. A
+ * refusal fails the transaction. The record remembers every delivery, and Mesh does not report
+ * a refusal of bytes it delivered before (they may be on their way or in a block), so a refusal
+ * here means this transaction cannot have gone through.
+ */
+async function sendStored(
+  tx: Tx,
+  chain: Chain,
+  row: TransactionRow,
+  record: string,
+  submittedBy: string | null,
+): Promise<Outcome> {
+  try {
+    const sent = await submitRecord(chain, record);
+    const [updated] = await tx
+      .update(transactions)
+      .set({
+        builtRecord: sent.record,
+        status: "submitted",
+        submittedBy: submittedBy ?? row.submittedBy,
+        submittedAt: new Date(),
+        txHash: sent.txHash,
+        error: null,
+      })
+      .where(eq(transactions.id, row.id))
+      .returning();
+    return { row: updated ?? row, failure: null };
+  } catch (error) {
+    if (!(error instanceof ChainError)) throw error;
+    // Keep the witnesses: the record that failed to go out holds them.
+    const kept = error.record ?? record;
+    if (error.retryable) {
+      const [updated] = await tx
+        .update(transactions)
+        .set({
+          builtRecord: kept,
+          error: error.message,
+          submittedBy: submittedBy ?? row.submittedBy,
+        })
+        .where(eq(transactions.id, row.id))
+        .returning();
+      return { row: updated ?? row, failure: error };
+    }
+    return { row: await markFailed(tx, row, kept, error), failure: error };
+  }
+}
+
+/**
+ * The lazy follow-up of a transaction, run when it is read; there is no background worker.
+ * - `submitted`: looked up on chain, and `confirmed` once there, with what that means for its
+ *   kind (a created account becomes active). Still missing after `RESUBMIT_AFTER_MS`, its
+ *   bytes are sent again.
+ * - `awaiting_signatures` with every witness but a submit that could not reach the chain (it
+ *   carries an `error`): looked up on chain in case it went through, else sent again.
+ * Without a chain, or while it cannot be reached, the stored state is the answer.
  */
 export async function refreshTransaction(
   db: Db,
@@ -117,34 +236,33 @@ export async function refreshTransaction(
   row: TransactionRow,
   log?: Log,
 ): Promise<TransactionRow> {
-  if (row.status !== "submitted" || !row.txHash || !chain) return row;
-  const effects = effectsOf(row.kind);
-  let onChain: boolean;
-  try {
-    const address = await effects.watchAddress?.(db, row);
-    onChain = await chain.confirm(row.txHash, address);
-  } catch (error) {
-    if (error instanceof ChainError && error.retryable) {
-      log?.warn({ err: error, transactionId: row.id }, "confirmation check failed; will retry");
-      return row;
+  if (!chain || !row.txHash) return row;
+  const retry = row.status === "awaiting_signatures" && row.error !== null && !!row.builtRecord;
+  if (row.status !== "submitted" && !retry) return row;
+  const landed = await onChain(db, chain, row, log);
+  if (landed === null) return row;
+  if (landed) return db.transaction((tx) => markConfirmed(tx, row));
+  const stale =
+    row.status === "submitted" &&
+    row.submittedAt !== null &&
+    Date.now() - row.submittedAt.getTime() > RESUBMIT_AFTER_MS;
+  if (!retry && !stale) return row;
+  const outcome = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.id, row.id))
+      .for("update");
+    // Someone else moved it meanwhile: their answer stands.
+    if (!locked?.builtRecord || locked.status !== row.status || locked.error !== row.error) {
+      return { row: locked ?? row, failure: null };
     }
-    throw error;
-  }
-  if (!onChain) return row;
-  return db.transaction(async (tx) => {
-    const [confirmed] = await tx
-      .update(transactions)
-      .set({ status: "confirmed", confirmedAt: new Date() })
-      .where(and(eq(transactions.id, row.id), eq(transactions.status, "submitted")))
-      .returning();
-    // Another poll got there first: its answer stands.
-    if (!confirmed) {
-      const [current] = await tx.select().from(transactions).where(eq(transactions.id, row.id));
-      return current ?? row;
-    }
-    await effects.confirmed?.(tx, confirmed);
-    return confirmed;
+    return sendStored(tx, chain, locked, locked.builtRecord, null);
   });
+  if (outcome.failure) {
+    log?.warn({ err: outcome.failure, transactionId: row.id }, "resubmission failed");
+  }
+  return outcome.row;
 }
 
 /**
@@ -152,8 +270,9 @@ export async function refreshTransaction(
  * signatures, and submits it once no key is missing. The caller must be the member whose key
  * the body requires; the witness set must carry that key's signature over this body.
  *
- * A failed submit marks the transaction `failed` (and what depends on it, such as a treasury
- * being created) and keeps the witness, then answers with the chain's error.
+ * A submit that cannot reach the chain keeps the transaction awaiting, with every witness, and
+ * the next read sends it again; a refusal marks it `failed` (and what depends on it, such as a
+ * treasury being created). Either way the witness is kept and the chain's error is the answer.
  */
 export async function addWitness(
   db: Db,
@@ -221,34 +340,12 @@ export async function addWitness(
         .set({ builtRecord: state.record })
         .where(eq(transactions.id, locked.id))
         .returning();
-      return { row: updated ?? locked, failure: null };
+      return { row: updated ?? locked, failure: null } as Outcome;
     }
 
-    try {
-      const sent = await submitRecord(chain, state.record);
-      const [updated] = await tx
-        .update(transactions)
-        .set({
-          builtRecord: sent.record,
-          status: "submitted",
-          submittedBy: input.userId,
-          submittedAt: new Date(),
-          txHash: sent.txHash,
-        })
-        .where(eq(transactions.id, locked.id))
-        .returning();
-      return { row: updated ?? locked, failure: null };
-    } catch (error) {
-      if (!(error instanceof ChainError)) throw error;
-      // Keep the witness: the record that failed to go out holds it.
-      const [failed] = await tx
-        .update(transactions)
-        .set({ builtRecord: error.record ?? state.record, status: "failed", error: error.message })
-        .where(eq(transactions.id, locked.id))
-        .returning();
-      if (failed) await effectsOf(failed.kind).failed?.(tx, failed);
-      return { row: failed ?? locked, failure: error };
-    }
+    // Submitted while the row is locked: a second witness or a poll arriving meanwhile waits
+    // for the outcome instead of sending the same transaction twice or reading a stale status.
+    return sendStored(tx, chain, locked, state.record, input.userId);
   });
   // Thrown after the commit, so the failed state and the witness are stored.
   if (outcome.failure) throw outcome.failure;

@@ -19,18 +19,18 @@ export type FakeChain = Chain & {
   /** Signed transactions handed to the provider, in order. */
   submitted: string[];
   /** Makes the next submit fail like an unreachable node. */
-  failSubmit: { next: boolean };
+  failSubmit: { next: boolean; error?: unknown };
 };
 
 export function fakeChain(): FakeChain {
   const confirmed = new Set<string>();
   const submitted: string[] = [];
-  const failSubmit = { next: false };
+  const failSubmit: { next: boolean; error?: unknown } = { next: false };
   const provider = {
     async submitTx(tx: string) {
       if (failSubmit.next) {
         failSubmit.next = false;
-        throw new Error("connect ECONNREFUSED 10.0.0.1:443");
+        throw failSubmit.error ?? new Error("connect ECONNREFUSED 10.0.0.1:443");
       }
       submitted.push(tx);
       return "";

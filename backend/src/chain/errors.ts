@@ -3,7 +3,7 @@
 // codes a route can meet to a `ChainError` (an `ApiError` body through the error handler) with
 // one sentence for a person. Anything that is not a `TxError` is a bug of ours: it is returned
 // untouched and ends as INTERNAL_ERROR.
-import { TxError } from "@meshsdk/core";
+import { TxError, type TxErrorOf } from "@meshsdk/core";
 
 export type ChainErrorCode =
   | "CHAIN_NOT_CONFIGURED"
@@ -133,7 +133,6 @@ const BY_CODE: Record<string, Mapping> = {
     "The network refused the transaction. Build it again from fresh data.",
     { statusCode: 409 },
   ],
-  SUBMIT_FAILED: UNAVAILABLE,
   PROVIDER_FAILED: UNAVAILABLE,
   CANNOT_OBSERVE: UNAVAILABLE,
   CONFIRM_TIMEOUT: UNAVAILABLE,
@@ -147,6 +146,31 @@ const BY_CODE: Record<string, Mapping> = {
 };
 
 /**
+ * SUBMIT_FAILED says the outcome is unknown; `details.reason` says why. A ledger refusal
+ * ("refused") is not an outage: the same bytes will not pass, so it is not retryable and not a 5xx.
+ */
+function fromSubmitFailure(error: TxErrorOf<"SUBMIT_FAILED">) {
+  const reason = error.details?.reason;
+  if (reason === "refused") {
+    const [code, message, options] = BY_CODE.REJECTED as Mapping;
+    return new ChainError(code, message, { ...options, retryable: false, cause: error });
+  }
+  if (reason === "unauthorized") {
+    return new ChainError(
+      "CHAIN_UNAVAILABLE",
+      "The chain provider is not reachable with our credentials.",
+      {
+        statusCode: 503,
+        retryable: false,
+        cause: error,
+      },
+    );
+  }
+  const [code, message, options] = UNAVAILABLE;
+  return new ChainError(code, message, { ...options, retryable: true, cause: error });
+}
+
+/**
  * Turns what Mesh threw into a `ChainError`. A `TxError` code with no entry above is still a
  * transaction that could not be made, so it becomes INVALID_TRANSACTION; whatever is not a
  * `TxError` is returned as it is.
@@ -154,6 +178,7 @@ const BY_CODE: Record<string, Mapping> = {
 export function toChainError(error: unknown): unknown {
   if (error instanceof ChainError) return error;
   if (!TxError.is(error)) return error;
+  if (TxError.is(error, "SUBMIT_FAILED")) return fromSubmitFailure(error);
   const [code, message, options] = BY_CODE[error.code] ?? INVALID_INPUT;
   return new ChainError(code, message, {
     ...options,

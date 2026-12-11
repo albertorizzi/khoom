@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { output, TxBuilder, TxError } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,7 +11,12 @@ import {
   submitRecord,
 } from "../src/chain/builder.ts";
 import { ChainError, toChainError } from "../src/chain/errors.ts";
-import { createChain, providerConfigOf } from "../src/chain/provider.ts";
+import {
+  createChain,
+  createChainIfConfigured,
+  isNotFound,
+  providerConfigOf,
+} from "../src/chain/provider.ts";
 import { loadEnv } from "../src/env.ts";
 import { testApp } from "./helpers/app.ts";
 import { fakeChain, testWallet } from "./helpers/chain.ts";
@@ -245,3 +254,90 @@ async function outage() {
     await wallet.signTx(built.unsignedCbor),
   ).catch((e) => e);
 }
+
+describe("submit failures", () => {
+  const submitWith = async (error: unknown) => {
+    const chain = fakeChain();
+    const wallet = await testWallet();
+    const built = await build(
+      chain,
+      [output({ address: wallet.changeAddress, value: { lovelace: 3_000_000n } })],
+      wallet.context,
+    );
+    chain.failSubmit.next = true;
+    chain.failSubmit.error = error;
+    return addWitnessesAndMaybeSubmit(
+      chain,
+      built.record,
+      await wallet.signTx(built.unsignedCbor),
+    ).then(
+      () => {
+        throw new Error("the submit was expected to fail");
+      },
+      (e: ChainError) => e,
+    );
+  };
+
+  it("does not report a ledger refusal as an outage", async () => {
+    const error = await submitWith({
+      status: 400,
+      message: 'StakePoolNotRegisteredOnKeyHash / "ValueNotConservedUTxO"',
+    });
+    expect(error).toBeInstanceOf(ChainError);
+    expect(error.retryable).toBe(false);
+    expect(error.statusCode).toBeLessThan(500);
+    expect(error.code).toBe("TX_REJECTED");
+  });
+
+  it("keeps the retry for an unreachable node and for rate limits", async () => {
+    expect(await submitWith({ status: 429 })).toMatchObject({
+      code: "CHAIN_UNAVAILABLE",
+      retryable: true,
+    });
+  });
+
+  it("does not ask for a retry when the provider key is refused", async () => {
+    expect(await submitWith({ status: 403 })).toMatchObject({
+      code: "CHAIN_UNAVAILABLE",
+      retryable: false,
+    });
+  });
+});
+
+describe("confirm and boot", () => {
+  it("tells a transaction the indexer does not know from an outage", () => {
+    expect(isNotFound(JSON.stringify({ data: { message: "x" }, status: 404 }))).toBe(true);
+    expect(isNotFound("{}")).toBe(true);
+    expect(isNotFound(JSON.stringify({ code: "ECONNREFUSED", message: "connect" }))).toBe(false);
+    expect(isNotFound(JSON.stringify({ status: 503 }))).toBe(false);
+  });
+
+  it("still boots when the chain cannot be reached at start-up", async () => {
+    const logged: unknown[] = [];
+    const chain = await createChainIfConfigured(env({ INDEXER_URL: "http://127.0.0.1:1/api/v1" }), {
+      error: (obj) => logged.push(obj),
+    });
+    expect(chain).toBeNull();
+    expect(logged).toHaveLength(1);
+  });
+
+  it("loads the root .env first and backend/.env after it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "khoom-env-"));
+    writeFileSync(
+      join(dir, "root.env"),
+      "CARDANO_NETWORK=preprod\nINDEXER_URL=http://root\nDEMETER_API_KEY=\n",
+    );
+    writeFileSync(join(dir, "backend.env"), "DEMETER_API_KEY=mine\n");
+    const out = execFileSync(
+      process.execPath,
+      [
+        `--env-file-if-exists=${join(dir, "root.env")}`,
+        `--env-file-if-exists=${join(dir, "backend.env")}`,
+        "-e",
+        "console.log([process.env.CARDANO_NETWORK, process.env.INDEXER_URL, process.env.DEMETER_API_KEY].join())",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(out.trim()).toBe("preprod,http://root,mine");
+  });
+});

@@ -6,7 +6,7 @@ import type { ProviderConfig } from "@khoom/off-chain/node";
 import {
   type ChainProvider,
   createProvider,
-  type GiftCardEnv,
+  providerConfig,
   resolveNetwork,
 } from "@khoom/off-chain/node";
 import { type NetworkInput, TxBuilder } from "@meshsdk/core";
@@ -30,8 +30,9 @@ export type Chain = {
   builder: TxBuilder;
   /**
    * Whether the transaction is on chain yet (its outputs are served), without waiting. A poll
-   * endpoint calls it again until it says true. A provider error counts as "not yet": the
-   * indexer answers 404 for a transaction it has not seen, and the next poll tells. With an
+   * endpoint calls it again until it says true. "Not found" counts as "not yet": the
+   * indexer answers 404 for a transaction it has not seen. Any other provider failure throws
+   * CHAIN_UNAVAILABLE (retryable): an outage is not a transaction that never lands. With an
    * `address`, also requires that address's index to list the transaction's outputs.
    */
   confirm(txHash: string, address?: string): Promise<boolean>;
@@ -39,24 +40,28 @@ export type Chain = {
   utxosAt(address: string): Promise<Awaited<ReturnType<ChainProvider["fetchAddressUTxOs"]>>>;
 };
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname. The same URL
-// as `demeterUrl` in off-chain/src/node.ts, which does not export it.
-const demeterUrl = (network: string, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
-
 /**
  * The provider config the environment describes, or null when it describes none. Same rule as
  * the root `.env`: `INDEXER_URL` (a local devnet) wins; blank means Demeter, which needs a key.
  */
 export function providerConfigOf(env: ChainEnv): ProviderConfig | null {
-  const indexer = env.INDEXER_URL.trim();
-  if (indexer) {
-    const admin = env.YACI_ADMIN_URL.trim();
-    return { kind: "yaci", url: indexer, adminUrl: admin || undefined };
-  }
-  const key = env.DEMETER_API_KEY.trim();
-  if (!key) return null;
-  return { kind: "blockfrost", url: demeterUrl(env.CARDANO_NETWORK, key) };
+  return providerConfig({
+    network: env.CARDANO_NETWORK,
+    indexerUrl: env.INDEXER_URL,
+    yaciAdminUrl: env.YACI_ADMIN_URL,
+    demeterApiKey: env.DEMETER_API_KEY,
+  });
+}
+
+/**
+ * Whether a provider error means "the indexer does not know this transaction (yet)". Mesh's
+ * providers throw JSON text, not Error objects: `{"status":404,...}` from Blockfrost, a bare
+ * `{}` from a stringified exception on an unknown hash (Yaci). A refused connection carries a
+ * `code`, a 5xx or 429 its status: those are outages.
+ */
+export function isNotFound(error: unknown): boolean {
+  const text = typeof error === "string" ? error : JSON.stringify(error ?? null);
+  return /"status":\s*404|not found/i.test(text) || text === "{}";
 }
 
 /** Creates the chain. Throws CHAIN_NOT_CONFIGURED when there is no provider key or indexer. */
@@ -72,12 +77,7 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
   const networkId = env.CARDANO_NETWORK === "mainnet" ? 1 : 0;
   const provider = createProvider(config);
   const network = await resolveNetwork(
-    {
-      network: env.CARDANO_NETWORK,
-      networkId,
-      provider: config,
-      mnemonic: [],
-    } satisfies GiftCardEnv,
+    { network: env.CARDANO_NETWORK, provider: config },
     provider,
   );
   return {
@@ -90,8 +90,13 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
         if ((await provider.fetchUTxOs(txHash)).length === 0) return false;
         if (address === undefined) return true;
         return (await provider.fetchAddressUTxOs(address)).some((u) => u.input.txHash === txHash);
-      } catch {
-        return false;
+      } catch (error) {
+        if (isNotFound(error)) return false;
+        throw new ChainError(
+          "CHAIN_UNAVAILABLE",
+          "The chain could not be reached. Try again in a moment.",
+          { statusCode: 503, retryable: true, cause: error },
+        );
       }
     },
     utxosAt: (address) => provider.fetchAddressUTxOs(address),
@@ -99,6 +104,16 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
 }
 
 /** The chain when the environment configures one, else null: the app still boots without it. */
-export async function createChainIfConfigured(env: ChainEnv): Promise<Chain | null> {
-  return providerConfigOf(env) ? createChain(env) : null;
+export async function createChainIfConfigured(
+  env: ChainEnv,
+  log: { error: (obj: unknown, msg: string) => void } = console as never,
+): Promise<Chain | null> {
+  if (!providerConfigOf(env)) return null;
+  try {
+    return await createChain(env);
+  } catch (error) {
+    // A devnet that is down must not keep the API from booting: sign-in and reads still work.
+    log.error({ err: error }, "chain unavailable at start-up; chain routes will answer 503");
+    return null;
+  }
 }

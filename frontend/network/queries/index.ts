@@ -1,5 +1,6 @@
 import { accountQueries } from "./accounts";
 import { authQueries } from "./auth";
+import { claimQueries } from "./claims";
 import { healthQueries } from "./health";
 import { invitationQueries } from "./invitations";
 import { organizationQueries } from "./organizations";
@@ -9,6 +10,7 @@ import { transactionQueries } from "./transactions";
 export const queries = {
   accounts: accountQueries,
   auth: authQueries,
+  claims: claimQueries,
   health: healthQueries,
   invitations: invitationQueries,
   organizations: organizationQueries,

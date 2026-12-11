@@ -89,6 +89,18 @@ export function isNotFound(error: unknown): boolean {
   return /"status":\s*404|not found/i.test(text) || text === "{}";
 }
 
+/**
+ * Whether an indexer's account record says the stake credential is registered, or null when it
+ * does not say. Blockfrost (Demeter) answers `registered`; its `active` means delegated to a
+ * pool, so a registered credential that delegates nowhere is `active: false`: only `active: true`
+ * proves a registration. An address never registered is a 404, handled by the caller.
+ */
+export function registrationOf(info: unknown): boolean | null {
+  const record = (info ?? {}) as { registered?: unknown; active?: unknown };
+  if (typeof record.registered === "boolean") return record.registered;
+  return record.active === true ? true : null;
+}
+
 /** Creates the chain. Throws CHAIN_NOT_CONFIGURED when there is no provider key or indexer. */
 export async function createChain(env: ChainEnv): Promise<Chain> {
   const config = providerConfigOf(env);
@@ -156,12 +168,7 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
     },
     async stakeRegistered(rewardAddress) {
       try {
-        // Blockfrost (Demeter): `active` is true while the credential is registered, and an
-        // address never registered is a 404.
-        const info = (await provider.get(`accounts/${rewardAddress}`)) as {
-          active?: unknown;
-        } | null;
-        return typeof info?.active === "boolean" ? info.active : null;
+        return registrationOf(await provider.get(`accounts/${rewardAddress}`));
       } catch (error) {
         if (isNotFound(error)) return false;
         throw unavailable(error);

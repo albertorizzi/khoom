@@ -3,6 +3,7 @@ import type {
   AccountPreview,
   CreateAccount,
   CreatedAccount,
+  PreviewAccount,
   TreasuryAccount,
   UpdateAccount,
 } from "@khoom/model";
@@ -21,7 +22,7 @@ export const accountsApi = {
     http.get<TreasuryAccount[]>(`${ORGS}/${organizationId}/accounts`, { signal }),
 
   /** The signers as they would be ordered on chain, and what the wallet must hold. Stores nothing. */
-  preview: (organizationId: string, body: Omit<CreateAccount, "name" | "wallet">) =>
+  preview: (organizationId: string, body: PreviewAccount) =>
     http.post<AccountPreview>(`${ORGS}/${organizationId}/accounts/preview`, body),
 
   create: (organizationId: string, body: CreateAccount) =>

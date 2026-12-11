@@ -94,9 +94,17 @@ async function open(entry: WalletEntry): Promise<ConnectedWallet> {
       try {
         const api = wallet.walletInstance;
         // Some wallets only expose collateral under `experimental`.
-        const found = await api.getCollateral?.().catch(() => undefined);
+        let refusal: unknown;
+        const found = await api.getCollateral?.().catch((e: unknown) => {
+          refusal = e;
+          return undefined;
+        });
         if (found?.length) return found;
-        return (await api.experimental?.getCollateral?.()) ?? [];
+        const fallback = await api.experimental?.getCollateral?.().catch(() => undefined);
+        if (fallback?.length) return fallback;
+        // Nothing from either: a real refusal must not look like "no collateral set".
+        if (refusal) throw refusal;
+        return [];
       } catch (e) {
         throw toWalletError(e, "getCollateral", "the wallet could not read its collateral");
       }

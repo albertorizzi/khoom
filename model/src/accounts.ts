@@ -1,7 +1,7 @@
 // A treasury: one `smart_account` of an organization. An organization can have several,
 // each with its own name, signers and threshold.
 //   GET   /api/organizations/:id/accounts          → TreasuryAccount[]            (members)
-//   POST  /api/organizations/:id/accounts/preview  CreateAccount → AccountPreview (admins)
+//   POST  /api/organizations/:id/accounts/preview  PreviewAccount → AccountPreview (admins)
 //   POST  /api/organizations/:id/accounts          CreateAccount → CreatedAccount (admins)
 //   GET   /api/accounts/:accountId                 → TreasuryAccount              (members)
 //   GET   /api/accounts/:accountId/balance         → AccountBalance               (members)
@@ -95,14 +95,24 @@ export const AccountPreview = Type.Object({
 });
 export type AccountPreview = Static<typeof AccountPreview>;
 
-export const CreateAccount = Type.Object({
-  name: Type.String({ minLength: 1, maxLength: 80 }),
+/** The part of a creation that decides the signers and the cost. Preview takes this, no wallet. */
+export const PreviewAccount = Type.Object({
   signerMemberIds: Type.Array(Uuid, { minItems: 1 }),
   threshold: Type.Integer({ minimum: 1 }),
   stake: AccountStake,
-  /** The creator's wallet, as the dApp sends it with every build request. */
-  wallet: WalletContext,
 });
+export type PreviewAccount = Static<typeof PreviewAccount>;
+
+export const CreateAccount = Type.Evaluate(
+  Type.Intersect([
+    PreviewAccount,
+    Type.Object({
+      name: Type.String({ minLength: 1, maxLength: 80 }),
+      /** The creator's wallet, as the dApp sends it with every build request. */
+      wallet: WalletContext,
+    }),
+  ]),
+);
 export type CreateAccount = Static<typeof CreateAccount>;
 
 /** The new treasury and the unsigned transaction that creates it. */

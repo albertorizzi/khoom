@@ -3,7 +3,7 @@
 // Treasuries (`smart_account`s). Thin hooks over `network/queries/accounts.ts`; a mutation
 // invalidates roots, never single keys.
 
-import type { CreateAccount, UpdateAccount } from "@khoom/model";
+import type { CreateAccount, PreviewAccount, UpdateAccount } from "@khoom/model";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { client } from "@/network/client";
 import { queries } from "@/network/queries";
@@ -24,8 +24,7 @@ export const useAccountBalance = (accountId: string | undefined) =>
 /** Previews a creation: the signers in on-chain order and the cost. Nothing is stored. */
 export const useAccountPreview = (organizationId: string) =>
   useMutation({
-    mutationFn: (body: Parameters<typeof client.accounts.preview>[1]) =>
-      client.accounts.preview(organizationId, body),
+    mutationFn: (body: PreviewAccount) => client.accounts.preview(organizationId, body),
   });
 
 /**

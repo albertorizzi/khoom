@@ -7,6 +7,7 @@ import {
   Hash28,
   Lovelace,
   OrganizationSummary,
+  PreviewAccount,
   TransactionKind,
   TransactionStatus,
   UnsignedTransaction,
@@ -62,6 +63,10 @@ describe("model", () => {
     expect(Value.Check(CreateAccount, request)).toBe(true);
     expect(Value.Check(CreateAccount, { ...request, stake: "other" })).toBe(false);
     expect(Value.Check(CreateAccount, { ...request, signerMemberIds: [] })).toBe(false);
+    const { signerMemberIds, threshold, stake } = request;
+    const previewBody = { signerMemberIds, threshold, stake };
+    expect(Value.Check(PreviewAccount, previewBody)).toBe(true);
+    expect(Value.Check(PreviewAccount, { ...previewBody, threshold: 0 })).toBe(false);
     const preview = {
       signers: [
         { memberId: ID, displayName: "Ada", chain: "cardano", key: "ab".repeat(28), index: 0 },

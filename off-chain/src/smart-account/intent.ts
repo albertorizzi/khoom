@@ -212,12 +212,22 @@ const concat = (...parts: Uint8Array[]) => {
   return out;
 };
 
-/** BIP-137 hash of a short text message (< 253 bytes). */
+/** Bitcoin CompactSize for a byte length (a JS byte array is at most 2^32 - 1). */
+function messageLength(length: number): Uint8Array {
+  if (length < 253) return Uint8Array.of(length);
+  const out = new Uint8Array(length <= 0xffff ? 3 : 5);
+  out[0] = out.length === 3 ? 253 : 254;
+  const view = new DataView(out.buffer);
+  if (out.length === 3) view.setUint16(1, length, true);
+  else view.setUint32(1, length, true);
+  return out;
+}
+
+/** BIP-137 message hash, including longer sign-in and invitation texts. */
 export function bitcoinMessageHash(text: string): Uint8Array {
   const msg = utf8(text);
-  if (msg.length >= 253) throw new Error("message too long for a 1-byte length");
   const prefix = utf8("Bitcoin Signed Message:\n");
-  return sha256(sha256(concat(Uint8Array.of(prefix.length), prefix, Uint8Array.of(msg.length), msg)));
+  return sha256(sha256(concat(messageLength(prefix.length), prefix, messageLength(msg.length), msg)));
 }
 
 /** EIP-191 `personal_sign` hash. */

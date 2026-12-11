@@ -19,7 +19,7 @@ CREATE TABLE members (
   is_admin       BOOLEAN NOT NULL DEFAULT false,
   is_signer      BOOLEAN NOT NULL DEFAULT false,
   is_employee    BOOLEAN NOT NULL DEFAULT false,
-  -- signers: cardano | ethereum (| bitcoin, P1); the key is the payment key hash
+  -- signers: cardano | ethereum | bitcoin; the key is the payment key hash
   -- (cardano, 28 bytes) or the compressed public key (33 bytes), hex, proved by
   -- the signature that accepted the invitation
   signer_type    chain,

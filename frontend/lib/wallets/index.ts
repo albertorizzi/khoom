@@ -17,6 +17,7 @@ export {
   type ConnectedWallet,
   SIGN_IN_CHAINS,
   type SignedProof,
+  sameWalletAddress,
   WALLET_ERROR_MESSAGE,
   type WalletAdapter,
   type WalletBalance,

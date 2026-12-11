@@ -23,6 +23,7 @@ import type { Chain } from "@khoom/model";
 import { useCallback } from "react";
 import {
   type SignedProof,
+  sameWalletAddress,
   useConnectedWallet,
   useWalletLoading,
   type Chain as WalletChain,
@@ -41,8 +42,6 @@ export type SigningWalletState =
   | "wrong-account"
   /** Ready to sign. */
   | "ready";
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function useSigningWallet({
   chain,
@@ -71,7 +70,8 @@ export function useSigningWallet({
       : "not-connected"
     : wallet.entry.chain !== walletChain
       ? "wrong-chain"
-      : accept.length > 0 && !accept.some((one) => same(one, wallet.address))
+      : accept.length > 0 &&
+          !accept.some((one) => sameWalletAddress(walletChain, one, wallet.address))
         ? "wrong-account"
         : "ready";
 
@@ -83,7 +83,10 @@ export function useSigningWallet({
       if (!current || current.entry.chain !== walletChain) {
         throw new WalletError("unsupported", "Connect the wallet that has to sign.");
       }
-      if (accept.length > 0 && !accept.some((one) => same(one, current.address))) {
+      if (
+        accept.length > 0 &&
+        !accept.some((one) => sameWalletAddress(walletChain, one, current.address))
+      ) {
         throw new WalletError(
           "no-address",
           "That wallet is on another account than the one this needs.",

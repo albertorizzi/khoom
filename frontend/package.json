@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "biome check . && npm run lint:next",
     "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
     "lint:next": "eslint",
     "ui:add": "shadcn add"
   },
@@ -39,6 +40,7 @@
     "eslint-config-next": "16.5.1",
     "shadcn": "^4.24.1",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^2.1.9"
   }
 }

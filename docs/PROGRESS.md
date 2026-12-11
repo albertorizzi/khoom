@@ -112,8 +112,9 @@ Nothing else can be scoped to a user until this exists.
 >
 > M2.1–M2.5 and M2.9 shipped the API: an invitation is for a wallet, and whoever accepts it must
 > be signed in with that wallet (or have linked it); signers also sign the invitation's text.
-> Employees are invited by a Cardano address, which is where payroll pays them; Bitcoin signers
-> wait for Bitcoin sign-in (P1). Salaries are visible to admins and to the employee only.
+> Employees are invited by a Cardano address, which is where payroll pays them. Bitcoin sign-in,
+> linking and invitations now use Unisat / Xverse ECDSA payment addresses; Taproot stays P1.
+> Salaries are visible to admins and to the employee only.
 
 ---
 

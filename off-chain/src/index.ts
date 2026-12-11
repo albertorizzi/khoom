@@ -15,6 +15,7 @@ export * from "./plutus/ledger.js";
 export * from "./contracts.js";
 export * from "./treasury/native-script.js";
 export * from "./auth/proof.js";
+export { bitcoinAddressInfo } from "./auth/bitcoin.js";
 export * from "./smart-account/intent.js";
 export * from "./smart-account/wallets.js";
 export * from "./payroll/payroll.js";

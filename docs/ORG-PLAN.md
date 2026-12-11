@@ -274,11 +274,11 @@ M4.12 slots into it without a rewrite. Reserving the slot costs nothing today.
 **The invite form**, from `CreateInvitation` and the backend's own refusals, so the form never asks
 for something the API will reject:
 
-- Chain: **Cardano or Ethereum only**. Bitcoin is offered as disabled with its reason — the key is a
-  valid signer on chain, but no Bitcoin wallet can sign in yet (P1). `SIGN_IN_CHAINS` in
-  `lib/wallets/types.ts` is already exactly this list; read it, do not restate it.
-- Roles: at least one (`NO_ROLE`). **Ethereum ⇒ signer only** (`EMPLOYEE_NEEDS_CARDANO`: payroll
-  pays on Cardano), so ticking Employee on an Ethereum invitation disables itself with that
+- Chain: **Cardano, Ethereum or Bitcoin**. Bitcoin uses a supported Legacy or SegWit payment
+  address, proved through Unisat or Xverse. `SIGN_IN_CHAINS` in `lib/wallets/types.ts` lists
+  the chains that can sign in.
+- Roles: at least one (`NO_ROLE`). **Ethereum / Bitcoin ⇒ signer only** (`EMPLOYEE_NEEDS_CARDANO`: payroll
+  pays on Cardano), so ticking Employee on an Ethereum or Bitcoin invitation disables itself with that
   sentence.
 - Salary: shown only for an employee, required then and refused otherwise (`SALARY_REQUIRED`,
   `SALARY_NOT_EMPLOYEE`, `SALARY_ZERO`). Entered as a decimal, sent as a `Quantity` string in the
@@ -335,5 +335,5 @@ screen that makes sense; and the members page shows accepted and pending side by
 - Renaming an organization, removing a member, editing a salary: no API, and no demo needs them.
 - Notifications when an invitation or a signature is waiting: PRD P1.7. The inbox count in the
   switcher is the whole of it for now.
-- Bitcoin signers: P1, gated by sign-in, and already expressed by `SIGN_IN_CHAINS`.
+- Taproot / BIP-322, Leather and Bitcoin hardware wallets: P1; ECDSA sign-in and invitations are included.
 - The public drop page (P1.2) and payslip PDFs (P1.3): they hang off M5/M6, not off membership.

@@ -51,6 +51,9 @@ typecheck-frontend: _install
     @echo '{{BOLD + CYAN}}▶ frontend · type-checking{{NORMAL}}'
     @npm run --silent typecheck -w frontend
 
+test-frontend: typecheck-frontend
+    @npm run --silent test -w frontend
+
 # Run the dApp against preprod with one command: the API on :4000, on its
 # embedded database (PGlite, no Docker), and the web app on :3000. Its only
 # input is a Demeter preprod key (https://demeter.run), either in backend/.env,
@@ -96,7 +99,7 @@ build: build-on-chain build-off-chain
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-model test-backend typecheck-frontend test-integration
+test: build-on-chain test-on-chain test-off-chain test-model test-backend test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:

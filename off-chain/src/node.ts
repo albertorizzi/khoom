@@ -179,16 +179,14 @@ export const TOPUP_TIMEOUT_MS = 60_000;
 export class DevnetProvider extends YaciProvider {
   private readonly baseUrl: string;
   private readonly adminBaseUrl: string | undefined;
+  private readonly topupTimeoutMs: number;
 
-  constructor(
-    url: string,
-    adminUrl?: string,
-    private readonly topupTimeoutMs = TOPUP_TIMEOUT_MS,
-  ) {
-    if (adminUrl) super(url, adminUrl);
-    else super(url);
+  // No parameter properties here: tsc assigns them before a `super` call, which throws.
+  constructor(url: string, adminUrl?: string, topupTimeoutMs = TOPUP_TIMEOUT_MS) {
+    super(url, adminUrl);
     this.baseUrl = url.endsWith("/") ? url : `${url}/`;
     this.adminBaseUrl = adminUrl && (adminUrl.endsWith("/") ? adminUrl : `${adminUrl}/`);
+    this.topupTimeoutMs = topupTimeoutMs;
   }
 
   // Mesh's own top-up has no timeout: a request the faucet never answers would hang its

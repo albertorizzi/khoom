@@ -8,12 +8,8 @@
 #
 # On every push to main it also publishes the images to GitHub Container
 # Registry (ghcr.io/<owner>/khoom-backend and khoom-frontend, tagged `main` and
-# with the commit SHA) and asks Coolify to redeploy. The server pulls the
-# images and builds nothing.
-#
-# The deploy step needs two repository secrets, and is skipped without them:
-#   COOLIFY_DEPLOY_URL  https://<coolify>/api/v1/deploy?uuid=<backend>,<frontend>
-#   COOLIFY_TOKEN       a Coolify API token with the deploy ability
+# with the commit SHA). The server pulls them when a deploy is started on
+# Coolify, and builds nothing.
 name: Docker
 
 on:
@@ -116,20 +112,3 @@ jobs:
             docker tag "khoom-$NAME:ci" "$REF:$tag"
             docker push "$REF:$tag"
           done
-
-  deploy:
-    needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Redeploy on Coolify
-        env:
-          COOLIFY_DEPLOY_URL: ${{ secrets.COOLIFY_DEPLOY_URL }}
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        run: |
-          if [ -z "$COOLIFY_DEPLOY_URL" ] || [ -z "$COOLIFY_TOKEN" ]; then
-            echo "::notice::COOLIFY_DEPLOY_URL or COOLIFY_TOKEN not set: images published, no redeploy."
-            exit 0
-          fi
-          curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_DEPLOY_URL"

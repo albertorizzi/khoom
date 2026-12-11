@@ -503,7 +503,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 |---|---|---|---|---|---|
 | P0 | Devnet probe: a 12-output funding through `smartAccountExecute` fits size and ex-units; Mesh and token payout min-ADA in a claim; finding the spender of a UTxO on Yaci and Demeter; output indices of the payroll ids | — | OFF/BE | — | **Done**, §8.0 |
 | P1 | Spec update, migration with triggers, model `payroll.ts`, intents | — | BE/MODEL | M0.11, M5.2 | **Done**, §8.0 |
-| P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | Payment tests untouched and green; §4 tests |
+| P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | **Done**, §8.0.2 |
 | P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | A confirmed run creates one `payrolls` row per month whose roots match the chain |
 | P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | Exactly the amount, once; second concurrent claim refused with `retryAfter`; abandoned claim freed after the window |
 | P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | Unclaimed value back at the treasury; claims refused while pending |
@@ -554,9 +554,25 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
   `PayrollFee` also carries `usdPerMonth` and the token fee's `accompanyingLovelace`;
   `UpdateMember` refuses any field but `salary`. The payroll summaries left `OtherSummary`.
 - `PreviewTransaction` and `CreateTransaction` accept `payroll_funding` and `reclaim`; until P3
-  and P6 the backend answers them `501 NOT_IMPLEMENTED`.
+  and P5 the backend answers them `501 NOT_IMPLEMENTED`.
 - Intents: `PayrollFundingIntent`, `ReclaimIntent` (as `PayrollProposalIntent`, joining
   `ProposalIntent` and `PROPOSAL_KINDS` when they can be built) and `ClaimIntent`.
+
+### 8.0.2 P2 notes
+
+- `prepareOutputs` (in `payment.ts`) selects for any list of approved outputs; `preparePayment`
+  is built on it and its 16 tests pass unchanged. Inputs are ordered by the requested tokens, then
+  lovelace, then out ref.
+- `preparePayrollFunding` (`off-chain/src/payroll/funding.ts`) is async (the tries) and also
+  refuses an ADA salary below the min-ADA of its tagged payout output (`AMOUNT_TOO_SMALL`, with
+  the members), since such a leaf could never be claimed. A script payout address is
+  `INVALID_PAYOUT_ADDRESS`. Paydays follow `monthlySchedule` (same day, or the month's last day).
+- `serialisePayrollEvent` / `parsePayrollEvent` next to `PayrollStore`; `parseOutRef` reads
+  `txHash#index`.
+- `payrollClaim` takes `validUntilSlot` and emits one validity part with both bounds.
+  `checkClaimBody` also refuses any other output at the payroll address, and checks the window
+  slot for slot. `checkFinalBody` takes `extraScriptInputs`.
+- `decodePayrollSpend` (§4.6) is left to the follower's work (P6).
 
 ### 8.1 Verification that matters
 

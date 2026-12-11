@@ -548,7 +548,7 @@ async function prepare(db: Db, chain: Chain, ctx: ProposalContext, body: Preview
       return prepareSettingsChange(db, chain, ctx, body.request, body.approverMemberIds);
     case "payroll_funding":
     case "reclaim":
-      // The model has them; their preparation lands with the payroll work (PAYROLL-PLAN P3, P6).
+      // The model has them; their preparation lands with the payroll work (PAYROLL-PLAN P3, P5).
       throw apiError(501, "NOT_IMPLEMENTED", "Payroll proposals are not available yet.");
   }
 }

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createProvider, DevnetProvider } from "@khoom/off-chain/node";
 import { output, TxBuilder, TxError } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -51,6 +52,16 @@ describe("provider config from the environment", () => {
       url: "http://localhost:8080/api/v1",
       adminUrl: "http://localhost:10000",
     });
+  });
+
+  it("can build the devnet provider from the off-chain package as built", () => {
+    // @khoom/off-chain/node is its dist/, compiled by tsc: what the devnet walk-through runs.
+    const provider = createProvider({
+      kind: "yaci",
+      url: "http://127.0.0.1:8080/api/v1/",
+      adminUrl: "http://127.0.0.1:10000",
+    });
+    expect(provider).toBeInstanceOf(DevnetProvider);
   });
 
   it("creates one chain over Demeter without any request", async () => {

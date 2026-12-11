@@ -502,7 +502,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | # | Deliverable | Depends on | Lane | Maps to | Acceptance |
 |---|---|---|---|---|---|
 | P0 | Devnet probe: a 12-output funding through `smartAccountExecute` fits size and ex-units; Mesh and token payout min-ADA in a claim; finding the spender of a UTxO on Yaci and Demeter; output indices of the payroll ids | — | OFF/BE | — | **Done**, §8.0 |
-| P1 | Spec update, migration with triggers, model `payroll.ts`, intents | — | BE/MODEL | M0.11, M5.2 | Triggers refuse `UPDATE`/`DELETE` on PGlite; existing rows and responses unchanged |
+| P1 | Spec update, migration with triggers, model `payroll.ts`, intents | — | BE/MODEL | M0.11, M5.2 | **Done**, §8.0 |
 | P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | Payment tests untouched and green; §4 tests |
 | P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | A confirmed run creates one `payrolls` row per month whose roots match the chain |
 | P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | Exactly the amount, once; second concurrent claim refused with `retryAfter`; abandoned claim freed after the window |
@@ -543,6 +543,20 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
   1.4 ADA that travels with the payout, and collateral.
 - **Spender lookup**: by address transactions and their inputs, on both providers (§6.5);
   outputs, not CBOR, to decode (§4.6).
+
+### 8.0.1 P1 notes
+
+- Migration `0007_payroll`: the four tables as in the `.sql` spec, `owner_account` a `uuid`, and
+  `forbid_change()` with the three triggers appended by hand. No foreign key of the history
+  cascades (a cascade would hit the triggers). `backend/test/payroll-schema.test.ts` checks that
+  `UPDATE` and `DELETE` raise on all three, and that `payrolls` itself stays updatable.
+- Model: `PayrollPeriod` counts leaves in `leafCount` (the detail lists them in `leaves`);
+  `PayrollFee` also carries `usdPerMonth` and the token fee's `accompanyingLovelace`;
+  `UpdateMember` refuses any field but `salary`. The payroll summaries left `OtherSummary`.
+- `PreviewTransaction` and `CreateTransaction` accept `payroll_funding` and `reclaim`; until P3
+  and P6 the backend answers them `501 NOT_IMPLEMENTED`.
+- Intents: `PayrollFundingIntent`, `ReclaimIntent` (as `PayrollProposalIntent`, joining
+  `ProposalIntent` and `PROPOSAL_KINDS` when they can be built) and `ClaimIntent`.
 
 ### 8.1 Verification that matters
 

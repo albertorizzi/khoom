@@ -47,13 +47,13 @@ On Windows the Yaci DevKit npm build does not run natively. Run it in WSL
 
 ## 2. What to store
 
-Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), to be ported to the Drizzle schema in `backend/src/db/schema.ts`. The backend adds a log of every transaction it builds and submits (`transactions`, `transaction_signatures`, `reserved_utxos`) and the sign-in and organization tables: see [PRD §10.1](../docs/PRD.md#101-data-model).
+Reference schema: [`payroll-backend.sql`](payroll-backend.sql) (PostgreSQL), ported to the Drizzle schema in `backend/src/db/schema.ts` (the payroll tables and their append-only triggers since migration `0007_payroll`). The backend adds a log of every transaction it builds and submits (`transactions`, `transaction_signatures`, `reserved_utxos`) and the sign-in and organization tables: see [PRD §10.1](../docs/PRD.md#101-data-model).
 
 | Table | Content | Mutable |
 | --- | --- | --- |
 | `members` | team registry, per organization: name, roles (admin, signer, employee), signer type and key, payout address and salary | yes (off chain only) |
 | `accounts` | smart accounts (and native-script treasuries): kind, parameters (seed), script hash, address, current settings | settings only: a settings change keeps the account and its address |
-| `payrolls` | one row per payroll period: id, terms, owner, creator stake, status | status only |
+| `payrolls` | one row per payroll period: id, terms, owner, creator stake, status | status, live UTxO and current root only, derived from the events |
 | `payroll_leaves` | the leaves at creation: beneficiary (CBOR hex + bech32), amount | **no** |
 | `payroll_events` | append-only log: created, claimed (with removed leaves), reclaimed | **append-only** |
 | `payroll_removed_leaves` | every leaf removed, with the claim transaction and the root after it | **append-only** |
@@ -91,6 +91,19 @@ the same database transaction that records it, and rebuild with
 Khoom runs no relayer (decided 10 Dec): each beneficiary claims from their
 own wallet and pays the fee. The backend builds the transaction and submits
 it, as for every transaction.
+
+A claim is a `transactions` row of kind `claim`, with no account
+(`transactions_account_check` allows it) and the claimant as proposer. Its
+intent (`ClaimIntent` in `backend/src/transactions/intents.ts`) records the
+payroll, the leaf, the live UTxO it spends, the root after and the index of
+the continuing output. Building it reserves the live payroll UTxO in
+`reserved_utxos`, like a proposal's inputs, so two claims of the same period
+never race for it: a second claimant gets `CLAIM_IN_FLIGHT` with a
+`retryAfter`. The body's upper validity bound is at most 10 minutes ahead
+(capped by the network's horizon), so an abandoned claim stops holding the
+UTxO once it expires; the claimant can also discard it. The row then follows
+the usual statuses: `awaiting_signatures` → `submitted` → `confirmed`, or
+`failed` / `expired`, which free the reservation.
 
 1. Pick the beneficiary's leaf (the contract also accepts batches of several
    leaves, which Khoom does not use).

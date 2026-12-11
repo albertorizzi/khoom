@@ -1,8 +1,11 @@
 // Postgres schema. The API shapes live in @khoom/model; this is storage only.
 import { sql } from "drizzle-orm";
 import {
+  bigint,
+  bigserial,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -381,4 +384,113 @@ export const reservedUtxos = pgTable(
       .references(() => transactions.id, { onDelete: "cascade" }),
   },
   (t) => [index("reserved_utxos_transaction_idx").on(t.transactionId)],
+);
+
+/*
+ * Payroll (`spec/payroll-backend.sql`). One row per payroll UTxO chain: a funding run creates
+ * one per month. `payroll_leaves`, `payroll_events` and `payroll_removed_leaves` are the history
+ * the tries are rebuilt from: triggers in the migration refuse any UPDATE or DELETE on them, so
+ * their foreign keys never cascade.
+ */
+
+export const payrolls = pgTable(
+  "payrolls",
+  {
+    /** `<txHash>#<index>` of the UTxO the funding created. */
+    id: text("id").primaryKey(),
+    /** The treasury that funded it and may reclaim it; its organization owns the payroll. */
+    ownerAccount: uuid("owner_account").references(() => accounts.id),
+    ownerAddress: text("owner_address").notNull(),
+    /** Payroll script + the treasury's script as stake credential, bech32. */
+    address: text("address").notNull(),
+    /** Both empty for ADA. */
+    policyId: text("policy_id").notNull(),
+    assetName: text("asset_name").notNull(),
+    /** POSIX ms. */
+    claimAfter: bigint("claim_after", { mode: "bigint" }).notNull(),
+    initialRoot: text("initial_root").notNull(),
+    /** Assets locked at creation, payouts plus the deposit. */
+    lockedValue: jsonb("locked_value").notNull(),
+    label: text("label"),
+    shard: integer("shard"),
+    /** Derived from the events, kept for queries. */
+    status: text("status").notNull(),
+    /** `<txHash>#<index>`, null once emptied or reclaimed. */
+    liveUtxo: text("live_utxo"),
+    currentRoot: text("current_root").notNull(),
+  },
+  (t) => [
+    check("payrolls_status_check", sql`${t.status} IN ('open', 'emptied', 'reclaimed')`),
+    index("payrolls_by_live_utxo").on(t.liveUtxo),
+  ],
+);
+
+/** APPEND-ONLY. The leaves at creation. */
+export const payrollLeaves = pgTable(
+  "payroll_leaves",
+  {
+    payrollId: text("payroll_id")
+      .notNull()
+      .references(() => payrolls.id),
+    /** cbor(Address) hex: the trie key. */
+    beneficiary: text("beneficiary").notNull(),
+    beneficiaryBech32: text("beneficiary_bech32").notNull(),
+    amount: numeric("amount", { precision: 30, scale: 0 }).notNull(),
+    memberId: uuid("member_id").references(() => members.id),
+  },
+  (t) => [
+    primaryKey({ columns: [t.payrollId, t.beneficiary] }),
+    check("payroll_leaves_amount_check", sql`${t.amount} > 0`),
+    index("payroll_leaves_by_member").on(t.memberId),
+  ],
+);
+
+/** APPEND-ONLY. Every event, in order; `body` is what `PayrollStore.fromEvents` replays. */
+export const payrollEvents = pgTable(
+  "payroll_events",
+  {
+    seq: bigserial("seq", { mode: "number" }).primaryKey(),
+    payrollId: text("payroll_id")
+      .notNull()
+      .references(() => payrolls.id),
+    kind: text("kind").notNull(),
+    txHash: text("tx_hash").notNull(),
+    /** Null for `created`. */
+    spentUtxo: text("spent_utxo"),
+    /** The continuing UTxO, null once closed. */
+    nextUtxo: text("next_utxo"),
+    rootAfter: text("root_after"),
+    blockSlot: bigint("block_slot", { mode: "number" }),
+    blockHash: text("block_hash"),
+    body: jsonb("body").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("payroll_events_kind_check", sql`${t.kind} IN ('created', 'claimed', 'reclaimed')`),
+    unique("payroll_events_tx_payroll").on(t.txHash, t.payrollId),
+    index("payroll_events_by_payroll").on(t.payrollId, t.seq),
+  ],
+);
+
+/** APPEND-ONLY. Every leaf a claim removed: what proving the remaining leaves needs. */
+export const payrollRemovedLeaves = pgTable(
+  "payroll_removed_leaves",
+  {
+    payrollId: text("payroll_id").notNull(),
+    beneficiary: text("beneficiary").notNull(),
+    amount: numeric("amount", { precision: 30, scale: 0 }).notNull(),
+    eventSeq: bigint("event_seq", { mode: "number" })
+      .notNull()
+      .references(() => payrollEvents.seq),
+    txHash: text("tx_hash").notNull(),
+    rootAfter: text("root_after").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.payrollId, t.beneficiary] }),
+    foreignKey({
+      name: "payroll_removed_leaves_leaf_fk",
+      columns: [t.payrollId, t.beneficiary],
+      foreignColumns: [payrollLeaves.payrollId, payrollLeaves.beneficiary],
+    }),
+  ],
 );

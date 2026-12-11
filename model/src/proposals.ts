@@ -28,6 +28,12 @@ import {
   TxHash,
   Uuid,
 } from "./common.ts";
+import {
+  PayrollFundingRequest,
+  PayrollFundingSummary,
+  ReclaimRequest,
+  ReclaimSummary,
+} from "./payroll.ts";
 import { TransactionKind, TransactionStatus, WalletContext } from "./transactions.ts";
 
 /**
@@ -86,6 +92,16 @@ export const PreviewTransaction = Type.Union([
     request: SettingsChangeRequest,
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),
+  Type.Object({
+    kind: Type.Literal("payroll_funding"),
+    request: PayrollFundingRequest,
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
+  }),
+  Type.Object({
+    kind: Type.Literal("reclaim"),
+    request: ReclaimRequest,
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
+  }),
 ]);
 export type PreviewTransaction = Static<typeof PreviewTransaction>;
 
@@ -103,6 +119,18 @@ export const CreateTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("settings_change"),
     request: SettingsChangeRequest,
+    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  }),
+  Type.Object({
+    kind: Type.Literal("payroll_funding"),
+    request: PayrollFundingRequest,
+    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  }),
+  Type.Object({
+    kind: Type.Literal("reclaim"),
+    request: ReclaimRequest,
     approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),
@@ -156,21 +184,25 @@ export const SettingsChangeSummary = Type.Object({
 });
 export type SettingsChangeSummary = Static<typeof SettingsChangeSummary>;
 
-/** Kinds without a summary of their own yet (treasury creation, later payroll, rewards…). */
+/** Kinds without a summary of their own yet (treasury creation, claims, rewards, swaps). */
 export const OtherSummary = Type.Object({
   kind: Type.Union([
     Type.Literal("account_create"),
-    Type.Literal("payroll_funding"),
     Type.Literal("reward_funding"),
     Type.Literal("swap"),
     Type.Literal("claim"),
-    Type.Literal("reclaim"),
   ]),
   purpose: Type.Union([Type.String(), Type.Null()]),
 });
 export type OtherSummary = Static<typeof OtherSummary>;
 
-export const ProposalSummary = Type.Union([SpendSummary, SettingsChangeSummary, OtherSummary]);
+export const ProposalSummary = Type.Union([
+  SpendSummary,
+  SettingsChangeSummary,
+  PayrollFundingSummary,
+  ReclaimSummary,
+  OtherSummary,
+]);
 export type ProposalSummary = Static<typeof ProposalSummary>;
 
 /**
@@ -201,7 +233,12 @@ export type Participant = Static<typeof Participant>;
 
 /** What reviewing a proposal shows. Nothing is stored or reserved. */
 export const TransactionPreview = Type.Object({
-  kind: Type.Union([Type.Literal("spend"), Type.Literal("settings_change")]),
+  kind: Type.Union([
+    Type.Literal("spend"),
+    Type.Literal("settings_change"),
+    Type.Literal("payroll_funding"),
+    Type.Literal("reclaim"),
+  ]),
   summary: ProposalSummary,
   /** The approving group: exactly `threshold` signers, the proposer first. */
   participants: Type.Array(Participant),

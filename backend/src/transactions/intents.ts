@@ -1,7 +1,12 @@
 // What a proposal stores in `transactions.intent`: the request as the proposer made it, and the
 // immutable snapshot it is executed from (the settings it was checked against, the selected
 // signers, the exact inputs and outputs the digest covers). JSON only: integer strings, CBOR hex.
-import type { SettingsChangeSummary, SpendSummary } from "@khoom/model";
+import type {
+  PayrollFundingSummary,
+  ReclaimSummary,
+  SettingsChangeSummary,
+  SpendSummary,
+} from "@khoom/model";
 import type { StoredOutput } from "@khoom/off-chain";
 import type { StoredSettings } from "../accounts/settings.ts";
 
@@ -40,7 +45,74 @@ export type SettingsChangeIntent = ProposalBase & {
   summary: SettingsChangeSummary;
 };
 
+/** One payout of a funding run: a leaf of that month's trie. */
+export type StoredPayout = { memberId: string; address: string; amount: string };
+
+/**
+ * A funding run: one payroll output per month, then the fee, then the treasury's change. Periods
+ * are in output order, so period `i` is output `i` and its payroll id `<txHash>#i`.
+ */
+export type PayrollFundingIntent = ProposalBase & {
+  kind: "payroll_funding";
+  request: {
+    unit: string;
+    firstPayday: string;
+    months: number;
+    memberIds: string[];
+    label: string | null;
+  };
+  periods: {
+    /** POSIX ms, payday at 00:00 UTC. */
+    claimAfter: string;
+    /** MPF root of the month's payouts. */
+    root: string;
+    /** Lovelace locked with the payouts as the UTxO's minimum ADA. */
+    deposit: string;
+    payouts: StoredPayout[];
+  }[];
+  /** Null when no fee address is configured. */
+  fee: { address: string; amount: string; usd: string; discount: number } | null;
+  summary: PayrollFundingSummary;
+};
+
+/**
+ * Taking a payroll back: the treasury input of `ProposalBase` (for the account's signatures) plus
+ * the payroll UTxO, an extra script input the digest does not list.
+ */
+export type ReclaimIntent = ProposalBase & {
+  kind: "reclaim";
+  request: { payrollId: string };
+  payroll: {
+    ref: StoredRef;
+    address: string;
+    value: { unit: string; quantity: string }[];
+    /** The root when proposed: a claim confirmed since changes the UTxO, and the reclaim fails. */
+    rootAtProposal: string;
+  };
+  summary: ReclaimSummary;
+};
+
 export type ProposalIntent = SpendIntent | SettingsChangeIntent;
+
+/** The payroll proposals: they join `ProposalIntent` and `PROPOSAL_KINDS` once they can be built. */
+export type PayrollProposalIntent = PayrollFundingIntent | ReclaimIntent;
+
+/**
+ * An employee's claim of one leaf: not a proposal (no treasury, no digest, no approvals). The
+ * claimant's wallet pays the fee; the body spends the live payroll UTxO, reserved meanwhile.
+ */
+export type ClaimIntent = {
+  version: 1;
+  kind: "claim";
+  payrollId: string;
+  leaf: StoredPayout;
+  /** The live payroll UTxO the claim spends. */
+  spent: StoredRef;
+  rootAfter: string;
+  /** Index of the continuing payroll output, null when this claim empties the trie. */
+  nextIndex: number | null;
+  payroll: { address: string; value: { unit: string; quantity: string }[] };
+};
 
 /** What the final build fixed, stored in `transactions.build`. */
 export type BuildInfo = {

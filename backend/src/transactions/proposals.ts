@@ -478,9 +478,16 @@ async function prepareSettingsChange(
 }
 
 async function prepare(db: Db, chain: Chain, ctx: ProposalContext, body: PreviewTransaction) {
-  return body.kind === "spend"
-    ? prepareSpend(db, chain, ctx, body.request, body.approverMemberIds)
-    : prepareSettingsChange(db, chain, ctx, body.request, body.approverMemberIds);
+  switch (body.kind) {
+    case "spend":
+      return prepareSpend(db, chain, ctx, body.request, body.approverMemberIds);
+    case "settings_change":
+      return prepareSettingsChange(db, chain, ctx, body.request, body.approverMemberIds);
+    case "payroll_funding":
+    case "reclaim":
+      // The model has them; their preparation lands with the payroll work (PAYROLL-PLAN P3, P6).
+      throw apiError(501, "NOT_IMPLEMENTED", "Payroll proposals are not available yet.");
+  }
 }
 
 /** The preview of a proposal: nothing is stored or reserved. */

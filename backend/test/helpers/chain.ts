@@ -1,6 +1,8 @@
 // A chain that touches no network: the real `TxBuilder` over fixed protocol parameters and a
 // stub provider, so a route test builds, restores and signs real transactions. `confirmed`,
 // `statuses`, `utxos`, `tip` and `submitted` let a test steer what the chain answers.
+
+import type { IndexedTxUtxos } from "@khoom/off-chain";
 import {
   DEFAULT_PROTOCOL_PARAMETERS,
   DEFAULT_V1_COST_MODEL_LIST,
@@ -13,7 +15,6 @@ import {
   unixTimeToEnclosingSlot,
 } from "@meshsdk/core";
 import { toTxUnspentOutput } from "@meshsdk/core-cst";
-import type { IndexedTxUtxos } from "@khoom/off-chain";
 import type { Chain, TxStatus } from "../../src/chain/provider.ts";
 import { MNEMONIC_A } from "./auth.ts";
 

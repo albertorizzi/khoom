@@ -1,21 +1,27 @@
 "use client";
 
-import type { AccountBalance, TreasuryAccount } from "@khoom/model";
+import type { TreasuryAccount } from "@khoom/model";
 import { Coins } from "lucide-react";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { errorMessage } from "@/lib/errors";
-import { assetAmount, assetLabel } from "@/lib/treasury";
+import { assetAmount, assetLabel, fundAssets } from "@/lib/treasury";
 
 export function BalanceSection({ account }: { account: TreasuryAccount }) {
   const { data, isPending, isError, error } = useAccountBalance(
     account.status === "active" ? account.id : undefined,
   );
+  // The settings NFT sits at the address too, but it is not money.
+  const assets = data ? fundAssets(data.assets, account.scriptHash) : undefined;
 
   return (
     <Section className="min-w-0">
-      <SectionHeader icon={Coins} title="Balance" count={data ? assetCount(data) : undefined} />
+      <SectionHeader
+        icon={Coins}
+        title="Balance"
+        count={assets ? assetCount(assets.length) : undefined}
+      />
       <SectionPanel>
         {account.status !== "active" ? (
           <p className="px-3.5 py-4 text-sm text-muted-foreground">Nothing until it is created.</p>
@@ -28,12 +34,12 @@ export function BalanceSection({ account }: { account: TreasuryAccount }) {
           <p className="px-3.5 py-4 text-sm text-pretty text-muted-foreground">
             Could not read the balance. {errorMessage(error)}
           </p>
-        ) : data.assets.length === 0 ? (
+        ) : !assets || assets.length === 0 ? (
           <p className="px-3.5 py-4 text-sm text-pretty text-muted-foreground">
             Empty. Deposit to fund it: any wallet can pay into the address.
           </p>
         ) : (
-          data.assets.map((asset) => (
+          assets.map((asset) => (
             <SectionRow key={asset.unit}>
               <span
                 className="min-w-0 flex-1 truncate text-sm text-muted-foreground"
@@ -58,5 +64,4 @@ export function BalanceSection({ account }: { account: TreasuryAccount }) {
   );
 }
 
-const assetCount = (balance: AccountBalance) =>
-  `${balance.assets.length} ${balance.assets.length === 1 ? "asset" : "assets"}`;
+const assetCount = (count: number) => `${count} ${count === 1 ? "asset" : "assets"}`;

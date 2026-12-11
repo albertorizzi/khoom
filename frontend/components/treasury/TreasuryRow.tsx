@@ -10,7 +10,7 @@ import { SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { shortAddress } from "@/lib/format";
-import { ada, assetAmount, creationHref } from "@/lib/treasury";
+import { ada, assetAmount, creationHref, fundAssets } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { StatusBadge, ThresholdBadge } from "./TreasuryBadges";
 
@@ -53,20 +53,20 @@ export function TreasuryRow({ account }: { account: TreasuryAccount }) {
         </span>
       </span>
 
-      {active ? <Balance accountId={account.id} /> : null}
+      {active ? <Balance accountId={account.id} scriptHash={account.scriptHash} /> : null}
     </SectionRow>
   );
 }
 
 /** ADA first and large; how many other assets, in a word. */
-function Balance({ accountId }: { accountId: string }) {
+function Balance({ accountId, scriptHash }: { accountId: string; scriptHash: string }) {
   const { data, isPending, isError } = useAccountBalance(accountId);
 
   if (isPending) return <Skeleton className="h-4 w-20" />;
   if (isError || !data) return <span className="text-xs text-muted-foreground">—</span>;
 
   const lovelace = data.assets.find((one) => one.unit === "lovelace")?.quantity ?? "0";
-  const others = data.assets.filter((one) => one.unit !== "lovelace");
+  const others = fundAssets(data.assets, scriptHash).filter((one) => one.unit !== "lovelace");
 
   return (
     <span className="shrink-0 text-right">

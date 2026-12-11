@@ -6,6 +6,7 @@ import {
   createBlocker,
   creationHref,
   eligibleSigners,
+  fundAssets,
   majority,
   thresholdSentence,
 } from "./treasury";
@@ -94,5 +95,24 @@ describe("creationHref", () => {
     expect(creationHref({ ...account, creationTransactionId: null })).toBe(
       "/o/o1/treasury/new?account=a1",
     );
+  });
+});
+
+describe("fundAssets", () => {
+  const script = "ab".repeat(28);
+  const settings = { unit: `${script}${"73657474696e6773"}`, quantity: "1" };
+  const usdm = { unit: `${"cd".repeat(28)}5553444d`, quantity: "250" };
+  const ada = { unit: "lovelace", quantity: "12000000" };
+
+  it("leaves out the settings NFT, minted under the treasury's own policy", () => {
+    expect(fundAssets([ada, settings, usdm], script)).toEqual([ada, usdm]);
+  });
+
+  it("matches the policy whatever the case of the hex", () => {
+    expect(fundAssets([settings], script.toUpperCase())).toEqual([]);
+  });
+
+  it("keeps every other asset", () => {
+    expect(fundAssets([ada, usdm], script)).toEqual([ada, usdm]);
   });
 });

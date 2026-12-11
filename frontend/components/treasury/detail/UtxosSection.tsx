@@ -11,7 +11,7 @@ import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { errorMessage } from "@/lib/errors";
 import { explorerAddress, explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
-import { ada, assetAmount } from "@/lib/treasury";
+import { ada, assetAmount, fundAssets } from "@/lib/treasury";
 
 /**
  * Collapsed by default: the funds are any UTxOs at the address, and a spend consumes as many
@@ -82,7 +82,9 @@ export function UtxosSection({ account }: { account: TreasuryAccount }) {
 }
 
 function UtxoRow({ utxo, account }: { utxo: AccountUtxo; account: TreasuryAccount }) {
-  const tokens = utxo.assets.filter((one) => one.unit !== "lovelace");
+  const tokens = fundAssets(utxo.assets, account.scriptHash).filter(
+    (one) => one.unit !== "lovelace",
+  );
   const outRef = `${utxo.txHash}#${utxo.outputIndex}`;
 
   return (

@@ -95,6 +95,20 @@ export function assetLabel(unit: string): string {
   return printable ? String.fromCharCode(...name) : `${unit.slice(0, 8)}…${unit.slice(52, 56)}`;
 }
 
+/**
+ * The assets that are funds: everything but the settings NFT. The treasury's own script mints
+ * only that token, so any unit under its policy (`scriptHash`) is it, wherever it sits.
+ */
+export function fundAssets<T extends { unit: string }>(
+  assets: readonly T[],
+  scriptHash: string,
+): T[] {
+  const policy = scriptHash.toLowerCase();
+  return assets.filter(
+    (one) => one.unit === "lovelace" || !one.unit.toLowerCase().startsWith(policy),
+  );
+}
+
 export function assetAmount({ unit, quantity }: { unit: string; quantity: string }): string {
   return unit === "lovelace" ? ada(quantity) : `${quantity} ${assetLabel(unit)}`;
 }

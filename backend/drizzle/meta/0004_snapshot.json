@@ -1,5 +1,5 @@
 {
-  "id": "31849db9-6019-4116-acaf-f1682b3d313a",
+  "id": "4f8a1818-9fa4-4cd2-9b17-78af4ff5b7ec",
   "prevId": "94027db5-b6f6-4c29-926e-ab1a01c9c5c3",
   "version": "7",
   "dialect": "postgresql",
@@ -27,7 +27,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "account_members_member_idx": {
+          "name": "account_members_member_idx",
+          "columns": [
+            {
+              "expression": "member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "account_members_account_id_accounts_id_fk": {
           "name": "account_members_account_id_accounts_id_fk",
@@ -237,7 +253,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "accounts_kind_check": {
+          "name": "accounts_kind_check",
+          "value": "\"accounts\".\"kind\" = 'smart_account'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.auth_challenges": {
@@ -751,7 +772,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "reserved_utxos_transaction_idx": {
+          "name": "reserved_utxos_transaction_idx",
+          "columns": [
+            {
+              "expression": "transaction_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "reserved_utxos_transaction_id_transactions_id_fk": {
           "name": "reserved_utxos_transaction_id_transactions_id_fk",
@@ -1147,7 +1184,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
+          "onDelete": "restrict",
           "onUpdate": "no action"
         },
         "transactions_proposed_by_users_id_fk": {
@@ -1180,7 +1217,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "transactions_account_check": {
+          "name": "transactions_account_check",
+          "value": "\"transactions\".\"kind\" = 'claim' OR \"transactions\".\"account_id\" IS NOT NULL"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.user_wallets": {

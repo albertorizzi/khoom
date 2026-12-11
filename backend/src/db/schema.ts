@@ -2,6 +2,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -221,7 +222,10 @@ export const accounts = pgTable(
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("accounts_organization_idx").on(t.organizationId, t.status)],
+  (t) => [
+    index("accounts_organization_idx").on(t.organizationId, t.status),
+    check("accounts_kind_check", sql`${t.kind} = 'smart_account'`),
+  ],
 );
 
 /** The members that sign for a treasury, at their place in its signer list. */
@@ -239,6 +243,7 @@ export const accountMembers = pgTable(
   (t) => [
     primaryKey({ columns: [t.accountId, t.memberId] }),
     unique("account_members_index").on(t.accountId, t.signerIndex),
+    index("account_members_member_idx").on(t.memberId),
   ],
 );
 
@@ -255,7 +260,11 @@ export const transactions = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "cascade" }),
+    // Every kind belongs to an account except `claim`, the beneficiary's own transaction
+    // (enforced by `transactions_account_check`). An `account_create` row is inserted after
+    // its account, in the same database transaction. RESTRICT: the audit trail of on-chain
+    // transactions must not vanish with an account.
+    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "restrict" }),
     kind: transactionKind("kind").notNull(),
     status: transactionStatus("status").notNull().default("awaiting_signatures"),
     digest: text("digest"),
@@ -273,6 +282,7 @@ export const transactions = pgTable(
     index("transactions_organization_idx").on(t.organizationId, t.status),
     index("transactions_account_idx").on(t.accountId, t.status),
     index("transactions_tx_hash_idx").on(t.txHash),
+    check("transactions_account_check", sql`${t.kind} = 'claim' OR ${t.accountId} IS NOT NULL`),
   ],
 );
 
@@ -299,9 +309,13 @@ export const transactionSignatures = pgTable(
  * The UTxOs a pending transaction spends, as `txHash#index`. The primary key is what stops
  * two proposals from spending the same one.
  */
-export const reservedUtxos = pgTable("reserved_utxos", {
-  utxo: text("utxo").primaryKey(),
-  transactionId: uuid("transaction_id")
-    .notNull()
-    .references(() => transactions.id, { onDelete: "cascade" }),
-});
+export const reservedUtxos = pgTable(
+  "reserved_utxos",
+  {
+    utxo: text("utxo").primaryKey(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+  },
+  (t) => [index("reserved_utxos_transaction_idx").on(t.transactionId)],
+);

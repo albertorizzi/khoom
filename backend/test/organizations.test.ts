@@ -9,7 +9,7 @@ import {
 } from "@khoom/off-chain";
 import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
-import { accounts } from "../src/db/schema.ts";
+import { accounts, transactions } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
 import {
   BTC_ADDRESS,
@@ -147,6 +147,16 @@ describe("organizations", () => {
     expect((one.json() as OrganizationSummary).treasuryCount).toBe(2);
     const list = await send(app, "GET", "/api/organizations", admin);
     expect((list.json() as OrganizationSummary[])[0]?.treasuryCount).toBe(2);
+  });
+
+  it("refuses a transaction of an account kind without an account", async () => {
+    const { harness, org } = await withOrganization();
+    await using _ = harness;
+    const base = { organizationId: org.id, intent: {}, unsignedCbor: "00" };
+    await expect(
+      harness.db.insert(transactions).values({ ...base, kind: "spend" }),
+    ).rejects.toThrow();
+    await harness.db.insert(transactions).values({ ...base, kind: "claim" });
   });
 
   it("makes their creator an admin, and lists them for their members only", async () => {

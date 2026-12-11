@@ -34,8 +34,14 @@ describe("model", () => {
 
   it("lists every transaction kind and status", () => {
     for (const kind of [
-      "account_create", "spend", "settings_change", "payroll_funding",
-      "reward_funding", "swap", "claim", "reclaim",
+      "account_create",
+      "spend",
+      "settings_change",
+      "payroll_funding",
+      "reward_funding",
+      "swap",
+      "claim",
+      "reclaim",
     ]) {
       expect(Value.Check(TransactionKind, kind)).toBe(true);
     }
@@ -57,7 +63,9 @@ describe("model", () => {
     expect(Value.Check(CreateAccount, { ...request, stake: "other" })).toBe(false);
     expect(Value.Check(CreateAccount, { ...request, signerMemberIds: [] })).toBe(false);
     const preview = {
-      signers: [{ memberId: ID, displayName: "Ada", chain: "cardano", key: "ab".repeat(28), index: 0 }],
+      signers: [
+        { memberId: ID, displayName: "Ada", chain: "cardano", key: "ab".repeat(28), index: 0 },
+      ],
       threshold: 1,
       cost: {
         settingsOutput: "2000000",

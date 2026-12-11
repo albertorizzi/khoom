@@ -8,8 +8,18 @@
 //   PATCH /api/accounts/:accountId                 UpdateAccount → TreasuryAccount (admins)
 import { type Static, Type } from "typebox";
 import { Chain } from "./auth.ts";
-import { Address, AssetUnit, Hash28, IsoDateTime, Lovelace, Network, Quantity, TxHash, Uuid } from "./common.ts";
-import { WalletContext, UnsignedTransaction } from "./transactions.ts";
+import {
+  Address,
+  AssetUnit,
+  Hash28,
+  IsoDateTime,
+  Lovelace,
+  Network,
+  Quantity,
+  TxHash,
+  Uuid,
+} from "./common.ts";
+import { UnsignedTransaction, WalletContext } from "./transactions.ts";
 
 /** Who receives the treasury's staking rewards. Only `self` exists for now. */
 export const AccountStake = Type.Literal("self");

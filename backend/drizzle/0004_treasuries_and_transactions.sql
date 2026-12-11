@@ -30,7 +30,8 @@ CREATE TABLE "accounts" (
 	"created_by" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "accounts_script_hash_unique" UNIQUE("script_hash"),
-	CONSTRAINT "accounts_address_unique" UNIQUE("address")
+	CONSTRAINT "accounts_address_unique" UNIQUE("address"),
+	CONSTRAINT "accounts_kind_check" CHECK ("accounts"."kind" = 'smart_account')
 );
 --> statement-breakpoint
 CREATE TABLE "reserved_utxos" (
@@ -64,7 +65,8 @@ CREATE TABLE "transactions" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"submitted_at" timestamp with time zone,
 	"confirmed_at" timestamp with time zone,
-	"error" text
+	"error" text,
+	CONSTRAINT "transactions_account_check" CHECK ("transactions"."kind" = 'claim' OR "transactions"."account_id" IS NOT NULL)
 );
 --> statement-breakpoint
 ALTER TABLE "account_members" ADD CONSTRAINT "account_members_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -76,10 +78,12 @@ ALTER TABLE "transaction_signatures" ADD CONSTRAINT "transaction_signatures_tran
 ALTER TABLE "transaction_signatures" ADD CONSTRAINT "transaction_signatures_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "transaction_signatures" ADD CONSTRAINT "transaction_signatures_member_id_members_id_fk" FOREIGN KEY ("member_id") REFERENCES "public"."members"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "transactions" ADD CONSTRAINT "transactions_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "transactions" ADD CONSTRAINT "transactions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "transactions" ADD CONSTRAINT "transactions_proposed_by_users_id_fk" FOREIGN KEY ("proposed_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "transactions" ADD CONSTRAINT "transactions_submitted_by_users_id_fk" FOREIGN KEY ("submitted_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "accounts_organization_idx" ON "accounts" USING btree ("organization_id","status");--> statement-breakpoint
 CREATE INDEX "transactions_organization_idx" ON "transactions" USING btree ("organization_id","status");--> statement-breakpoint
 CREATE INDEX "transactions_account_idx" ON "transactions" USING btree ("account_id","status");--> statement-breakpoint
-CREATE INDEX "transactions_tx_hash_idx" ON "transactions" USING btree ("tx_hash");
+CREATE INDEX "transactions_tx_hash_idx" ON "transactions" USING btree ("tx_hash");--> statement-breakpoint
+CREATE INDEX "account_members_member_idx" ON "account_members" USING btree ("member_id");--> statement-breakpoint
+CREATE INDEX "reserved_utxos_transaction_idx" ON "reserved_utxos" USING btree ("transaction_id");

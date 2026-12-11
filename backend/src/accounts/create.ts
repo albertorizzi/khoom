@@ -302,10 +302,18 @@ export async function createAccount(
   );
 }
 
-/** Postgres' unique violation, as either driver reports it (Drizzle may wrap it). */
-function isUniqueViolation(error: unknown): boolean {
-  const e = error as { code?: string; cause?: { code?: string } } | null;
-  return e?.code === "23505" || e?.cause?.code === "23505";
+/** The unique constraints two creations from the same seed meet (migration 0004). */
+const SAME_CREATION = new Set(["accounts_address_unique", "accounts_script_hash_unique"]);
+
+/**
+ * Postgres' unique violation of the treasury's address or script hash, as either driver reports
+ * it (Drizzle may wrap it). Any other unique violation is a bug of ours and stays a 500.
+ */
+function isSameCreation(error: unknown): boolean {
+  type PgError = { code?: string; constraint?: string };
+  const e = error as (PgError & { cause?: PgError }) | null;
+  const pg = e?.code === "23505" ? e : e?.cause?.code === "23505" ? e.cause : undefined;
+  return pg?.constraint !== undefined && SAME_CREATION.has(pg.constraint);
 }
 
 /**
@@ -317,7 +325,7 @@ async function storeCreation<T>(store: () => Promise<T>): Promise<T> {
   try {
     return await store();
   } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
+    if (!isSameCreation(error)) throw error;
     throw apiError(
       409,
       "CREATION_IN_PROGRESS",

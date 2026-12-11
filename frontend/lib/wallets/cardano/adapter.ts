@@ -81,6 +81,36 @@ async function open(entry: WalletEntry): Promise<ConnectedWallet> {
       return { amount: lovelace, decimals: 6, symbol: "ADA" };
     },
 
+    // The raw CIP-30 calls: Mesh's own `getUtxos()` parses them, the backend wants the CBOR.
+    async getUtxos() {
+      try {
+        return (await wallet.walletInstance.getUtxos()) ?? [];
+      } catch (e) {
+        throw toWalletError(e, "getUtxos", "the wallet could not list its UTxOs");
+      }
+    },
+
+    async getCollateral() {
+      try {
+        const api = wallet.walletInstance;
+        // Some wallets only expose collateral under `experimental`.
+        const found = await api.getCollateral?.().catch(() => undefined);
+        if (found?.length) return found;
+        return (await api.experimental?.getCollateral?.()) ?? [];
+      } catch (e) {
+        throw toWalletError(e, "getCollateral", "the wallet could not read its collateral");
+      }
+    },
+
+    async getChangeAddress() {
+      try {
+        // Mesh returns it as bech32 already.
+        return await wallet.getChangeAddress();
+      } catch (e) {
+        throw toWalletError(e, "getChangeAddress", "the wallet could not give a change address");
+      }
+    },
+
     async signTx(txCbor) {
       try {
         // Always partial, and the witness set only: the other signers add

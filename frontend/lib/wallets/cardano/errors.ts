@@ -4,7 +4,13 @@
 
 import { WalletError } from "../types";
 
-export type Cip30Call = "enable" | "signData" | "signTx";
+export type Cip30Call =
+  | "enable"
+  | "signData"
+  | "signTx"
+  | "getUtxos"
+  | "getCollateral"
+  | "getChangeAddress";
 
 export function toWalletError(error: unknown, call: Cip30Call, fallback: string): WalletError {
   if (error instanceof WalletError) return error;

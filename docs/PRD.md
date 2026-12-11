@@ -266,7 +266,7 @@ A settings change follows the same flow over the settings UTxO alone (`smartAcco
 3. **Payslip history and PDF**: per-employee history of claims with a downloadable PDF statement.
 4. **Claim to ADA**: a claim that swaps the stablecoin salary to ADA on Minswap in the same transaction, for employees who need an off-ramp (§6.2).
 5. **DeFi beyond swaps**: supply liquidity (Minswap LP), lend (Liqwid / Fluid), leveraged deposit (Strike), whichever is live on preprod.
-6. **Spend rules in the app**: set `spend_limit` or `unlock_after` on the treasury from the UI. The rules exist on-chain (#6); a per-period cap would be a new rule.
+6. **Spend rules in the app** — *done 11 Dec, pulled forward* (PROGRESS M3.7, M4.14, M4.15): `unlock_after` and `spend_limit` are set at creation and in a settings change, from the API and the dApp, and a proposal that would break one is refused before anyone signs. Both rules are registered on preprod. A per-period cap would be a new rule.
 7. **Notifications** (email / Discord webhook) when a transaction needs your signature or a salary is claimable.
 
 ### P2 — future, but the design must not block it

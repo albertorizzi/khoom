@@ -27,7 +27,7 @@
 | M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
 | M5 | Payroll (R6) | M4 | `[ ]` |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
-| M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
+| M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[~]` shared staging up on Coolify, spend rules registered on preprod |
 | M8 | DeFi swap (R8) | M4 | `[ ]` |
 
 ---
@@ -227,7 +227,7 @@ Start M7.1–M7.3 as soon as M4 confirms a transaction on preprod; do not leave 
 |---|---|---|---|---|
 | M7.1 | OPS | Deploy the validators on preprod; script addresses and policy IDs collected | M3.6 | `[~]` spend rules registered (`unlock_after` `stake_test17prhfnhqkptm2qtrameht96g729c4fej7r37rmfkwaacf3snw3dfj`, `spend_limit` `stake_test17zq6l30emse26l4hvk643q85eeg7m3r0f4cks00cyz4mfhqhwvu7z`, tx [`927add73…75c7`](https://preprod.cardanoscan.io/transaction/927add7381ac6de6cb56b4ed7d21ea41fb764e5975afc7009bb07043929975c7)) |
 | M7.2 | OPS | `just frontend` runs backend + dApp against preprod on PGlite, from `.env.example` values only, no Docker | M0.12 | `[ ]` |
-| M7.3 | OPS | Shared staging on Coolify (Postgres + backend) so the three of us co-sign against one backend | M0.12 | `[ ]` |
+| M7.3 | OPS | Shared staging on Coolify (Postgres + backend) so the three of us co-sign against one backend | M0.12 | `[x]` Coolify project *Khoom* on node2: Postgres, backend (`DATABASE_URL` to it) at https://khoom-api.node2.wecoode.it, dApp at https://khoom.node2.wecoode.it, both on preprod. Images are published by `.github/workflows/docker.yml` on every push to main; a deploy on Coolify pulls them (a restart alone keeps the old image) |
 | M7.4 | OPS | Stablecoin test token for the demo chosen and named as such in the UI (PRD Q5) | — | `[ ]` |
 | M7.5 | OPS | README: team, overview, addresses, policy IDs, demo transaction links | M7.1 | `[ ]` |
 | M7.6 | OPS | Cost and coverage numbers for §12 (funding, claim, approval per signer type) | M5.10, M6.6 | `[ ]` |

@@ -25,7 +25,13 @@ export type PaymentErrorCode =
   | "AMOUNT_TOO_SMALL"
   | "SETTINGS_ASSET"
   | "INSUFFICIENT_TREASURY_FUNDS"
-  | "FUNDS_RESERVED";
+  | "FUNDS_RESERVED"
+  // payroll funding
+  | "NO_EMPLOYEES"
+  | "INVALID_MONTHS"
+  | "INVALID_PAYDAY"
+  | "INVALID_PAYOUT_ADDRESS"
+  | "DUPLICATE_PAYOUT_ADDRESS";
 
 /** A payment that cannot be prepared, with the code the API answers. */
 export class PaymentError extends Error {
@@ -176,15 +182,137 @@ export type PreparedPayment = {
   digest: string;
 };
 
+export type PrepareOutputsArgs = {
+  /** The account's script hash. */
+  accountHash: string;
+  /** The account's address, bech32: where the change goes back. */
+  accountAddress: string;
+  networkId: 0 | 1;
+  /** Every UTxO at the account address, as read now. */
+  utxos: readonly UTxO[];
+  /** Out refs (`txHash#index`) other pending proposals hold: never selected. */
+  reserved: ReadonlySet<string>;
+  /** The outputs the account pays, each already holding its lovelace, in approved order. */
+  requested: readonly TxOutput[];
+  coinsPerUtxoSize: number;
+  /** The `INSUFFICIENT_TREASURY_FUNDS` message, from what is available and what is needed. */
+  insufficientMessage?: (available: UnitAmounts, need: UnitAmounts) => string;
+};
+
+export type PreparedOutputs = {
+  /** The account UTxOs to spend, in selection order. */
+  inputs: UTxO[];
+  refs: OutRef[];
+  /** The approved outputs: `requested`, then the change when there is any. */
+  outputs: TxOutput[];
+  /** What leaves the account: the requested outputs' value. */
+  debit: UnitAmounts;
+  /** What the change output brings back, empty (all zero) when there is none. */
+  remainder: UnitAmounts;
+  /** `spendDigest(accountHash, refs, outputs)`, lowercase hex. */
+  digest: string;
+};
+
 /**
- * Picks the account UTxOs for a payment and the approved outputs, or throws a `PaymentError`.
+ * Picks the account UTxOs that pay `requested`, and the approved outputs, or throws a
+ * `PaymentError`.
  *
- * - The settings UTxO and the reserved ones are never selected.
- * - Fewer inputs first: UTxOs richest in the paid asset come first (then in lovelace, then by
- *   out ref, so the choice is deterministic), and inputs are added until the asset, the
- *   recipient's min-ADA and a valid change output are all covered.
- * - Every selected input is spent in full: what the recipient does not get goes back to the
- *   account in one change output, tokens included. No dust is given away as fee.
+ * - The settings UTxO and the reserved ones are never selected, and no output may carry the
+ *   settings token.
+ * - Fewer inputs first: UTxOs richest in the paid tokens come first (then in lovelace, then by
+ *   out ref, so the choice is deterministic), and inputs are added until every requested output
+ *   and a valid change output are covered.
+ * - Every selected input is spent in full: what the requested outputs do not take goes back to
+ *   the account in one change output, tokens included. No dust is given away as fee.
+ */
+export function prepareOutputs(a: PrepareOutputsArgs): PreparedOutputs {
+  const { networkId, coinsPerUtxoSize } = a;
+  const settingsUnit = a.accountHash + SETTINGS_TOKEN_NAME;
+  const debit = a.requested.reduce((s, o) => add(s, fromLedgerAssets(o.assets)), { lovelace: 0n } as UnitAmounts);
+  if ((debit[settingsUnit] ?? 0n) !== 0n) {
+    throw new PaymentError("SETTINGS_ASSET", "The treasury's settings token cannot be sent.");
+  }
+
+  const account = fromBech32(a.accountAddress);
+  const changeOutput = (value: UnitAmounts): TxOutput => ({
+    address: account,
+    assets: toLedgerAssets(value),
+    datum: { type: "none" },
+    referenceScript: null,
+  });
+
+  /** The change of `selected`, or null when it cannot make valid outputs. */
+  const settle = (selected: UTxO[]) => {
+    const total = selected.reduce((sum, u) => add(sum, valueOf(u)), { lovelace: 0n } as UnitAmounts);
+    const rest = sub(total, debit);
+    if (Object.values(rest).some((q) => q < 0n)) return null;
+    if (isZero(rest)) return { total, rest };
+    const min = minLovelace(changeOutput(rest), networkId, coinsPerUtxoSize);
+    return (rest.lovelace ?? 0n) >= min ? { total, rest } : null;
+  };
+
+  const tokenUnits = Object.keys(debit)
+    .filter((u) => u !== "lovelace" && debit[u] !== 0n)
+    .sort();
+  const orderUnits = [...tokenUnits, "lovelace"];
+  const spendable = (u: UTxO) => !valueOf(u)[settingsUnit];
+  const order = (x: UTxO, y: UTxO) => {
+    const vx = valueOf(x);
+    const vy = valueOf(y);
+    for (const unit of orderUnits) {
+      const d = (vy[unit] ?? 0n) - (vx[unit] ?? 0n);
+      if (d !== 0n) return d > 0n ? 1 : -1;
+    }
+    return utxoKey(x) < utxoKey(y) ? -1 : utxoKey(x) > utxoKey(y) ? 1 : 0;
+  };
+  const select = (pool: UTxO[]) => {
+    const selected: UTxO[] = [];
+    for (const u of [...pool].sort(order)) {
+      selected.push(u);
+      const settled = settle(selected);
+      if (settled) return { selected, ...settled };
+    }
+    return null;
+  };
+
+  const owned = a.utxos.filter(spendable);
+  const available = owned.filter((u) => !a.reserved.has(utxoKey(u)));
+  const chosen = select(available);
+  if (!chosen) {
+    const all = select(owned);
+    if (all) {
+      throw new PaymentError(
+        "FUNDS_RESERVED",
+        "The treasury holds enough, but pending proposals hold the funds this payment needs. Wait for them, or pay less.",
+        { reservedUtxos: owned.filter((u) => a.reserved.has(utxoKey(u))).map(utxoKey) },
+      );
+    }
+    const have = sumOf(available);
+    throw new PaymentError(
+      "INSUFFICIENT_TREASURY_FUNDS",
+      a.insufficientMessage?.(have, debit) ??
+        "The treasury does not hold enough for this transaction and the ADA each output must carry.",
+      { available: have.lovelace?.toString() ?? "0" },
+    );
+  }
+
+  const outputs: TxOutput[] = [...a.requested];
+  if (!isZero(chosen.rest)) outputs.push(changeOutput(chosen.rest));
+  assertConserved(chosen.selected, outputs);
+  const refs = chosen.selected.map((u) => ({ txHash: u.input.txHash, index: u.input.outputIndex }));
+  return {
+    inputs: chosen.selected,
+    refs,
+    outputs,
+    debit,
+    remainder: chosen.rest,
+    digest: bytesToHex(spendDigest(a.accountHash, refs, outputs)),
+  };
+}
+
+/**
+ * Picks the account UTxOs for a payment and the approved outputs, or throws a `PaymentError`:
+ * the recipient's output, with the lovelace a token payment needs, through `prepareOutputs`.
  */
 export function preparePayment(a: PreparePaymentArgs): PreparedPayment {
   const { request, networkId, coinsPerUtxoSize } = a;
@@ -217,82 +345,28 @@ export function preparePayment(a: PreparePaymentArgs): PreparedPayment {
     ? { lovelace: request.quantity }
     : { lovelace: recipientMin, [request.unit]: request.quantity };
 
-  const account = fromBech32(a.accountAddress);
-  const changeOutput = (value: UnitAmounts): TxOutput => ({
-    address: account,
-    assets: toLedgerAssets(value),
-    datum: { type: "none" },
-    referenceScript: null,
+  const prepared = prepareOutputs({
+    accountHash: a.accountHash,
+    accountAddress: a.accountAddress,
+    networkId,
+    utxos: a.utxos,
+    reserved: a.reserved,
+    requested: [recipientOutput(recipientValue.lovelace!)],
+    coinsPerUtxoSize,
+    insufficientMessage: (have, need) => insufficientMessage(have, need, isAda),
   });
-
-  /** The change of `selected`, or null when it cannot make valid outputs. */
-  const settle = (selected: UTxO[]) => {
-    const total = selected.reduce((sum, u) => add(sum, valueOf(u)), { lovelace: 0n } as UnitAmounts);
-    const rest = sub(total, recipientValue);
-    if (Object.values(rest).some((q) => q < 0n)) return null;
-    if (isZero(rest)) return { total, rest };
-    const min = minLovelace(changeOutput(rest), networkId, coinsPerUtxoSize);
-    return (rest.lovelace ?? 0n) >= min ? { total, rest } : null;
-  };
-
-  const spendable = (u: UTxO) => !valueOf(u)[settingsUnit];
-  const order = (x: UTxO, y: UTxO) => {
-    const vx = valueOf(x);
-    const vy = valueOf(y);
-    for (const unit of isAda ? ["lovelace"] : [request.unit, "lovelace"]) {
-      const d = (vy[unit] ?? 0n) - (vx[unit] ?? 0n);
-      if (d !== 0n) return d > 0n ? 1 : -1;
-    }
-    return utxoKey(x) < utxoKey(y) ? -1 : utxoKey(x) > utxoKey(y) ? 1 : 0;
-  };
-  const select = (pool: UTxO[]) => {
-    const selected: UTxO[] = [];
-    for (const u of [...pool].sort(order)) {
-      selected.push(u);
-      const settled = settle(selected);
-      if (settled) return { selected, ...settled };
-    }
-    return null;
-  };
-
-  const owned = a.utxos.filter(spendable);
-  const available = owned.filter((u) => !a.reserved.has(utxoKey(u)));
-  const chosen = select(available);
-  if (!chosen) {
-    const all = select(owned);
-    if (all) {
-      throw new PaymentError(
-        "FUNDS_RESERVED",
-        "The treasury holds enough, but pending proposals hold the funds this payment needs. Wait for them, or pay less.",
-        { reservedUtxos: owned.filter((u) => a.reserved.has(utxoKey(u))).map(utxoKey) },
-      );
-    }
-    throw new PaymentError("INSUFFICIENT_TREASURY_FUNDS", insufficientMessage(available, recipientValue, isAda), {
-      available: sumOf(available).lovelace?.toString() ?? "0",
-    });
-  }
-
-  const outputs: TxOutput[] = [recipientOutput(recipientValue.lovelace!)];
-  if (!isZero(chosen.rest)) outputs.push(changeOutput(chosen.rest));
-  assertConserved(chosen.selected, outputs);
-  const refs = chosen.selected.map((u) => ({ txHash: u.input.txHash, index: u.input.outputIndex }));
   return {
-    inputs: chosen.selected,
-    refs,
-    outputs,
+    ...prepared,
     recipientValue,
     accompanyingLovelace: isAda ? 0n : recipientMin,
     debit: recipientValue,
-    remainder: chosen.rest,
     recipientMinLovelace: recipientMin,
-    digest: bytesToHex(spendDigest(a.accountHash, refs, outputs)),
   };
 }
 
 const sumOf = (us: readonly UTxO[]) => us.reduce((s, u) => add(s, valueOf(u)), { lovelace: 0n } as UnitAmounts);
 
-function insufficientMessage(available: readonly UTxO[], need: UnitAmounts, isAda: boolean): string {
-  const have = sumOf(available);
+function insufficientMessage(have: UnitAmounts, need: UnitAmounts, isAda: boolean): string {
   if (isAda && (have.lovelace ?? 0n) >= (need.lovelace ?? 0n) && !hasTokens(have)) {
     return (
       `Paying ${formatAda(need.lovelace!)} ADA would leave less in the treasury than a Cardano output must hold. ` +

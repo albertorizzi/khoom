@@ -32,11 +32,23 @@ jobs:
           node-version-file: .node-version
           cache: npm
 
+      # Same cache as ci.yml: aikup asks the GitHub API for the release, without
+      # a token, and shared runners often hit its rate limit.
+      - name: Cache Aiken
+        id: aiken-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.aiken
+          key: aiken-v1.1.24-${{ runner.os }}
+
       - name: Install Aiken
+        if: steps.aiken-cache.outputs.cache-hit != 'true'
         run: |
           npm install -g @aiken-lang/aikup
           aikup install v1.1.24
-          echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
+
+      - name: Put Aiken on the PATH
+        run: echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
 
       - name: Format
         working-directory: on-chain

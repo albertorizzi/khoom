@@ -10,7 +10,13 @@ import { addWitnesses, type BuiltTransaction, submitRecord } from "../chain/buil
 import { ChainError } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
-import { approvals, members, reservedUtxos, transactionSignatures, transactions } from "../db/schema.ts";
+import {
+  approvals,
+  members,
+  reservedUtxos,
+  transactionSignatures,
+  transactions,
+} from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { effectsOf } from "./effects.ts";
 import type { BuildInfo } from "./intents.ts";
@@ -284,7 +290,12 @@ export async function refreshTransaction(
  * moved it meanwhile. For a submit whose outcome was unknown, or a submitted one that went
  * missing from the mempool.
  */
-export async function resend(db: Db, chain: Chain, row: TransactionRow, log?: Log): Promise<TransactionRow> {
+export async function resend(
+  db: Db,
+  chain: Chain,
+  row: TransactionRow,
+  log?: Log,
+): Promise<TransactionRow> {
   const outcome = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select()
@@ -390,7 +401,11 @@ export async function addWitness(
       return { row: updated ?? locked, failure: null } as Outcome;
     }
     const [complete] = build
-      ? await tx.update(transactions).set({ build }).where(eq(transactions.id, locked.id)).returning()
+      ? await tx
+          .update(transactions)
+          .set({ build })
+          .where(eq(transactions.id, locked.id))
+          .returning()
       : [locked];
 
     // Submitted while the row is locked: a second witness or a poll arriving meanwhile waits

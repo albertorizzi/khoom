@@ -29,9 +29,14 @@ export function normaliseApproval(
 ): string | null {
   try {
     const recovered =
-      chain === "ethereum" ? recoverEthereumPublicKey(message, signature) : recoverBitcoinPublicKey(message, signature);
+      chain === "ethereum"
+        ? recoverEthereumPublicKey(message, signature)
+        : recoverBitcoinPublicKey(message, signature);
     if (recovered.toLowerCase() !== key.toLowerCase()) return null;
-    const rs = chain === "ethereum" ? fromEthereumWalletSignature(signature) : fromBitcoinWalletSignature(signature);
+    const rs =
+      chain === "ethereum"
+        ? fromEthereumWalletSignature(signature)
+        : fromBitcoinWalletSignature(signature);
     return verifyDigest(chain, key, hexToBytes(digest), rs) ? rs : null;
   } catch {
     return null;
@@ -51,8 +56,13 @@ export async function addApproval(
   // Expiry and inputs spent elsewhere are settled first: an approval of a dead proposal is refused.
   const current = await refresh(transaction);
   return db.transaction(async (tx) => {
-    const [row] = await tx.select().from(transactions).where(eq(transactions.id, current.id)).for("update");
-    if (!row || !isProposal(row.kind)) throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such proposal.");
+    const [row] = await tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.id, current.id))
+      .for("update");
+    if (!row || !isProposal(row.kind))
+      throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such proposal.");
     if (row.status !== "awaiting_approvals") {
       if (row.unsignedCbor) {
         throw apiError(
@@ -64,7 +74,9 @@ export async function addApproval(
       throw apiError(409, "TRANSACTION_EXPIRED", "This proposal no longer takes approvals.");
     }
     const intent = row.intent as ProposalIntent;
-    const index = intent.participants.find((i) => intent.settingsSnapshot.signers[i]?.memberId === member.id);
+    const index = intent.participants.find(
+      (i) => intent.settingsSnapshot.signers[i]?.memberId === member.id,
+    );
     const signer = index === undefined ? undefined : intent.settingsSnapshot.signers[index];
     if (index === undefined || !signer || signer.chain === "cardano") {
       throw apiError(
@@ -76,9 +88,19 @@ export async function addApproval(
     const [wallet] = await tx
       .select({ id: userWallets.id })
       .from(userWallets)
-      .where(and(eq(userWallets.userId, input.userId), eq(userWallets.chain, signer.chain), eq(userWallets.key, signer.key)));
+      .where(
+        and(
+          eq(userWallets.userId, input.userId),
+          eq(userWallets.chain, signer.chain),
+          eq(userWallets.key, signer.key),
+        ),
+      );
     if (!wallet) {
-      throw apiError(403, "APPROVAL_NOT_A_SIGNER", "Sign in with the wallet that signs for this treasury to approve.");
+      throw apiError(
+        403,
+        "APPROVAL_NOT_A_SIGNER",
+        "Sign in with the wallet that signs for this treasury to approve.",
+      );
     }
     const [already] = await tx
       .select({ id: approvals.id })
@@ -87,7 +109,13 @@ export async function addApproval(
     if (already) throw apiError(409, "ALREADY_SIGNED", "You have already approved this proposal.");
 
     const digest = row.digest!;
-    const rs = normaliseApproval(signer.chain, signer.key, digest, approvalMessageOf(digest), input.signature);
+    const rs = normaliseApproval(
+      signer.chain,
+      signer.key,
+      digest,
+      approvalMessageOf(digest),
+      input.signature,
+    );
     if (!rs) {
       throw apiError(
         400,

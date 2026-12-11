@@ -15,8 +15,8 @@ import { deserializeTx } from "@meshsdk/core-cst";
 import { and, count, desc, eq, inArray, lt, or } from "drizzle-orm";
 import { type StoredSettings, toSettingsView } from "../accounts/settings.ts";
 import { accounts, approvals, members, transactionSignatures, transactions } from "../db/schema.ts";
-import { approvalMessageOf, outputsView } from "./proposals.ts";
 import { type BuildInfo, isProposal, type ProposalIntent } from "./intents.ts";
+import { approvalMessageOf, outputsView } from "./proposals.ts";
 import type { DbOrTx, TransactionRow } from "./service.ts";
 
 export const PENDING_STATUSES = ["awaiting_approvals", "awaiting_signatures", "submitted"] as const;
@@ -46,27 +46,46 @@ async function load(db: DbOrTx, row: TransactionRow, userId: string) {
     .select({ signerIndex: approvals.signerIndex })
     .from(approvals)
     .where(eq(approvals.transactionId, row.id));
-  const [account] = row.accountId ? await db.select().from(accounts).where(eq(accounts.id, row.accountId)) : [];
+  const [account] = row.accountId
+    ? await db.select().from(accounts).where(eq(accounts.id, row.accountId))
+    : [];
   const [proposer] = row.proposedBy
     ? await db
         .select({ id: members.id, displayName: members.displayName })
         .from(members)
-        .where(and(eq(members.organizationId, row.organizationId), eq(members.userId, row.proposedBy)))
+        .where(
+          and(eq(members.organizationId, row.organizationId), eq(members.userId, row.proposedBy)),
+        )
     : [];
-  return { me: me ?? null, signatures, approved: new Set(approved.map((a) => a.signerIndex)), account, proposer };
+  return {
+    me: me ?? null,
+    signatures,
+    approved: new Set(approved.map((a) => a.signerIndex)),
+    account,
+    proposer,
+  };
 }
 
 async function namesOf(db: DbOrTx, ids: readonly string[]) {
   if (ids.length === 0) return new Map<string, string>();
-  const rows = await db.select({ id: members.id, displayName: members.displayName }).from(members).where(inArray(members.id, [...ids]));
+  const rows = await db
+    .select({ id: members.id, displayName: members.displayName })
+    .from(members)
+    .where(inArray(members.id, [...ids]));
   return new Map(rows.map((r) => [r.id, r.displayName]));
 }
 
 /** The full view of a transaction for the caller. */
-export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId: string): Promise<TransactionDetail> {
+export async function transactionDetail(
+  db: DbOrTx,
+  row: TransactionRow,
+  userId: string,
+): Promise<TransactionDetail> {
   const { me, signatures, approved, account, proposer } = await load(db, row, userId);
   const myKey = me?.signerKey?.toLowerCase() ?? null;
-  const witnessed = new Set(signatures.filter((s) => s.kind === "cardano_witness").map((s) => s.memberId));
+  const witnessed = new Set(
+    signatures.filter((s) => s.kind === "cardano_witness").map((s) => s.memberId),
+  );
   const build = (row.build ?? null) as BuildInfo | null;
   const accountSettings = account ? (account.settings as StoredSettings) : null;
 
@@ -77,13 +96,17 @@ export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId:
     if (build) missing = build.missing;
     else {
       const signedKeys = new Set(
-        (
-          witnessed.size === 0
-            ? []
-            : await db.select({ key: members.signerKey }).from(members).where(inArray(members.id, [...witnessed]))
+        (witnessed.size === 0
+          ? []
+          : await db
+              .select({ key: members.signerKey })
+              .from(members)
+              .where(inArray(members.id, [...witnessed]))
         ).map((m) => m.key?.toLowerCase()),
       );
-      missing = row.requiredSigners.filter((k) => !signedKeys.has(k)).map((keyHash) => ({ keyHash, roles: ["signer"] }));
+      missing = row.requiredSigners
+        .filter((k) => !signedKeys.has(k))
+        .map((keyHash) => ({ keyHash, roles: ["signer"] }));
     }
   }
 
@@ -114,8 +137,12 @@ export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId:
   if (isProposal(row.kind)) {
     const intent = row.intent as ProposalIntent;
     const stored = intent.settingsSnapshot;
-    const names = await namesOf(db, stored.signers.map((s) => s.memberId));
-    const signed = (memberId: string) => witnessed.has(memberId) || row.status === "submitted" || row.status === "confirmed";
+    const names = await namesOf(
+      db,
+      stored.signers.map((s) => s.memberId),
+    );
+    const signed = (memberId: string) =>
+      witnessed.has(memberId) || row.status === "submitted" || row.status === "confirmed";
     participants = intent.participants.map((index) => {
       const s = stored.signers[index]!;
       const state: Participant["state"] =
@@ -144,15 +171,19 @@ export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId:
     inputs = intent.inputs.map(({ txHash, outputIndex }) => ({ txHash, outputIndex }));
     outputs = outputsView(intent.outputs, account?.address ?? "");
     settingsRef = intent.settingsRef;
-    const externalsDone = participants.every((p) => p.chain === "cardano" || p.state === "approved");
+    const externalsDone = participants.every(
+      (p) => p.chain === "cardano" || p.state === "approved",
+    );
     if (row.status === "awaiting_approvals") {
       phase = externalsDone ? "ready_to_build" : "external_approvals";
       const mine = participants.find((p) => p.memberId === me?.id);
-      if (mine && mine.chain !== "cardano" && mine.state === "waiting_approval") myAction = "approve";
+      if (mine && mine.chain !== "cardano" && mine.state === "waiting_approval")
+        myAction = "approve";
       else if (row.proposedBy === userId && externalsDone) myAction = "build";
     } else if (row.status === "awaiting_signatures") {
       phase = missing.length === 0 ? "sending" : "cardano_signatures";
-      if (myKey && missing.some((k) => k.keyHash === myKey) && me?.signerType === "cardano") myAction = "sign";
+      if (myKey && missing.some((k) => k.keyHash === myKey) && me?.signerType === "cardano")
+        myAction = "sign";
     } else {
       phase = row.status;
     }
@@ -161,12 +192,19 @@ export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId:
     digest = null;
     if (row.status === "awaiting_signatures") {
       phase = missing.length === 0 ? "sending" : "cardano_signatures";
-      if (myKey && me?.signerType === "cardano" && missing.some((k) => k.keyHash === myKey)) myAction = "sign";
+      if (myKey && me?.signerType === "cardano" && missing.some((k) => k.keyHash === myKey))
+        myAction = "sign";
     } else phase = row.status === "awaiting_approvals" ? "external_approvals" : row.status;
   }
 
   const treasurySigners = accountSettings
-    ? toSettingsView(accountSettings, await namesOf(db, accountSettings.signers.map((s) => s.memberId))).signers
+    ? toSettingsView(
+        accountSettings,
+        await namesOf(
+          db,
+          accountSettings.signers.map((s) => s.memberId),
+        ),
+      ).signers
     : [];
 
   return {
@@ -184,7 +222,10 @@ export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId:
     approvals: { collected, required },
     myAction,
     txHash: row.txHash,
-    error: row.errorCode || row.error ? { code: row.errorCode ?? "CHAIN_ERROR", message: row.error ?? row.errorCode ?? "" } : null,
+    error:
+      row.errorCode || row.error
+        ? { code: row.errorCode ?? "CHAIN_ERROR", message: row.error ?? row.errorCode ?? "" }
+        : null,
     participants,
     treasurySigners,
     threshold: row.threshold,
@@ -203,7 +244,11 @@ export async function transactionDetail(db: DbOrTx, row: TransactionRow, userId:
 const DEFAULT_LIMIT = 20;
 
 function statusesOf(filter: TransactionFilter) {
-  return filter === "pending" ? [...PENDING_STATUSES] : filter === "history" ? [...HISTORY_STATUSES] : [...PENDING_STATUSES, ...HISTORY_STATUSES];
+  return filter === "pending"
+    ? [...PENDING_STATUSES]
+    : filter === "history"
+      ? [...HISTORY_STATUSES]
+      : [...PENDING_STATUSES, ...HISTORY_STATUSES];
 }
 
 function decodeCursor(cursor: string | undefined): { at: Date; id: string } | null {
@@ -224,7 +269,13 @@ const encodeCursor = (row: TransactionRow) =>
 /** A page of a treasury's transactions, newest first, and how many are pending. */
 export async function listTransactions(
   db: DbOrTx,
-  input: { accountId: string; userId: string; filter?: TransactionFilter; cursor?: string; limit?: number },
+  input: {
+    accountId: string;
+    userId: string;
+    filter?: TransactionFilter;
+    cursor?: string;
+    limit?: number;
+  },
 ): Promise<TransactionList> {
   const limit = input.limit ?? DEFAULT_LIMIT;
   const after = decodeCursor(input.cursor);
@@ -237,7 +288,10 @@ export async function listTransactions(
         eq(transactions.accountId, input.accountId),
         inArray(transactions.status, statuses),
         after
-          ? or(lt(transactions.createdAt, after.at), and(eq(transactions.createdAt, after.at), lt(transactions.id, after.id)))
+          ? or(
+              lt(transactions.createdAt, after.at),
+              and(eq(transactions.createdAt, after.at), lt(transactions.id, after.id)),
+            )
           : undefined,
       ),
     )
@@ -247,12 +301,18 @@ export async function listTransactions(
   const [pending] = await db
     .select({ n: count() })
     .from(transactions)
-    .where(and(eq(transactions.accountId, input.accountId), inArray(transactions.status, [...PENDING_STATUSES])));
+    .where(
+      and(
+        eq(transactions.accountId, input.accountId),
+        inArray(transactions.status, [...PENDING_STATUSES]),
+      ),
+    );
   const items = [];
   for (const row of page) items.push(await transactionDetail(db, row, input.userId));
   return {
     items,
-    nextCursor: rows.length > limit && page.length > 0 ? encodeCursor(page[page.length - 1]!) : null,
+    nextCursor:
+      rows.length > limit && page.length > 0 ? encodeCursor(page[page.length - 1]!) : null,
     pendingCount: pending?.n ?? 0,
   };
 }

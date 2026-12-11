@@ -86,7 +86,8 @@ export async function buildProposal(
   const byRef = new Map(input.utxos.map((u) => [refKey(u.input), u]));
   const settingsUtxo = byRef.get(refKey(intent.settingsRef));
   const spent = intent.inputs.map((i) => byRef.get(refKey(i)));
-  if (!settingsUtxo || spent.some((u) => !u)) throw new Error("the approved inputs are not all on chain");
+  if (!settingsUtxo || spent.some((u) => !u))
+    throw new Error("the approved inputs are not all on chain");
   const cardanoSigners = intent.participants
     .map((i) => intent.settingsSnapshot.signers[i]!)
     .filter((s) => s.chain === "cardano")
@@ -107,7 +108,11 @@ export async function buildProposal(
     const time = unlockTime(settings, ruleScript("unlock_after", chain.networkId).hash);
     if (time !== null) {
       if (time > BigInt(now)) {
-        throw apiError(422, "UNSUPPORTED_SPEND_RULE", `This treasury's funds are locked until ${new Date(Number(time)).toISOString()}.`);
+        throw apiError(
+          422,
+          "UNSUPPORTED_SPEND_RULE",
+          `This treasury's funds are locked until ${new Date(Number(time)).toISOString()}.`,
+        );
       }
       from = Number(time);
     }
@@ -140,7 +145,10 @@ export async function buildProposal(
   try {
     const body = checkFinalBody(built.unsignedCbor, {
       approvedRefs: intent.inputs.map((i) => ({ txHash: i.txHash, index: i.outputIndex })),
-      settingsRef: intent.kind === "spend" ? { txHash: intent.settingsRef.txHash, index: intent.settingsRef.outputIndex } : undefined,
+      settingsRef:
+        intent.kind === "spend"
+          ? { txHash: intent.settingsRef.txHash, index: intent.settingsRef.outputIndex }
+          : undefined,
       outputs,
       networkId: chain.networkId,
       accountKeys: cardanoSigners,

@@ -26,18 +26,32 @@ import {
   settingsOutput,
   spendDigest,
   storeOutputs,
-  valueOf,
+  valueOf as utxoValue,
 } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
 import { and, eq, inArray } from "drizzle-orm";
-import { resolveSettings, type SignerCandidate, type StoredSettings, sameSettings, settingsOfDatum, toAccountSettings, toSettingsView } from "../accounts/settings.ts";
+import {
+  resolveSettings,
+  type SignerCandidate,
+  type StoredSettings,
+  sameSettings,
+  settingsOfDatum,
+  toAccountSettings,
+  toSettingsView,
+} from "../accounts/settings.ts";
 import { type AccountRow, requireAccount } from "../accounts/views.ts";
 import { chainGuard } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
 import { members, reservedUtxos, transactions, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { type ProposalIntent, refKeyOf, type SettingsChangeIntent, type SpendIntent, type StoredInput } from "./intents.ts";
+import {
+  type ProposalIntent,
+  refKeyOf,
+  type SettingsChangeIntent,
+  type SpendIntent,
+  type StoredInput,
+} from "./intents.ts";
 
 type MemberRow = typeof members.$inferSelect;
 
@@ -67,7 +81,9 @@ const utxoKey = (u: UTxO) => `${u.input.txHash}#${u.input.outputIndex}`;
 /** The settings UTxO among a treasury's UTxOs, or null. */
 export function findSettingsUtxo(utxos: readonly UTxO[], scriptHash: string): UTxO | null {
   const nft = scriptHash + SETTINGS_TOKEN_NAME;
-  return utxos.find((u) => u.output.amount.some((a) => a.unit === nft && a.quantity === "1")) ?? null;
+  return (
+    utxos.find((u) => u.output.amount.some((a) => a.unit === nft && a.quantity === "1")) ?? null
+  );
 }
 
 /**
@@ -75,21 +91,38 @@ export function findSettingsUtxo(utxos: readonly UTxO[], scriptHash: string): UT
  * Cardano key, verified as one of their wallets, is a current signer of it. Then reads the
  * treasury's UTxOs and checks that its settings on chain are the ones Khoom holds.
  */
-export async function proposalContext(db: Db, chain: Chain, accountId: string, userId: string): Promise<ProposalContext> {
+export async function proposalContext(
+  db: Db,
+  chain: Chain,
+  accountId: string,
+  userId: string,
+): Promise<ProposalContext> {
   const { account, member: me } = await requireAccount(db, accountId, userId, { admin: true });
   if (account.status !== "active") {
-    throw apiError(409, "ACCOUNT_NOT_ACTIVE", "This treasury is not active yet: finish its creation first.");
+    throw apiError(
+      409,
+      "ACCOUNT_NOT_ACTIVE",
+      "This treasury is not active yet: finish its creation first.",
+    );
   }
   const stored = account.settings as StoredSettings;
   const key = me.signerType === "cardano" ? me.signerKey?.toLowerCase() : undefined;
   const proposerIndex = key
-    ? stored.signers.findIndex((s) => s.memberId === me.id && s.chain === "cardano" && s.key === key)
+    ? stored.signers.findIndex(
+        (s) => s.memberId === me.id && s.chain === "cardano" && s.key === key,
+      )
     : -1;
   const [wallet] = key
     ? await db
         .select({ id: userWallets.id })
         .from(userWallets)
-        .where(and(eq(userWallets.userId, userId), eq(userWallets.chain, "cardano"), eq(userWallets.key, key)))
+        .where(
+          and(
+            eq(userWallets.userId, userId),
+            eq(userWallets.chain, "cardano"),
+            eq(userWallets.key, key),
+          ),
+        )
     : [];
   if (proposerIndex < 0 || !wallet) {
     throw apiError(
@@ -103,7 +136,11 @@ export async function proposalContext(db: Db, chain: Chain, accountId: string, u
   const settingsUtxo = findSettingsUtxo(utxos, account.scriptHash);
   const onChain = settingsOfDatum(settingsUtxo?.output.plutusData);
   if (!settingsUtxo || !onChain) {
-    throw apiError(409, "SETTINGS_CHANGED", "The treasury's settings cannot be read on chain. Try again in a moment.");
+    throw apiError(
+      409,
+      "SETTINGS_CHANGED",
+      "The treasury's settings cannot be read on chain. Try again in a moment.",
+    );
   }
   if (!sameSettings(onChain, toAccountSettings(stored))) {
     throw apiError(
@@ -116,19 +153,35 @@ export async function proposalContext(db: Db, chain: Chain, accountId: string, u
   const reserved = new Set(
     keys.length === 0
       ? []
-      : (await db.select({ utxo: reservedUtxos.utxo }).from(reservedUtxos).where(inArray(reservedUtxos.utxo, keys))).map(
-          (r) => r.utxo,
-        ),
+      : (
+          await db
+            .select({ utxo: reservedUtxos.utxo })
+            .from(reservedUtxos)
+            .where(inArray(reservedUtxos.utxo, keys))
+        ).map((r) => r.utxo),
   );
   const { params } = await chainGuard(() => chain.builder.chain());
-  return { account, me, stored, proposerIndex, utxos, settingsUtxo, reserved, coinsPerUtxoSize: params.coinsPerUtxoSize };
+  return {
+    account,
+    me,
+    stored,
+    proposerIndex,
+    utxos,
+    settingsUtxo,
+    reserved,
+    coinsPerUtxoSize: params.coinsPerUtxoSize,
+  };
 }
 
 /**
  * The approving group: exactly M current signers, the proposer among them, as ascending
  * indices. Without a choice, the proposer then the next signers in the on-chain order.
  */
-export function resolveParticipants(stored: StoredSettings, proposerIndex: number, approverMemberIds?: readonly string[]): number[] {
+export function resolveParticipants(
+  stored: StoredSettings,
+  proposerIndex: number,
+  approverMemberIds?: readonly string[],
+): number[] {
   const m = stored.threshold;
   if (!approverMemberIds) {
     const others = stored.signers.map((_, i) => i).filter((i) => i !== proposerIndex);
@@ -136,10 +189,13 @@ export function resolveParticipants(stored: StoredSettings, proposerIndex: numbe
   }
   const indices = approverMemberIds.map((id) => stored.signers.findIndex((s) => s.memberId === id));
   const invalid = (why: string) => apiError(400, "INVALID_APPROVERS", why);
-  if (indices.some((i) => i < 0)) throw invalid("Every approver must be a current signer of this treasury.");
+  if (indices.some((i) => i < 0))
+    throw invalid("Every approver must be a current signer of this treasury.");
   if (new Set(indices).size !== indices.length) throw invalid("An approver is listed twice.");
-  if (indices.length !== m) throw invalid(`Choose exactly ${m} approvers: this treasury needs ${m} signatures.`);
-  if (!indices.includes(proposerIndex)) throw invalid("You prepare and sign this transaction: keep yourself among the approvers.");
+  if (indices.length !== m)
+    throw invalid(`Choose exactly ${m} approvers: this treasury needs ${m} signatures.`);
+  if (!indices.includes(proposerIndex))
+    throw invalid("You prepare and sign this transaction: keep yourself among the approvers.");
   return [...indices].sort((a, b) => a - b);
 }
 
@@ -161,12 +217,20 @@ export function ruleScriptsOf(stored: StoredSettings, networkId: 0 | 1) {
 
 async function memberNames(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
-  const rows = await db.select({ id: members.id, displayName: members.displayName }).from(members).where(inArray(members.id, [...ids]));
+  const rows = await db
+    .select({ id: members.id, displayName: members.displayName })
+    .from(members)
+    .where(inArray(members.id, [...ids]));
   return new Map(rows.map((r) => [r.id, r.displayName]));
 }
 
 /** Participant rows of a group before anyone has approved. */
-function initialParticipants(stored: StoredSettings, indices: number[], proposerIndex: number, names: Map<string, string>): Participant[] {
+function initialParticipants(
+  stored: StoredSettings,
+  indices: number[],
+  proposerIndex: number,
+  names: Map<string, string>,
+): Participant[] {
   return indices.map((index) => {
     const s = stored.signers[index]!;
     return {
@@ -184,11 +248,14 @@ function initialParticipants(stored: StoredSettings, indices: number[], proposer
 const storedInput = (u: UTxO): StoredInput => ({
   txHash: u.input.txHash,
   outputIndex: u.input.outputIndex,
-  assets: amountsView(valueOf(u)),
+  assets: amountsView(utxoValue(u)),
 });
 
 /** The approved outputs as the API states them. */
-export function outputsView(outputs: ProposalIntent["outputs"], accountAddress: string): ApprovedOutput[] {
+export function outputsView(
+  outputs: ProposalIntent["outputs"],
+  accountAddress: string,
+): ApprovedOutput[] {
   return outputs.map((o) => ({
     address: o.address,
     assets: o.assets,
@@ -204,14 +271,25 @@ function previewHashOf(content: unknown): string {
 
 const mapPaymentError = (error: unknown): never => {
   if (error instanceof PaymentError) {
-    const status = error.code === "FUNDS_RESERVED" ? 409 : error.code === "INSUFFICIENT_TREASURY_FUNDS" ? 422 : 400;
+    const status =
+      error.code === "FUNDS_RESERVED"
+        ? 409
+        : error.code === "INSUFFICIENT_TREASURY_FUNDS"
+          ? 422
+          : 400;
     throw apiError(status, error.code, error.message);
   }
   throw error;
 };
 
 /** Prepares a payment for review: the intent it would store, and the preview. */
-async function prepareSpend(db: Db, chain: Chain, ctx: ProposalContext, request: SpendRequest, approverMemberIds?: readonly string[]) {
+async function prepareSpend(
+  db: Db,
+  chain: Chain,
+  ctx: ProposalContext,
+  request: SpendRequest,
+  approverMemberIds?: readonly string[],
+) {
   ruleScriptsOf(ctx.stored, chain.networkId);
   const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
   let prepared: ReturnType<typeof preparePayment>;
@@ -222,14 +300,21 @@ async function prepareSpend(db: Db, chain: Chain, ctx: ProposalContext, request:
       networkId: chain.networkId,
       utxos: ctx.utxos,
       reserved: ctx.reserved,
-      request: { recipient: request.recipient, unit: request.unit, quantity: BigInt(request.quantity) },
+      request: {
+        recipient: request.recipient,
+        unit: request.unit,
+        quantity: BigInt(request.quantity),
+      },
       coinsPerUtxoSize: ctx.coinsPerUtxoSize,
     });
   } catch (error) {
     return mapPaymentError(error);
   }
   const outputs = storeOutputs(prepared.outputs, chain.networkId);
-  const settingsRef = { txHash: ctx.settingsUtxo.input.txHash, outputIndex: ctx.settingsUtxo.input.outputIndex };
+  const settingsRef = {
+    txHash: ctx.settingsUtxo.input.txHash,
+    outputIndex: ctx.settingsUtxo.input.outputIndex,
+  };
   const inputs = prepared.inputs.map(storedInput);
   const purpose = request.purpose?.trim() || null;
   const summary = {
@@ -243,7 +328,14 @@ async function prepareSpend(db: Db, chain: Chain, ctx: ProposalContext, request:
     purpose,
   };
   const keys = participants.map((i) => ctx.stored.signers[i]!.key);
-  const previewHash = previewHashOf({ kind: "spend", request: summary, keys, settingsRef, inputs, outputs });
+  const previewHash = previewHashOf({
+    kind: "spend",
+    request: summary,
+    keys,
+    settingsRef,
+    inputs,
+    outputs,
+  });
   const intent: SpendIntent = {
     version: 1,
     kind: "spend",
@@ -275,8 +367,19 @@ async function prepareSettingsChange(
     await db
       .select()
       .from(members)
-      .where(and(eq(members.organizationId, ctx.account.organizationId), inArray(members.id, request.signerMemberIds)))
-  ).map((m) => ({ memberId: m.id, displayName: m.displayName, isSigner: m.isSigner, chain: m.signerType, key: m.signerKey }));
+      .where(
+        and(
+          eq(members.organizationId, ctx.account.organizationId),
+          inArray(members.id, request.signerMemberIds),
+        ),
+      )
+  ).map((m) => ({
+    memberId: m.id,
+    displayName: m.displayName,
+    isSigner: m.isSigner,
+    chain: m.signerType,
+    key: m.signerKey,
+  }));
   const next = resolveSettings({
     signerMemberIds: request.signerMemberIds,
     threshold: request.threshold,
@@ -288,16 +391,29 @@ async function prepareSettingsChange(
   }
   const settingsKey = utxoKey(ctx.settingsUtxo);
   if (ctx.reserved.has(settingsKey)) {
-    throw apiError(409, "FUNDS_RESERVED", "Another settings change of this treasury is pending: wait for it first.");
+    throw apiError(
+      409,
+      "FUNDS_RESERVED",
+      "Another settings change of this treasury is pending: wait for it first.",
+    );
   }
-  const value = valueOf(ctx.settingsUtxo);
+  const value = utxoValue(ctx.settingsUtxo);
   const nft = ctx.account.scriptHash + SETTINGS_TOKEN_NAME;
   if (Object.entries(value).some(([unit, q]) => unit !== "lovelace" && unit !== nft && q > 0n)) {
-    throw apiError(422, "SETTINGS_TOPUP_REQUIRED", "The settings UTxO holds other tokens; they must be moved before changing the settings.");
+    throw apiError(
+      422,
+      "SETTINGS_TOPUP_REQUIRED",
+      "The settings UTxO holds other tokens; they must be moved before changing the settings.",
+    );
   }
   const lovelace = value.lovelace ?? 0n;
   const address = fromBech32(ctx.account.address);
-  const out = settingsOutput({ code: "", hash: ctx.account.scriptHash, rewardAddress: "" }, address, next.settings, lovelace);
+  const out = settingsOutput(
+    { code: "", hash: ctx.account.scriptHash, rewardAddress: "" },
+    address,
+    next.settings,
+    lovelace,
+  );
   const needed = minLovelace(out, chain.networkId, ctx.coinsPerUtxoSize);
   if (needed > lovelace) {
     throw apiError(
@@ -306,20 +422,42 @@ async function prepareSettingsChange(
       `These settings need ${needed} lovelace with the settings token, and it holds ${lovelace}. Choose fewer signers.`,
     );
   }
-  const settingsRef = { txHash: ctx.settingsUtxo.input.txHash, outputIndex: ctx.settingsUtxo.input.outputIndex };
+  const settingsRef = {
+    txHash: ctx.settingsUtxo.input.txHash,
+    outputIndex: ctx.settingsUtxo.input.outputIndex,
+  };
   const outputs = storeOutputs([out], chain.networkId);
-  const digest = Buffer.from(spendDigest(ctx.account.scriptHash, [{ txHash: settingsRef.txHash, index: settingsRef.outputIndex }], [out])).toString("hex");
-  const names = await memberNames(db, [...ctx.stored.signers.map((s) => s.memberId), ...next.stored.signers.map((s) => s.memberId)]);
+  const digest = Buffer.from(
+    spendDigest(
+      ctx.account.scriptHash,
+      [{ txHash: settingsRef.txHash, index: settingsRef.outputIndex }],
+      [out],
+    ),
+  ).toString("hex");
+  const names = await memberNames(db, [
+    ...ctx.stored.signers.map((s) => s.memberId),
+    ...next.stored.signers.map((s) => s.memberId),
+  ]);
   const purpose = request.purpose?.trim() || null;
   const summary = {
     kind: "settings_change" as const,
     before: { signers: toSettingsView(ctx.stored, names).signers, threshold: ctx.stored.threshold },
-    after: { signers: toSettingsView(next.stored, names).signers, threshold: next.stored.threshold },
+    after: {
+      signers: toSettingsView(next.stored, names).signers,
+      threshold: next.stored.threshold,
+    },
     purpose,
   };
   const inputs = [storedInput(ctx.settingsUtxo)];
   const keys = participants.map((i) => ctx.stored.signers[i]!.key);
-  const previewHash = previewHashOf({ kind: "settings_change", next: next.stored, keys, settingsRef, inputs, outputs });
+  const previewHash = previewHashOf({
+    kind: "settings_change",
+    next: next.stored,
+    keys,
+    settingsRef,
+    inputs,
+    outputs,
+  });
   const intent: SettingsChangeIntent = {
     version: 1,
     kind: "settings_change",
@@ -353,7 +491,10 @@ export async function previewProposal(
 ): Promise<TransactionPreview> {
   const ctx = await proposalContext(db, chain, input.accountId, input.userId);
   const { intent } = await prepare(db, chain, ctx, input.body);
-  const names = await memberNames(db, ctx.stored.signers.map((s) => s.memberId));
+  const names = await memberNames(
+    db,
+    ctx.stored.signers.map((s) => s.memberId),
+  );
   return {
     kind: intent.kind,
     summary: intent.summary,
@@ -411,12 +552,18 @@ export async function createProposal(
         })
         .returning({ id: transactions.id });
       if (!row) throw new Error("the proposal was not stored");
-      await tx.insert(reservedUtxos).values(intent.inputs.map((i) => ({ utxo: refKeyOf(i), transactionId: row.id })));
+      await tx
+        .insert(reservedUtxos)
+        .values(intent.inputs.map((i) => ({ utxo: refKeyOf(i), transactionId: row.id })));
       return row.id;
     });
   } catch (error) {
     if (!isReservationConflict(error)) throw error;
-    throw apiError(409, "FUNDS_RESERVED", "Another proposal took these funds a moment ago. Review the proposal again.");
+    throw apiError(
+      409,
+      "FUNDS_RESERVED",
+      "Another proposal took these funds a moment ago. Review the proposal again.",
+    );
   }
 }
 

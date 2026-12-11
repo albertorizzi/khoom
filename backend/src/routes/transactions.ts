@@ -42,7 +42,13 @@ export const transactionRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
   app.post(
     "/api/accounts/:accountId/transactions/preview",
-    { schema: { params: AccountParams, body: PreviewTransaction, response: { 200: TransactionPreview } } },
+    {
+      schema: {
+        params: AccountParams,
+        body: PreviewTransaction,
+        response: { 200: TransactionPreview },
+      },
+    },
     async (request) =>
       previewProposal(db, app.requireChain(), {
         accountId: request.params.accountId,
@@ -53,7 +59,13 @@ export const transactionRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
   app.post(
     "/api/accounts/:accountId/transactions",
-    { schema: { params: AccountParams, body: CreateTransaction, response: { 200: TransactionDetail } } },
+    {
+      schema: {
+        params: AccountParams,
+        body: CreateTransaction,
+        response: { 200: TransactionDetail },
+      },
+    },
     async (request) => {
       const userId = sessionUserId(request);
       const id = await createProposal(db, app.requireChain(), {
@@ -67,7 +79,13 @@ export const transactionRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
   app.get(
     "/api/accounts/:accountId/transactions",
-    { schema: { params: AccountParams, querystring: TransactionListQuery, response: { 200: TransactionList } } },
+    {
+      schema: {
+        params: AccountParams,
+        querystring: TransactionListQuery,
+        response: { 200: TransactionList },
+      },
+    },
     async (request) => {
       const userId = sessionUserId(request);
       const { account } = await requireAccount(db, request.params.accountId, userId);
@@ -88,7 +106,13 @@ export const transactionRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
   app.post(
     "/api/transactions/:id/approvals",
-    { schema: { params: TransactionParams, body: AddApproval, response: { 200: TransactionDetail } } },
+    {
+      schema: {
+        params: TransactionParams,
+        body: AddApproval,
+        response: { 200: TransactionDetail },
+      },
+    },
     async (request) => {
       const userId = sessionUserId(request);
       const row = await addApproval(
@@ -102,7 +126,13 @@ export const transactionRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
   app.post(
     "/api/transactions/:id/build",
-    { schema: { params: TransactionParams, body: BuildTransaction, response: { 200: TransactionDetail } } },
+    {
+      schema: {
+        params: TransactionParams,
+        body: BuildTransaction,
+        response: { 200: TransactionDetail },
+      },
+    },
     async (request) => {
       const userId = sessionUserId(request);
       const row = await buildTransaction(db, app.requireChain(), {
@@ -117,7 +147,9 @@ export const transactionRoutes: FastifyPluginAsyncTypebox = async (app) => {
 
   app.post(
     "/api/transactions/:id/witnesses",
-    { schema: { params: TransactionParams, body: AddWitness, response: { 200: TransactionDetail } } },
+    {
+      schema: { params: TransactionParams, body: AddWitness, response: { 200: TransactionDetail } },
+    },
     async (request) => {
       const userId = sessionUserId(request);
       const row = await addWitness(db, app.requireChain(), {

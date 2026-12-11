@@ -67,10 +67,17 @@ const settingsChange: TransactionEffects = {
   async confirmed(tx, row) {
     if (!row.accountId) return;
     const intent = row.intent as SettingsChangeIntent;
-    await tx.update(accounts).set({ settings: intent.nextSettings }).where(eq(accounts.id, row.accountId));
+    await tx
+      .update(accounts)
+      .set({ settings: intent.nextSettings })
+      .where(eq(accounts.id, row.accountId));
     await tx.delete(accountMembers).where(eq(accountMembers.accountId, row.accountId));
     await tx.insert(accountMembers).values(
-      intent.nextSettings.signers.map((s, signerIndex) => ({ accountId: row.accountId!, memberId: s.memberId, signerIndex })),
+      intent.nextSettings.signers.map((s, signerIndex) => ({
+        accountId: row.accountId!,
+        memberId: s.memberId,
+        signerIndex,
+      })),
     );
     const voided = await tx
       .update(transactions)

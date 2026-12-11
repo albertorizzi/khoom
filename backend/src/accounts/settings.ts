@@ -8,8 +8,8 @@ import {
   accountSettingsData,
   accountSettingsFromData,
   deserialiseHex,
-  type SpendRule,
   type Signer,
+  type SpendRule,
   serialiseHex,
   validateSettings,
 } from "@khoom/off-chain";
@@ -36,7 +36,11 @@ export type StoredRule = { script: string; config: string };
  * attached at creation, so the list is empty until a settings change adds one; a settings
  * change keeps them as they are.
  */
-export type StoredSettings = { signers: StoredSigner[]; threshold: number; spendRules: StoredRule[] };
+export type StoredSettings = {
+  signers: StoredSigner[];
+  threshold: number;
+  spendRules: StoredRule[];
+};
 
 /**
  * The on-chain order: Cardano keys first (the ones that also witness transaction bodies), then

@@ -8,10 +8,10 @@
 // chain state; expiry only from a reliable observation (a body that may have been submitted is
 // expired only once the chain is past its validity slot without it).
 import { and, eq, inArray } from "drizzle-orm";
-import { accounts, transactions } from "../db/schema.ts";
-import type { Db } from "../db/client.ts";
 import { ChainError } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
+import type { Db } from "../db/client.ts";
+import { accounts, transactions } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { type BuildInfo, isProposal, type ProposalIntent, refKeyOf } from "./intents.ts";
 import {
@@ -61,30 +61,48 @@ export async function expireTransaction(
   return (db as Db).transaction(run);
 }
 
-const outage = (error: unknown) => error instanceof ChainError && (error.retryable || error.code === "CHAIN_UNAVAILABLE");
+const outage = (error: unknown) =>
+  error instanceof ChainError && (error.retryable || error.code === "CHAIN_UNAVAILABLE");
 
 async function accountAddress(db: DbOrTx, accountId: string | null) {
   if (!accountId) return null;
-  const [account] = await db.select({ address: accounts.address }).from(accounts).where(eq(accounts.id, accountId));
+  const [account] = await db
+    .select({ address: accounts.address })
+    .from(accounts)
+    .where(eq(accounts.id, accountId));
   return account?.address ?? null;
 }
 
 /** Brings a proposal up to date. `null` chain: only what needs no chain (time expiry). */
-async function reconcileProposal(db: Db, chain: Chain | null, row: TransactionRow, log?: Log): Promise<TransactionRow> {
+async function reconcileProposal(
+  db: Db,
+  chain: Chain | null,
+  row: TransactionRow,
+  log?: Log,
+): Promise<TransactionRow> {
   const intent = row.intent as ProposalIntent;
   const now = Date.now();
 
   if (row.status === "awaiting_approvals") {
     if (row.proposalExpiresAt && row.proposalExpiresAt.getTime() <= now) {
-      return expireTransaction(db, row, "TRANSACTION_EXPIRED", "It was not prepared within 24 hours of being proposed.");
+      return expireTransaction(
+        db,
+        row,
+        "TRANSACTION_EXPIRED",
+        "It was not prepared within 24 hours of being proposed.",
+      );
     }
     if (!chain) return row;
     const address = await accountAddress(db, row.accountId);
     if (!address) return row;
     try {
-      const live = new Set((await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`));
-      if (!live.has(refKeyOf(intent.settingsRef))) return expireTransaction(db, row, "SETTINGS_CHANGED");
-      if (intent.inputs.some((i) => !live.has(refKeyOf(i)))) return expireTransaction(db, row, "INPUTS_SPENT");
+      const live = new Set(
+        (await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`),
+      );
+      if (!live.has(refKeyOf(intent.settingsRef)))
+        return expireTransaction(db, row, "SETTINGS_CHANGED");
+      if (intent.inputs.some((i) => !live.has(refKeyOf(i))))
+        return expireTransaction(db, row, "INPUTS_SPENT");
     } catch (error) {
       if (outage(error)) {
         log?.warn({ err: error, transactionId: row.id }, "reconciliation read failed; will retry");
@@ -95,7 +113,8 @@ async function reconcileProposal(db: Db, chain: Chain | null, row: TransactionRo
     return row;
   }
 
-  if ((row.status !== "awaiting_signatures" && row.status !== "submitted") || !row.txHash || !chain) return row;
+  if ((row.status !== "awaiting_signatures" && row.status !== "submitted") || !row.txHash || !chain)
+    return row;
   const build = row.build as BuildInfo | null;
   try {
     let status = await chain.txStatus(row.txHash);
@@ -107,9 +126,13 @@ async function reconcileProposal(db: Db, chain: Chain | null, row: TransactionRo
           tx,
           row,
           row.builtRecord ?? "",
-          new ChainError("SCRIPT_FAILED", "A script refused the transaction on chain; only the collateral was taken.", {
-            statusCode: 422,
-          }),
+          new ChainError(
+            "SCRIPT_FAILED",
+            "A script refused the transaction on chain; only the collateral was taken.",
+            {
+              statusCode: 422,
+            },
+          ),
         ),
       );
     }
@@ -117,17 +140,27 @@ async function reconcileProposal(db: Db, chain: Chain | null, row: TransactionRo
     if (build) {
       const tip = await chain.tipSlot();
       if (tip >= build.invalidHereafter) {
-        return expireTransaction(db, row, "TRANSACTION_EXPIRED", "Its validity window ended before it reached the chain.");
+        return expireTransaction(
+          db,
+          row,
+          "TRANSACTION_EXPIRED",
+          "Its validity window ended before it reached the chain.",
+        );
       }
     }
-    const uncertain = row.status === "awaiting_signatures" && row.error !== null && !!row.builtRecord;
+    const uncertain =
+      row.status === "awaiting_signatures" && row.error !== null && !!row.builtRecord;
     const stale =
-      row.status === "submitted" && row.submittedAt !== null && now - row.submittedAt.getTime() > RESUBMIT_AFTER_MS;
+      row.status === "submitted" &&
+      row.submittedAt !== null &&
+      now - row.submittedAt.getTime() > RESUBMIT_AFTER_MS;
     if (uncertain || stale) return resend(db, chain, row, log);
     if (row.status === "awaiting_signatures") {
       const address = await accountAddress(db, row.accountId);
       if (address) {
-        const live = new Set((await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`));
+        const live = new Set(
+          (await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`),
+        );
         if (intent.inputs.some((i) => !live.has(refKeyOf(i)))) {
           // Its own inclusion would spend them too: ask once more before calling it a conflict.
           const again = await chain.txStatus(row.txHash);
@@ -160,8 +193,13 @@ async function outcomeOfIncluded(
 ): Promise<"valid" | "invalid"> {
   const address = await accountAddress(db, row.accountId);
   if (!address) return "valid";
-  const live = new Set((await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`));
-  const approved = [...intent.inputs.map(refKeyOf), ...(intent.kind === "settings_change" ? [refKeyOf(intent.settingsRef)] : [])];
+  const live = new Set(
+    (await chain.utxosAt(address)).map((u) => `${u.input.txHash}#${u.input.outputIndex}`),
+  );
+  const approved = [
+    ...intent.inputs.map(refKeyOf),
+    ...(intent.kind === "settings_change" ? [refKeyOf(intent.settingsRef)] : []),
+  ];
   return approved.some((ref) => live.has(ref)) ? "invalid" : "valid";
 }
 
@@ -178,7 +216,12 @@ export async function reconcileTransaction(
 }
 
 /** One pass over pending transactions, oldest first. */
-export async function reconcilePending(db: Db, chain: Chain | null, log?: Log, limit = 100): Promise<number> {
+export async function reconcilePending(
+  db: Db,
+  chain: Chain | null,
+  log?: Log,
+  limit = 100,
+): Promise<number> {
   const rows = await db
     .select()
     .from(transactions)
@@ -199,7 +242,12 @@ export async function reconcilePending(db: Db, chain: Chain | null, log?: Log, l
  * Runs `reconcilePending` now and every `intervalMs`, never two passes at once. Returns the
  * function that stops it.
  */
-export function startReconciler(db: Db, chain: Chain | null, log: Log, intervalMs = 15_000): () => void {
+export function startReconciler(
+  db: Db,
+  chain: Chain | null,
+  log: Log,
+  intervalMs = 15_000,
+): () => void {
   let running = false;
   const pass = async () => {
     if (running) return;
@@ -222,14 +270,22 @@ export function startReconciler(db: Db, chain: Chain | null, log: Log, intervalM
  * Withdraws an unbuilt proposal: its proposer, or an admin of its organization. Khoom stops
  * using its approvals and releases its funds; approvals already given are not revoked on chain.
  */
-export async function discardProposal(db: Db, input: { transactionId: string; userId: string }): Promise<TransactionRow> {
+export async function discardProposal(
+  db: Db,
+  input: { transactionId: string; userId: string },
+): Promise<TransactionRow> {
   const { transaction, member } = await requireTransaction(db, input.transactionId, input.userId);
-  if (!isProposal(transaction.kind)) throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such proposal.");
+  if (!isProposal(transaction.kind))
+    throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such proposal.");
   if (transaction.proposedBy !== input.userId && !member.isAdmin) {
     throw apiError(403, "NOT_AN_ADMIN", "Only its proposer or an admin can withdraw a proposal.");
   }
   return db.transaction(async (tx) => {
-    const [locked] = await tx.select().from(transactions).where(eq(transactions.id, transaction.id)).for("update");
+    const [locked] = await tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.id, transaction.id))
+      .for("update");
     if (!locked || locked.status !== "awaiting_approvals") {
       throw apiError(
         409,

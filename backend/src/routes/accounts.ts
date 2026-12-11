@@ -46,9 +46,12 @@ export function balanceOf(
   const available = fresh();
   const reserved = fresh();
   const settings = fresh();
-  const addTo = (m: Map<string, bigint>, unit: string, q: bigint) => m.set(unit, (m.get(unit) ?? 0n) + q);
+  const addTo = (m: Map<string, bigint>, unit: string, q: bigint) =>
+    m.set(unit, (m.get(unit) ?? 0n) + q);
   const view = (m: Map<string, bigint>) =>
-    [...m].filter(([unit, q]) => unit === "lovelace" || q !== 0n).map(([unit, quantity]) => ({ unit, quantity: quantity.toString() }));
+    [...m]
+      .filter(([unit, q]) => unit === "lovelace" || q !== 0n)
+      .map(([unit, quantity]) => ({ unit, quantity: quantity.toString() }));
   const list = utxos.map((u) => {
     const own = fresh();
     for (const a of u.output.amount) addTo(own, a.unit, BigInt(a.quantity));
@@ -217,7 +220,11 @@ export const accountRoutes: FastifyPluginAsyncTypebox<{
         keys.length === 0
           ? []
           : await db.select().from(reservedUtxos).where(inArray(reservedUtxos.utxo, keys));
-      return balanceOf(utxos, account.scriptHash, new Map(held.map((r) => [r.utxo, r.transactionId])));
+      return balanceOf(
+        utxos,
+        account.scriptHash,
+        new Map(held.map((r) => [r.utxo, r.transactionId])),
+      );
     },
   );
 

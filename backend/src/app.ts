@@ -47,7 +47,12 @@ function site(corsOrigins: string[]) {
 }
 
 /** Builds the app without listening, so tests can use `app.inject`. */
-export async function buildApp({ env, db, chain = null, reconcileIntervalMs = 15_000 }: AppOptions) {
+export async function buildApp({
+  env,
+  db,
+  chain = null,
+  reconcileIntervalMs = 15_000,
+}: AppOptions) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== "test",
   }).withTypeProvider<TypeBoxTypeProvider>();

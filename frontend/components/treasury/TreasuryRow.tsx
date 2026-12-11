@@ -6,6 +6,7 @@
 
 import type { TreasuryAccount } from "@khoom/model";
 import { Landmark } from "lucide-react";
+import { ActionCount } from "@/components/transactions/ActionInbox";
 import { SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
@@ -43,8 +44,7 @@ export function TreasuryRow({ account }: { account: TreasuryAccount }) {
           />
           {active ? null : <StatusBadge status={account.status} />}
           <TreasuryMembershipBadge account={account} />
-          {/* The slot M4 fills: "waiting for your signature" on a treasury with a spend this
-              user has not approved yet. */}
+          <ActionCount accountId={account.id} />
         </span>
         <span
           className="block truncate font-mono text-xs text-muted-foreground"

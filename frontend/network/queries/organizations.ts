@@ -7,6 +7,13 @@ const all = ["organizations"] as const;
 export const organizationQueries = {
   /** Root key: invalidating it reads the memberships again. */
   all,
+  overview: (organizationId: string) =>
+    queryOptions({
+      queryKey: [...all, organizationId, "overview"] as const,
+      queryFn: ({ signal }) => client.organizations.overview(organizationId, signal),
+      refetchInterval: 15_000,
+      meta: { silent: true },
+    }),
 
   /** The organizations this user belongs to. The switcher and `/dashboard` read this. */
   list: () =>

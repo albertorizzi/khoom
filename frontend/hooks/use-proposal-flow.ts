@@ -56,7 +56,10 @@ export function useProposalFlow(path: { organizationId: string; accountId: strin
   /** Creates what was reviewed, then opens it. */
   const publish = () => {
     if (!reviewed) return;
-    const approverMemberIds = reviewed.preview.participants.map((one) => one.memberId);
+    const approverMemberIds =
+      reviewed.preview.approvalMode === "open"
+        ? undefined
+        : reviewed.preview.participants.map((one) => one.memberId);
     setStale(false);
     create.mutate(
       {

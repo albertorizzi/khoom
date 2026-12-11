@@ -181,19 +181,18 @@ policy; on chain, the authority stays the account's M-of-N.
 
 ### The approving group
 
-A treasury has N signers and threshold M. A proposal selects **exactly M
-distinct current signers, the proposer among them**, and only they are asked
-to act. By default: the proposer, then the next signers in the stored
-on-chain order until there are M. The review can change the group before
-publishing; the backend checks it again (`INVALID_APPROVERS`). Once
-published, the group is fixed: no reassignment, no editing.
+A treasury has N signers and threshold M. In selected mode a proposal fixes
+exactly M distinct current signers, including the Cardano proposer, at publication.
+Without an explicit group, legacy clients use the proposer and the next M−1
+signers in stored on-chain order. Review can change that group before publishing.
 
-So a 2-of-3 treasury {Cardano A, Ethereum B, Cardano C} proposing from A uses
-{A, B} or {A, C}, never waits for the third, and with M = 1 the proposer
-alone is enough. The selected external signers approve first; the selected
-Cardano signers then sign the final body. A group with no external signer
-skips the approvals: the proposal is ready to prepare as soon as it is
-published.
+Payments also offer open mode: the proposer starts in the group and the first
+M−1 verified participants fill it. Ethereum/Bitcoin approve the digest; Cardano
+confirm availability with a proposal-specific message. The group is fixed once
+it fills, before preparation; availability never counts as a final witness.
+M=1 is immediately ready. Every selected external signer approves before the
+body is built, and every selected Cardano key then signs that exact body.
+See [Payment bundles and open approval](#payment-bundles-and-open-approval).
 
 ### Flow
 
@@ -240,14 +239,14 @@ just read them, the out refs other proposals reserve and the chain's
 `coinsPerUtxoSize`, and returns the inputs, the approved outputs and the
 digest.
 
-- **One recipient, one asset**: ADA or a native token, the quantity as an
-  integer string in the asset's smallest unit (`bigint` arithmetic
-  throughout). The recipient is a key-payment address on the treasury's
+- **One recipient, an asset bundle**: ADA and/or native tokens, each listed once
+  with a positive integer quantity in its smallest unit (`bigint` arithmetic
+  throughout). Legacy single-asset requests are normalized at the API boundary. The recipient is a key-payment address on the treasury's
   network (`INVALID_RECIPIENT`, `WRONG_NETWORK`): a script address needs a
   datum and a recipe of its own (payroll, a DEX order).
 - **Never selected**: the settings UTxO (sending the settings token itself is
   refused, `SETTINGS_ASSET`) and UTxOs reserved by another proposal.
-- **Selection**: as few inputs as possible, those richest in the paid asset
+- **Selection**: as few inputs as possible, those richest in the requested token units
   first (then in lovelace, then by out ref, so the choice is deterministic),
   added until they cover the asset, the recipient's min-ADA and a valid
   change output.
@@ -255,8 +254,8 @@ digest.
   order: the recipient's output, then one change output back to the
   treasury address holding everything else the inputs carried, incidental
   tokens included. An exact spend has no change output.
-- **Min-ADA comes from the treasury**: a token payment carries the lovelace
-  its output needs, shown as `accompanyingLovelace` and counted in the
+- **Min-ADA comes from the treasury**: a token bundle receives only the lovelace
+  missing from its output minimum, shown as `accompanyingLovelace` and counted in the
   treasury debit. An ADA payment below the output minimum is refused with
   that minimum (`AMOUNT_TOO_SMALL`).
 - **No dust is given away**: a remainder too small to be a valid change
@@ -645,8 +644,9 @@ Proposals:
 - Only an admin whose Cardano key is in the treasury's current settings
   proposes, and the same wallet prepares, pays and signs the final
   transaction.
-- A proposal's group is exactly M distinct current signers, the proposer
-  among them, fixed at publication. Nobody outside it is asked to act.
+- A final group is exactly M distinct current signers including the proposer.
+  Selected mode fixes it at publication; open payments fix it when the group fills.
+  Open candidates may participate before that point; no one replaces a selected signer.
 - A treasury UTxO is reserved by at most one pending proposal (the
   `reserved_utxos` primary key); proposals over different UTxOs coexist. The
   settings UTxO is never spent by a payment.
@@ -706,3 +706,36 @@ Proposals:
   a deposit with the team's test wallet (`MNEMONIC` in `off-chain/.env.local`).
   Its treasury is a throwaway: one signer ("Bob") is a key nobody holds and
   another ("Eve") a test key committed in the script.
+
+## Payment bundles and open approval
+
+Payments accept `assets: [{ unit, quantity }]` for one wallet recipient. Legacy
+`unit`/`quantity` requests remain accepted. Units must be distinct and quantities
+positive integers. Every token and the treasury change are conserved. Token bundles
+receive the missing minimum ADA from the treasury, shown separately from requested
+ADA and the proposer's fee. ADA-only payments below the output minimum are refused.
+
+`approvalMode` is `selected` by default for existing API clients, or `open` for the
+new payment form. The mode, signer eligibility and initial group are covered by
+the preview hash. Selected mode retains the exactly-M group at publication.
+Open mode initially selects the Cardano proposer. Ethereum/Bitcoin sign the
+existing digest. Other Cardano signers use `POST /api/transactions/:id/participations`
+with a CIP-30 proof of the server's `participationMessage`. That message binds the
+proposal id, treasury, network, digest and expiry. The verified payment key must
+match the member and a linked wallet. Evidence is stored as `cardano_intent`, not
+`cardano_witness`; it never satisfies an on-chain signature.
+
+Under the transaction row lock, each verified response adds its signer once.
+The first M participants including the proposer become the fixed group. Late
+responses cannot replace them. The proposer builds only when the group is full
+and all selected external approvals are verified. No body is rebuilt after it
+is stored. Expiry, settings invalidation and input reservations apply unchanged.
+The validator and its datum/redeemers do not change. New payment intents are v2;
+older v1 intents retain their selected behavior and are normalized only in views.
+
+The personal action feed (`GET /api/me/transaction-actions`) derives actions from
+the same projection as transaction detail, restricted to the session user's
+memberships and verified wallets. Counts cover every actionable transaction once,
+independently of pagination. Organization overview aggregates respect membership
+and existing role permissions; financial statistics are available to admins and
+signers only. Activity uses confirmation time and zero-filled UTC days.

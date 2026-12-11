@@ -354,14 +354,22 @@ const mapPaymentError = (error: unknown): never => {
 
 /** Prepares a payment for review: the intent it would store, and the preview. */
 async function prepareSpend(
-  db: Db,
   chain: Chain,
   ctx: ProposalContext,
   request: SpendRequest,
   approverMemberIds?: readonly string[],
+  approvalMode: "open" | "selected" = "selected",
 ) {
   const rules = spendRulesOf(ctx.stored, chain.networkId);
-  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  if (approvalMode === "open" && approverMemberIds !== undefined) {
+    throw apiError(400, "INVALID_APPROVERS", "Open payments do not choose approvers in advance.");
+  }
+  const participants =
+    approvalMode === "open"
+      ? [ctx.proposerIndex]
+      : resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const assets =
+    "assets" in request ? request.assets : [{ unit: request.unit, quantity: request.quantity }];
   let prepared: ReturnType<typeof preparePayment>;
   try {
     prepared = preparePayment({
@@ -372,8 +380,7 @@ async function prepareSpend(
       reserved: ctx.reserved,
       request: {
         recipient: request.recipient,
-        unit: request.unit,
-        quantity: BigInt(request.quantity),
+        assets: assets.map((one) => ({ unit: one.unit, quantity: BigInt(one.quantity) })),
       },
       coinsPerUtxoSize: ctx.coinsPerUtxoSize,
     });
@@ -395,8 +402,9 @@ async function prepareSpend(
   const summary = {
     kind: "spend" as const,
     recipient: request.recipient,
-    unit: request.unit,
-    quantity: request.quantity,
+    assets,
+    unit: assets[0]!.unit,
+    quantity: assets[0]!.quantity,
     accompanyingLovelace: prepared.accompanyingLovelace.toString(),
     treasuryDebit: amountsView(prepared.debit),
     treasuryRemainder: amountsView(prepared.remainder),
@@ -407,15 +415,18 @@ async function prepareSpend(
     kind: "spend",
     request: summary,
     keys,
+    approvalMode,
+    eligibleKeys: ctx.stored.signers.map((one) => one.key),
     settingsRef,
     inputs,
     outputs,
   });
   const intent: SpendIntent = {
-    version: 1,
+    version: 2,
+    approvalMode,
     kind: "spend",
     purpose,
-    request: { recipient: request.recipient, unit: request.unit, quantity: request.quantity },
+    request: { recipient: request.recipient, assets },
     settingsRef,
     settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
     settingsSnapshot: ctx.stored,
@@ -1070,7 +1081,7 @@ async function prepare(
 ): Promise<{ intent: ProposalIntent; digest: string }> {
   switch (body.kind) {
     case "spend":
-      return prepareSpend(db, chain, ctx, body.request, body.approverMemberIds);
+      return prepareSpend(chain, ctx, body.request, body.approverMemberIds, body.approvalMode);
     case "settings_change":
       return prepareSettingsChange(db, chain, ctx, body.request, body.approverMemberIds);
     case "payroll_funding":
@@ -1103,6 +1114,7 @@ export async function previewProposal(
   );
   return {
     kind: intent.kind,
+    approvalMode: intent.kind === "spend" ? intent.approvalMode : "selected",
     summary: intent.summary,
     participants: initialParticipants(ctx.stored, intent.participants, ctx.proposerIndex, names),
     eligibleApprovers: toSettingsView(ctx.stored, names).signers,

@@ -77,6 +77,36 @@ export function ApproversSection({
     setDraft(on ? [...draft, memberId] : draft.filter((one) => one !== memberId));
   };
 
+  if (preview.approvalMode === "open")
+    return (
+      <Section>
+        <SectionHeader
+          icon={Users}
+          title="Open approval"
+          count={`${preview.threshold} of ${preview.eligibleApprovers.length}`}
+          description="The first verified participants fill the group. Availability and final transaction signatures are separate steps."
+        />
+        <SectionPanel>
+          {preview.eligibleApprovers.map((signer) => (
+            <SectionRow key={signer.memberId}>
+              <span className="flex-1 text-sm">
+                <SignerName signer={signer} />
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {signer.memberId === proposer?.memberId
+                  ? "Proposer · always required"
+                  : "Eligible to participate"}
+              </span>
+            </SectionRow>
+          ))}
+          <p className="px-3.5 py-3 text-xs text-pretty text-muted-foreground">
+            Once {preview.threshold} participants are in, the group is fixed. Selected Cardano
+            signers must then sign the prepared transaction.
+          </p>
+        </SectionPanel>
+      </Section>
+    );
+
   return (
     <Section>
       <SectionHeader

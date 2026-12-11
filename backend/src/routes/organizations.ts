@@ -7,6 +7,7 @@ import {
   Invitation,
   Member,
   type Network,
+  OrganizationOverview,
   OrganizationSummary,
   type Salary,
   UpdateMember,
@@ -18,6 +19,7 @@ import { invitationMatchKey } from "../auth/address.ts";
 import { invitations, members, organizations, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
+import { organizationOverview } from "../organizations/overview.ts";
 import { treasuryCounts } from "../organizations/treasuries.ts";
 import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
@@ -46,6 +48,14 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
 }> = async (app, opts) => {
   const db = app.db;
   app.addHook("preHandler", app.requireSession);
+
+  app.get(
+    "/api/organizations/:id/overview",
+    {
+      schema: { params: OrganizationParams, response: { 200: OrganizationOverview } },
+    },
+    async (request) => organizationOverview(db, request.params.id, sessionUserId(request)),
+  );
 
   app.post(
     "/api/organizations",

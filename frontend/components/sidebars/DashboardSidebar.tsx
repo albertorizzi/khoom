@@ -22,6 +22,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
 import { OrganizationSwitcher } from "@/components/organizations/OrganizationSwitcher";
+import { TreasurySidebarGroup } from "@/components/sidebars/TreasurySidebarGroup";
+import { actionCount } from "@/components/transactions/ActionInbox";
+import { Badge } from "@/components/ui/badge";
 import {
   Sidebar,
   SidebarContent,
@@ -36,6 +39,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { useOrganizations } from "@/hooks/api/use-organizations-api";
+import { useTransactionActions } from "@/hooks/api/use-transactions-api";
 
 type Item = { href: string; label: string; icon: LucideIcon; tooltip: string };
 
@@ -66,8 +70,8 @@ function organizationItems(organization: OrganizationSummary): Item[] {
       tooltip: "What is set up and what is missing",
     },
     { href: `/o/${id}/members`, label: "Members", icon: Users, tooltip: "People and invitations" },
-    // One entry, whatever the count: an empty treasury page explains itself, the menu does not
-    // switch labels. Shown to admins and signers. Who signs for *which* treasury is per
+    // Keep the general list alongside the direct links in the Treasuries group.
+    // Shown to admins and signers. Who signs for *which* treasury is per
     // account, and the summary does not carry it, so a signer of the organization sees the
     // entry even before any treasury lists them (an admin is always a signer as well).
     ...(roles.isAdmin || roles.isSigner
@@ -124,6 +128,7 @@ function organizationFromPath(pathname: string): string | undefined {
 
 export function DashboardSidebar() {
   const pathname = usePathname();
+  const actions = useTransactionActions();
   const organizationId = organizationFromPath(pathname);
   const { data: organizations } = useOrganizations();
   const organization = organizations?.find((one) => one.id === organizationId);
@@ -176,6 +181,15 @@ export function DashboardSidebar() {
                         <Link href={item.href} aria-current={active ? "page" : undefined}>
                           <item.icon aria-hidden="true" />
                           <span>{item.label}</span>
+                          {item.label === "Treasury" &&
+                          actionCount(actions.data, organizationId, undefined, true) ? (
+                            <Badge
+                              className="ml-auto"
+                              aria-label={`${actionCount(actions.data, organizationId, undefined, true)} treasury actions for you`}
+                            >
+                              {actionCount(actions.data, organizationId, undefined, true)}
+                            </Badge>
+                          ) : null}
                         </Link>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -185,6 +199,13 @@ export function DashboardSidebar() {
             </nav>
           </SidebarGroupContent>
         </SidebarGroup>
+        {organization && (organization.roles.isAdmin || organization.roles.isSigner) ? (
+          <TreasurySidebarGroup
+            key={organization.id}
+            organization={organization}
+            pathname={pathname}
+          />
+        ) : null}
       </SidebarContent>
     </Sidebar>
   );

@@ -15,7 +15,7 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { approvals, transactionSignatures, transactions, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { isProposal, type ProposalIntent } from "./intents.ts";
+import { groupIsFull, isOpenPayment, isProposal, type ProposalIntent } from "./intents.ts";
 import { approvalMessageOf } from "./proposals.ts";
 import { requireMember, requireTransaction, type TransactionRow } from "./service.ts";
 
@@ -76,7 +76,13 @@ export async function addApproval(
       throw apiError(409, "TRANSACTION_EXPIRED", "This proposal no longer takes approvals.");
     }
     const intent = row.intent as ProposalIntent;
-    const index = intent.participants.find(
+    if (isOpenPayment(intent) && groupIsFull(intent)) {
+      throw apiError(409, "GROUP_COMPLETE", "The approving group is already full.");
+    }
+    const candidates = isOpenPayment(intent)
+      ? intent.settingsSnapshot.signers.map((_, i) => i)
+      : intent.participants;
+    const index = candidates.find(
       (i) => intent.settingsSnapshot.signers[i]?.memberId === member.id,
     );
     const signer = index === undefined ? undefined : intent.settingsSnapshot.signers[index];
@@ -142,6 +148,18 @@ export async function addApproval(
       kind: "external",
       signature: input.signature,
     });
+    if (isOpenPayment(intent)) {
+      const next = {
+        ...intent,
+        participants: [...intent.participants, index].sort((a, b) => a - b),
+      };
+      const [updated] = await tx
+        .update(transactions)
+        .set({ intent: next })
+        .where(eq(transactions.id, row.id))
+        .returning();
+      return updated!;
+    }
     return row;
   });
 }

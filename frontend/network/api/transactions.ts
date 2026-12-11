@@ -4,12 +4,16 @@ import type {
   BuildTransaction,
   CreateTransaction,
   PreviewTransaction,
+  TransactionActions,
+  TransactionActionsQuery,
   TransactionDetail,
   TransactionList,
   TransactionListQuery,
   TransactionPreview,
 } from "@khoom/model";
+import type { SignedProof as WalletProof } from "@/lib/wallets";
 import { http } from "../http";
+import { toApiProof } from "./chains";
 
 const BASE = "/api/transactions";
 const ACCOUNTS = "/api/accounts";
@@ -20,6 +24,12 @@ const ACCOUNTS = "/api/accounts";
  * by its proposer's wallet, then signed by its Cardano signers; the backend submits it.
  */
 export const transactionsApi = {
+  actions: (query: TransactionActionsQuery = {}, signal?: AbortSignal) =>
+    http.get<TransactionActions>("/api/me/transaction-actions", { params: query, signal }),
+  participate: (transactionId: string, proof: WalletProof) =>
+    http.post<TransactionDetail>(`${BASE}/${transactionId}/participations`, {
+      proof: toApiProof(proof),
+    }),
   /** A treasury's transactions, newest first. `pendingCount` ignores the filter. */
   list: (accountId: string, query: TransactionListQuery, signal?: AbortSignal) =>
     http.get<TransactionList>(`${ACCOUNTS}/${accountId}/transactions`, {

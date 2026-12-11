@@ -4,19 +4,17 @@ import { Activity, Bell } from "lucide-react";
 import Link from "next/link";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { HeaderBar } from "@/components/headers/HeaderBar";
+import { ActionInbox } from "@/components/transactions/ActionInbox";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useTransactionActions } from "@/hooks/api/use-transactions-api";
 
 export function DashboardHeader() {
+  const actions = useTransactionActions();
+  const count = actions.data?.total;
   return (
     <HeaderBar align="end">
       <SidebarTrigger className="size-10 md:hidden" aria-label="Open navigation" />
@@ -24,8 +22,19 @@ export function DashboardHeader() {
 
       <Popover>
         <PopoverTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-lg" aria-label="Notifications">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-lg"
+            className="relative"
+            aria-label={count ? `${count} actions waiting for you` : "Notifications"}
+          >
             <Bell aria-hidden="true" />
+            {count ? (
+              <Badge className="absolute -top-1 -right-1 min-w-5 justify-center px-1 text-[0.625rem]">
+                {count > 99 ? "99+" : count}
+              </Badge>
+            ) : null}
           </Button>
         </PopoverTrigger>
         <PopoverContent
@@ -33,17 +42,15 @@ export function DashboardHeader() {
           sideOffset={12}
           collisionPadding={12}
           aria-label="Notifications"
-          className="max-w-[calc(100vw-2rem)]"
+          className="w-96 max-w-[calc(100vw-2rem)] p-0"
         >
-          <Empty className="p-6">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Bell aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle>No notifications yet</EmptyTitle>
-              <EmptyDescription>Your updates will appear here.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <div className="border-b border-border px-4 py-3">
+            <p className="text-sm font-semibold">Your next actions</p>
+            <p className="text-xs text-muted-foreground">
+              Across all your organizations and linked wallets
+            </p>
+          </div>
+          <ActionInbox compact />
         </PopoverContent>
       </Popover>
 

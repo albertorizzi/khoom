@@ -1,16 +1,27 @@
 "use client";
 
-// New payment: two steps, Payment and Review (TRANSACTIONS-PLAN §10). One recipient, one
-// asset, an optional purpose. No UTxO picker, datum, fee or CBOR: the backend chooses the
+// New payment: two steps, Payment and Review. One recipient, one
+// asset bundle, an optional purpose. No UTxO picker, datum, fee or CBOR: the backend chooses the
 // treasury's inputs and fixes the outputs at the preview.
 //
 // Before "Create proposal" everything is local to the page: closing it forgets the form.
 // After, the proposal lives on the server and its page takes over. Nothing here asks a wallet
 // to sign: approvals and signatures happen on the proposal's page, once its exact fee is known.
 
-import type { SpendSummary, TreasuryAccount } from "@khoom/model";
+import {
+  type ApprovalMode,
+  type AssetAmount,
+  type SpendSummary,
+  spendAssets,
+  type TreasuryAccount,
+} from "@khoom/model";
 import { Loader2, Send } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
+import {
+  type PaymentAssetRow,
+  PaymentAssets,
+  paymentAmountError,
+} from "@/components/transactions/PaymentAssets";
 import { ProposalFrame } from "@/components/transactions/ProposalFrame";
 import {
   ApproversSection,
@@ -22,14 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ConnectCardanoWallet } from "@/components/wallets/ConnectSigningWallet";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { useSession } from "@/hooks/api/use-auth-api";
@@ -37,7 +41,7 @@ import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { errorMessage } from "@/lib/errors";
 import { addressesFor, lovelaceToAdaInput, parseAmount } from "@/lib/transactions";
-import { assetAmount, assetLabel, fundAssets, treasuryHref } from "@/lib/treasury";
+import { assetAmount, fundAssets, treasuryHref } from "@/lib/treasury";
 
 const STEPS = ["Payment", "Review"] as const;
 
@@ -49,6 +53,7 @@ export type PaymentPrefill = {
   unit?: string | null;
   quantity?: string | null;
   purpose?: string | null;
+  assets?: AssetAmount[];
 };
 
 export function PaymentFlow({
@@ -63,14 +68,21 @@ export function PaymentFlow({
   const balance = useAccountBalance(account.id);
 
   const [recipient, setRecipient] = useState(prefill.recipient ?? "");
-  const [unit, setUnit] = useState(prefill.unit ?? "lovelace");
-  const [amount, setAmount] = useState(() =>
-    prefill.quantity && /^\d+$/.test(prefill.quantity)
-      ? (prefill.unit ?? "lovelace") === "lovelace"
-        ? lovelaceToAdaInput(prefill.quantity)
-        : prefill.quantity
-      : "",
+  const [rows, setRows] = useState<PaymentAssetRow[]>(() =>
+    (
+      prefill.assets ?? [{ unit: prefill.unit ?? "lovelace", quantity: prefill.quantity ?? "" }]
+    ).map((one, id) => ({
+      id,
+      unit: one.unit,
+      amount:
+        one.quantity && /^\d+$/.test(one.quantity)
+          ? one.unit === "lovelace"
+            ? lovelaceToAdaInput(one.quantity)
+            : one.quantity
+          : "",
+    })),
   );
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>("open");
   const [purpose, setPurpose] = useState(prefill.purpose ?? "");
   const [touched, setTouched] = useState(false);
 
@@ -78,35 +90,32 @@ export function PaymentFlow({
     () => (balance.data ? fundAssets(balance.data.availableAssets, account.scriptHash) : []),
     [balance.data, account.scriptHash],
   );
-  const available = assets.find((one) => one.unit === unit)?.quantity ?? "0";
-  const quantity = parseAmount(unit, amount);
-
   const recipientError =
     recipient.trim() === ""
       ? "Paste the recipient's Cardano address."
       : ADDRESS.test(recipient.trim())
         ? null
         : "That is not a Cardano address. It starts with addr1, or addr_test1 on a testnet.";
-  const amountError =
-    quantity === null
-      ? unit === "lovelace"
-        ? "Enter an amount in ADA, with at most six decimals."
-        : "Enter a whole number of the token's smallest unit."
-      : balance.data && BigInt(quantity) > BigInt(available)
-        ? `More than is available: ${assetAmount({ unit, quantity: available })}.`
-        : null;
-  const valid = !recipientError && !amountError && purpose.trim().length <= 120;
+  const valid =
+    !recipientError &&
+    !!balance.data &&
+    !balance.isError &&
+    rows.every((row) => !paymentAmountError(row, assets)) &&
+    purpose.trim().length <= 120;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTouched(true);
-    if (!valid || quantity === null) return;
+    if (!valid) return;
     flow.review({
       kind: "spend",
+      approvalMode,
       request: {
         recipient: recipient.trim(),
-        unit,
-        quantity,
+        assets: rows.map((row) => ({
+          unit: row.unit,
+          quantity: parseAmount(row.unit, row.amount)!,
+        })),
         purpose: purpose.trim() || undefined,
       },
     });
@@ -175,65 +184,40 @@ export function PaymentFlow({
                   {touched && recipientError ? <FieldError>{recipientError}</FieldError> : null}
                 </Field>
 
-                <div className="grid gap-5 sm:grid-cols-[12rem_minmax(0,1fr)]">
-                  <Field>
-                    <FieldLabel htmlFor="payment-asset">Asset</FieldLabel>
-                    {balance.isPending ? (
-                      <Skeleton className="h-9 w-full rounded-3xl" />
-                    ) : (
-                      <Select
-                        value={unit}
-                        onValueChange={(next) => {
-                          setUnit(next);
-                          setAmount("");
-                        }}
-                      >
-                        <SelectTrigger id="payment-asset" className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(assets.some((one) => one.unit === unit)
-                            ? assets
-                            : [{ unit, quantity: "0" }, ...assets]
-                          ).map((one) => (
-                            <SelectItem key={one.unit} value={one.unit}>
-                              {assetLabel(one.unit)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  </Field>
-                  <Field data-invalid={touched && amountError ? true : undefined}>
-                    <FieldLabel htmlFor="payment-amount">
-                      {unit === "lovelace"
-                        ? "Amount in ADA"
-                        : "Amount, in the token's smallest unit"}
-                    </FieldLabel>
-                    <Input
-                      id="payment-amount"
-                      value={amount}
-                      inputMode={unit === "lovelace" ? "decimal" : "numeric"}
-                      autoComplete="off"
-                      placeholder={unit === "lovelace" ? "0.00" : "0"}
-                      className="tabular-nums"
-                      aria-invalid={touched && amountError ? true : undefined}
-                      onChange={(event) => setAmount(event.target.value)}
-                    />
-                    <FieldDescription>
-                      {balance.isError
-                        ? `Could not read what is available. ${errorMessage(balance.error)}`
-                        : balance.data
-                          ? `Available: ${assetAmount({ unit, quantity: available })}.${
-                              unit === "lovelace"
-                                ? ""
-                                : " Its decimals are not known here, so the amount is in base units."
-                            }`
-                          : "Reading what is available…"}
-                    </FieldDescription>
-                    {touched && amountError ? <FieldError>{amountError}</FieldError> : null}
-                  </Field>
-                </div>
+                <PaymentAssets
+                  rows={rows}
+                  assets={assets}
+                  onChange={setRows}
+                  touched={touched}
+                  disabled={balance.isPending || flow.previewing}
+                />
+                {balance.isError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    Could not read available funds. {errorMessage(balance.error)}
+                  </p>
+                ) : null}
+                <Field>
+                  <FieldLabel id="payment-approval-mode">Who can approve</FieldLabel>
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    value={approvalMode}
+                    aria-labelledby="payment-approval-mode"
+                    onValueChange={(value) => {
+                      if (value) setApprovalMode(value as ApprovalMode);
+                    }}
+                  >
+                    <ToggleGroupItem value="open">Open approval</ToggleGroupItem>
+                    <ToggleGroupItem value="selected">Selected approvers</ToggleGroupItem>
+                  </ToggleGroup>
+                  <FieldDescription>
+                    {approvalMode === "open"
+                      ? account.settings.threshold === 1
+                        ? "Your Cardano signature is enough. You prepare and sign this payment yourself."
+                        : `You remain the Cardano proposer. The first ${Math.max(0, account.settings.threshold - 1)} other verified participants fill the remaining places. Cardano participants then sign the final transaction.`
+                      : `Choose ${account.settings.threshold} approvers at review, including yourself. Everyone selected will be required.`}
+                  </FieldDescription>
+                </Field>
 
                 <Field>
                   <FieldLabel htmlFor="payment-purpose">Purpose (optional)</FieldLabel>
@@ -260,7 +244,11 @@ export function PaymentFlow({
           ) : null}
 
           <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={flow.previewing} aria-busy={flow.previewing}>
+            <Button
+              type="submit"
+              disabled={flow.previewing || balance.isPending || balance.isError}
+              aria-busy={flow.previewing}
+            >
               {flow.previewing ? (
                 <Loader2 data-icon="inline-start" aria-hidden="true" className="animate-spin" />
               ) : null}
@@ -283,15 +271,22 @@ function PaymentSummary({ account, summary }: { account: TreasuryAccount; summar
             <span className="font-mono text-xs break-all">{summary.recipient}</span>
           </Fact>
           <Fact label="Amount">
-            <span className="text-base font-semibold tabular-nums">{assetAmount(summary)}</span>
+            <span className="text-base font-semibold tabular-nums">
+              {spendAssets(summary).map((one) => (
+                <span key={one.unit} className="block">
+                  {assetAmount(one)}
+                </span>
+              ))}
+            </span>
           </Fact>
           {summary.accompanyingLovelace !== "0" ? (
-            <Fact label="ADA sent with the token">
+            <Fact label="Minimum ADA added">
               <span className="tabular-nums">
                 {assetAmount({ unit: "lovelace", quantity: summary.accompanyingLovelace })}
               </span>
               <span className="block text-xs text-muted-foreground">
-                Every Cardano output carries some ADA. The treasury pays it.
+                Added to the requested assets so the recipient’s output meets Cardano’s minimum. The
+                treasury pays it.
               </span>
             </Fact>
           ) : null}

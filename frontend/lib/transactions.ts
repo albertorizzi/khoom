@@ -15,6 +15,7 @@ import type {
   TransactionSummary,
   UserWallet,
 } from "@khoom/model";
+import { type AssetAmount, spendAssets } from "@khoom/model";
 import { shortAddress } from "@/lib/format";
 import { assetAmount } from "@/lib/treasury";
 import { CHAIN_NAME } from "@/network/api/chains";
@@ -119,6 +120,8 @@ export function names(list: readonly string[]): string {
 // ------------------------------------------------------------------ sentences
 
 export const PARTICIPANT_STATE: Record<ParticipantState, string> = {
+  waiting_participation: "Can participate",
+  available: "Available · final signature next",
   waiting_approval: "Waiting for approval",
   approved: "Approved",
   waiting_transaction: "Waiting for transaction",
@@ -127,6 +130,7 @@ export const PARTICIPANT_STATE: Record<ParticipantState, string> = {
 };
 
 export const PHASE_LABEL: Record<TransactionPhase, string> = {
+  collecting_participants: "Open for participants",
   external_approvals: "Awaiting approvals",
   ready_to_build: "Ready to prepare",
   cardano_signatures: "Awaiting signatures",
@@ -144,6 +148,7 @@ export const stateLabel = (transaction: Pick<TransactionSummary, "phase" | "erro
     : PHASE_LABEL[transaction.phase];
 
 export const MY_ACTION_LABEL = {
+  participate: "Confirm availability",
   approve: "Your approval",
   build: "Prepare the transaction",
   sign: "Your signature",
@@ -165,15 +170,19 @@ const paydayText = (day: string) => payday.format(new Date(`${day}T00:00:00Z`));
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /** What the transaction does, in one line: "120.00 ADA → addr_test1…4k8". */
-export function transactionHeadline(transaction: Pick<TransactionSummary, "summary">): string {
+export function transactionHeadline(
+  transaction: Pick<TransactionSummary, "summary"> & Partial<Pick<TransactionSummary, "status">>,
+): string {
   const { summary } = transaction;
   switch (summary.kind) {
     case "spend":
-      return `${assetAmount(summary)} → ${shortAddress(summary.recipient, 12, 4)}`;
+      return `${spendAssets(summary).map(assetAmount).join(" + ")} → ${shortAddress(summary.recipient, 12, 4)}`;
     case "settings_change":
       return `${summary.after.threshold} of ${summary.after.signers.length} signers, from ${summary.before.threshold} of ${summary.before.signers.length}`;
     case "account_create":
-      return "Treasury created";
+      return transaction.status && transaction.status !== "confirmed"
+        ? "Create treasury"
+        : "Treasury created";
     case "payroll_funding":
       return `${assetAmount({ unit: summary.unit, quantity: summary.runTotal })} · ${plural(summary.paydays.length, "month")}, ${plural(summary.employees.length, "employee")}`;
     case "reward_funding":
@@ -191,7 +200,7 @@ export function transactionTitle(transaction: Pick<TransactionSummary, "summary"
   if (summary.purpose) return summary.purpose;
   switch (summary.kind) {
     case "spend":
-      return `Pay ${assetAmount(summary)}`;
+      return `Pay ${spendAssets(summary).map(assetAmount).join(" + ")}`;
     case "settings_change":
       return "Change treasury settings";
     case "account_create":
@@ -218,6 +227,8 @@ export const approvalsLine = ({ approvals }: Pick<TransactionSummary, "approvals
 export function waitingFor(detail: Pick<TransactionDetail, "phase" | "participants">) {
   const waiting = (state: ParticipantState) =>
     detail.participants.filter((one) => one.state === state);
+  if (detail.phase === "collecting_participants")
+    return "Waiting for the first verified participants to fill the group.";
   if (detail.phase === "external_approvals") {
     const list = waiting("waiting_approval");
     if (list.length === 0) return null;
@@ -250,3 +261,145 @@ export function missingPayerKeys(detail: Pick<TransactionDetail, "built" | "part
 /** Error codes a proposal flow may show next to the action that caused them. */
 export const isStalePreview = (error: unknown) =>
   error instanceof ApiRequestError && error.code === "PREVIEW_STALE";
+
+/** Malformed retry links fall back to the ordinary empty form. */
+export function readPaymentAssets(value: string | null): AssetAmount[] | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (
+      !Array.isArray(parsed) ||
+      !parsed.length ||
+      !parsed.every(
+        (one) =>
+          one &&
+          typeof one.unit === "string" &&
+          /^(lovelace|[0-9a-f]{56,120})$/.test(one.unit) &&
+          typeof one.quantity === "string" &&
+          /^\d+$/.test(one.quantity),
+      )
+    )
+      return undefined;
+    if (new Set(parsed.map((one) => one.unit)).size !== parsed.length) return undefined;
+    return parsed.map((one) => ({ unit: one.unit, quantity: one.quantity }));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Progress names the actors and separates availability from final signatures. */
+export function transactionSteps(
+  detail: Pick<
+    TransactionDetail,
+    "kind" | "phase" | "participants" | "approvalMode" | "participation" | "threshold" | "built"
+  >,
+) {
+  const stage = (
+    {
+      collecting_participants: 0,
+      external_approvals: 0,
+      ready_to_build: 1,
+      cardano_signatures: 2,
+      sending: 3,
+      submitted: 4,
+      confirmed: 5,
+      failed: -1,
+      expired: -1,
+    } as const
+  )[detail.phase];
+  const describe = (people: Participant[]) =>
+    names(people.map((one) => `${one.displayName} (${CHAIN_NAME[one.chain]})`));
+  const proposer = detail.participants.find((one) => one.isProposer)?.displayName ?? "The proposer";
+  const cardano = detail.participants.filter(
+    (one) => one.chain === "cardano" && one.state !== "waiting_participation",
+  );
+  const waitingExternal = detail.participants.filter(
+    (one) => one.chain !== "cardano" && one.state === "waiting_approval",
+  );
+  const waitingCardano = cardano.filter((one) => one.state !== "signed");
+  const fixed = detail.phase !== "collecting_participants";
+  if (detail.kind === "account_create" || detail.kind === "claim") {
+    const simpleStage =
+      detail.phase === "confirmed"
+        ? 3
+        : detail.phase === "submitted"
+          ? 2
+          : detail.phase === "sending"
+            ? 1
+            : detail.phase === "cardano_signatures"
+              ? 0
+              : -1;
+    return [
+      {
+        title: detail.kind === "account_create" ? "Sign treasury creation" : "Sign the claim",
+        actor:
+          describe(waitingCardano) ||
+          (detail.kind === "account_create" ? proposer : "The claimant’s Cardano wallet"),
+        description:
+          detail.kind === "account_create"
+            ? "The creator signs and pays the fee. Other treasury signers are not needed to create it."
+            : "The claimant signs the final transaction and pays its fee.",
+      },
+      {
+        title: "Submit to Cardano",
+        actor: "Khoom · automatic",
+        description: "Submits when all required wallet witnesses are verified.",
+      },
+      {
+        title: "Chain confirmation",
+        actor: "Cardano network",
+        description:
+          detail.kind === "account_create"
+            ? "Confirmation activates the treasury."
+            : "Confirmation completes the claim.",
+      },
+    ].map((step, i) => ({
+      ...step,
+      state: (simpleStage === i ? "current" : simpleStage > i ? "complete" : "future") as
+        | "complete"
+        | "current"
+        | "future",
+    }));
+  }
+  const steps = [
+    {
+      title: "Group & external approvals",
+      actor: !fixed
+        ? "Eligible treasury signers"
+        : describe(waitingExternal) || "Approving group ready",
+      description: !fixed
+        ? `${detail.participation?.collected ?? 1} of ${detail.threshold} places filled. The first verified participants join ${proposer}; Cardano keys sign the final body later.`
+        : waitingExternal.length
+          ? `${describe(waitingExternal)} must approve this proposal’s exact digest.`
+          : "The group is fixed and its external approvals are complete. Cardano signatures follow preparation.",
+    },
+    {
+      title: "Prepare transaction",
+      actor: `${proposer} · Cardano`,
+      description: `${proposer} connects the required wallet and prepares the transaction. This wallet pays the fee and provides collateral.`,
+    },
+    {
+      title: "Cardano signatures",
+      actor: describe(waitingCardano) || describe(cardano) || "Selected Cardano signers",
+      description: `${describe(waitingCardano) || "Selected Cardano signers"} sign the same final transaction. Availability is not this signature.`,
+    },
+    {
+      title: "Submit to Cardano",
+      actor: "Khoom · automatic",
+      description: "Submits once every required witness is verified. No manual submit step.",
+    },
+    {
+      title: "Chain confirmation",
+      actor: "Cardano network",
+      description: "Wait for confirmation. No further signature is needed.",
+    },
+  ];
+  return steps.map((step, i) => ({
+    ...step,
+    state: (stage === i
+      ? "current"
+      : stage > i || (stage < 0 && i === 1 && detail.built)
+        ? "complete"
+        : "future") as "complete" | "current" | "future",
+  }));
+}

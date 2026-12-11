@@ -39,7 +39,7 @@ import {
   ruleScript,
   toBech32,
 } from "@khoom/off-chain";
-import { collateral } from "@meshsdk/core";
+import { collateral, mint, output, type TxPart } from "@meshsdk/core";
 import { deserializeTx } from "@meshsdk/core-cst";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -57,6 +57,7 @@ import {
   freshWallet,
   fundAddress,
   lovelaceOf,
+  quantityOf,
   until,
   walletContextOf,
 } from "./helpers/devnet.ts";
@@ -370,6 +371,98 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
       (n) => n >= bobBefore + amount,
     );
     expect(bobAfter).toBe(bobBefore + amount);
+  });
+
+  it("sends an asset bundle with open participation and final Cardano signatures", async () => {
+    if (!account) throw new Error("the treasury was not created");
+    const aliceSends = async (parts: TxPart[]) => {
+      const ctx = await walletContext();
+      const tx = await chain.builder.build(
+        [...parts, ...ctx.collateral.map((utxo) => collateral({ utxo }))],
+        { payer: { changeAddress: ctx.changeAddress, utxos: ctx.utxos } },
+      );
+      await tx.addWitnesses(await alice.signTx(tx.tx));
+      await tx.submit();
+      await until(
+        "the token deposit transaction",
+        () => chain.confirm(tx.txHash, alice.address),
+        (landed) => landed,
+      );
+      return tx;
+    };
+    const names = ["424e444c41", "424e444c42"];
+    const minted = await aliceSends([
+      mint.native({
+        script: { type: "sig", keyHash: alice.keyHash },
+        assets: { [names[0]!]: 100n, [names[1]!]: 100n },
+      }),
+    ]);
+    const policy = Object.keys(minted.prototype.body.mint ?? {})[0];
+    if (!policy) throw new Error("no token policy minted");
+    const units = names.map((name) => policy + name);
+    await aliceSends([
+      output({
+        address: account.address,
+        value: { lovelace: 3n * ADA, [units[0]!]: 100n, [units[1]!]: 100n },
+      }),
+    ]);
+    await until(
+      "the treasury tokens",
+      () => chain.utxosAt(account!.address),
+      (us) => quantityOf(us, units[0]!) === 100n && quantityOf(us, units[1]!) === 100n,
+    );
+    const before = await treasuryLovelace();
+    const body = {
+      kind: "spend",
+      approvalMode: "open",
+      request: {
+        recipient: bob.address,
+        assets: [
+          { unit: "lovelace", quantity: "2000000" },
+          { unit: units[0]!, quantity: "10" },
+          { unit: units[1]!, quantity: "20" },
+        ],
+      },
+    };
+    const reviewed = await send("POST", `/api/accounts/${account.id}/transactions/preview`, body);
+    expect(reviewed.statusCode, reviewed.body).toBe(200);
+    const created = await send("POST", `/api/accounts/${account.id}/transactions`, {
+      ...body,
+      previewHash: reviewed.json().previewHash,
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const proposal = created.json() as TransactionDetail;
+    const bobCookie = await link(ids.bob, () => signInCardano(app, bob), bob.keyHash);
+    const joined = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/participations`,
+      { proof: { chain: "cardano", ...(await bob.signData(proposal.participationMessage!)) } },
+      bobCookie,
+    );
+    expect(joined.statusCode, joined.body).toBe(200);
+    expect(joined.json().approvals.collected).toBe(0);
+    const built = await prepare(proposal.id);
+    const first = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
+      witness: await alice.signTx(built.cbor),
+    });
+    expect(first.json().status).toBe("awaiting_signatures");
+    const last = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/witnesses`,
+      { witness: await bob.signTx(built.cbor) },
+      bobCookie,
+    );
+    expect(last.statusCode, last.body).toBe(200);
+    expect(last.json().status).toBe("submitted");
+    await confirmed(proposal.id, before - 2n * ADA);
+    await until(
+      "the recipient bundle",
+      () => chain.utxosAt(bob.address),
+      (us) => quantityOf(us, units[0]!) === 10n && quantityOf(us, units[1]!) === 20n,
+    );
+    const remaining = await chain.utxosAt(account.address);
+    expect(quantityOf(remaining, units[0]!)).toBe(90n);
+    expect(quantityOf(remaining, units[1]!)).toBe(80n);
   });
 
   /**

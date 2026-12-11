@@ -275,3 +275,36 @@ describe("checkFinalBody", () => {
     expect(() => checkFinalBody(b.tx, e)).toThrow(/no validity limit/);
   });
 });
+
+describe("payment bundles", () => {
+  const funds = [at("91".repeat(32), 0, { lovelace: 20n * ADA, [TOKEN]: 100n, [OTHER]: 40n })];
+  it("sends ADA and multiple tokens in one output and conserves every unit", () => {
+    const p = preparePayment(args({ utxos: funds, request: { recipient: RECIPIENT, assets: [
+      { unit: "lovelace", quantity: 3n * ADA }, { unit: TOKEN, quantity: 25n }, { unit: OTHER, quantity: 7n },
+    ] } }));
+    expect(p.recipientValue).toEqual({ lovelace: 3n * ADA, [TOKEN]: 25n, [OTHER]: 7n });
+    expect(p.accompanyingLovelace).toBe(0n);
+    expect(p.remainder).toEqual({ lovelace: 17n * ADA, [TOKEN]: 75n, [OTHER]: 33n });
+    expect(p.outputs).toHaveLength(2);
+    assertConserved(p.inputs, p.outputs);
+  });
+  it("adds only the missing minimum ADA to a token bundle", () => {
+    const requestedAda = 100_000n;
+    const p = preparePayment(args({ utxos: funds, request: { recipient: RECIPIENT, assets: [
+      { unit: "lovelace", quantity: requestedAda }, { unit: TOKEN, quantity: 25n }, { unit: OTHER, quantity: 7n },
+    ] } }));
+    expect(p.recipientValue.lovelace).toBe(p.recipientMinLovelace);
+    expect(p.accompanyingLovelace).toBe(p.recipientMinLovelace - requestedAda);
+    assertConserved(p.inputs, p.outputs);
+  });
+  it("refuses empty bundles, duplicate units and zero quantities", () => {
+    for (const assets of [[], [{ unit: TOKEN, quantity: 1n }, { unit: TOKEN, quantity: 2n }], [{ unit: TOKEN, quantity: 0n }]]) {
+      expect(() => preparePayment(args({ utxos: funds, request: { recipient: RECIPIENT, assets } }))).toThrow(PaymentError);
+    }
+  });
+  it("refuses a bundle whose funds are reserved", () => {
+    expect(() => preparePayment(args({ utxos: funds, reserved: new Set(funds.map((one) => refKey(one.input))), request: {
+      recipient: RECIPIENT, assets: [{ unit: TOKEN, quantity: 1n }, { unit: OTHER, quantity: 1n }],
+    } }))).toThrow(expect.objectContaining({ code: "FUNDS_RESERVED" }));
+  });
+});

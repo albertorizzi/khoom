@@ -13,7 +13,12 @@
 // A wallet that refuses leaves the proposal as it was; a lost answer is followed by a fresh
 // read before the button is offered again. Nothing is retried on its own.
 
-import type { Participant, TransactionDetail, TreasuryAccount } from "@khoom/model";
+import {
+  type Participant,
+  spendAssets,
+  type TransactionDetail,
+  type TreasuryAccount,
+} from "@khoom/model";
 import {
   CheckCircle2,
   Clock,
@@ -34,6 +39,7 @@ import {
   useAddWitness,
   useApproveTransaction,
   useBuildTransaction,
+  useParticipateTransaction,
 } from "@/hooks/api/use-transactions-api";
 import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { errorMessage } from "@/lib/errors";
@@ -116,7 +122,7 @@ export function ProposalAction({
           />
         ) : detail.phase === "failed" || detail.phase === "expired" ? (
           <Ended detail={detail} account={account} />
-        ) : action === "approve" && me ? (
+        ) : (action === "approve" || action === "participate") && me ? (
           <ApproveAction detail={detail} me={me} onStale={onStale} />
         ) : action === "build" && proposer ? (
           <BuildAction detail={detail} proposer={proposer} onStale={onStale} />
@@ -152,6 +158,10 @@ function Waiting({
     text = `Waiting for a fee-input signature from ${proposer?.displayName ?? "the proposer"}'s wallet.`;
   } else if (!me) {
     title = "No action is needed from you";
+  } else if (detail.phase === "collecting_participants") {
+    title = me.state === "available" ? "Your availability is saved" : "Waiting for participants";
+    text =
+      "Once the group fills, the proposer prepares the transaction. Selected Cardano signers then sign its final body.";
   } else if (me.state === "approved") {
     title = "Your approval is recorded";
   } else if (me.state === "signed") {
@@ -201,6 +211,7 @@ function Ended({ detail, account }: { detail: TransactionDetail; account: Treasu
               recipient: summary.recipient,
               unit: summary.unit,
               quantity: summary.quantity,
+              assets: spendAssets(summary),
               purpose: summary.purpose,
             },
           )}
@@ -228,9 +239,11 @@ function ApproveAction({
   );
   const signing = useSigningWallet({ chain: me.chain, accept });
   const approve = useApproveTransaction(detail.id);
+  const participate = useParticipateTransaction(detail.id);
+  const availability = detail.myAction === "participate";
   const [phase, setPhase] = useState<"idle" | "signing" | "sending">("idle");
   const [error, setError] = useState<string | null>(null);
-  const message = detail.approvalMessage;
+  const message = availability ? detail.participationMessage : detail.approvalMessage;
   const what =
     detail.kind === "settings_change"
       ? "change"
@@ -249,7 +262,8 @@ function ApproveAction({
     try {
       const proof = await signing.sign(message);
       setPhase("sending");
-      await approve.mutateAsync({ signature: proof.signature });
+      if (availability) await participate.mutateAsync(proof);
+      else await approve.mutateAsync({ signature: proof.signature });
     } catch (e) {
       if (e instanceof ApiRequestError) onStale();
       setError(errorMessage(e));
@@ -263,12 +277,12 @@ function ApproveAction({
       <div className="space-y-1">
         <p className="flex items-center gap-2 text-sm font-semibold">
           <ShieldCheck aria-hidden="true" className="size-4 text-primary" />
-          Your approval is needed
+          {availability ? "Confirm availability to sign" : "Your approval is needed"}
         </p>
         <p className="text-xs text-pretty text-muted-foreground">
-          Check the {what} above. Approving signs its digest with your {CHAIN_NAME[me.chain]}{" "}
-          wallet: it costs nothing and sends nothing. The digest covers the exact amounts and
-          recipients, so it cannot be reused for anything else.
+          {availability
+            ? "Confirm with your Cardano wallet that you are available for this payment. This costs nothing and sends no funds. If you enter the group, you must return to sign the final transaction after the proposer prepares it."
+            : `Check the ${what} above. Approving signs its digest with your ${CHAIN_NAME[me.chain]} wallet: it costs nothing and sends nothing. The digest covers the exact amounts and recipient.`}
         </p>
       </div>
       {message ? (
@@ -309,7 +323,9 @@ function ApproveAction({
             ? "Waiting for your wallet…"
             : phase === "sending"
               ? "Saving your approval…"
-              : `Approve ${what}`}
+              : availability
+                ? "Confirm availability"
+                : `Approve ${what}`}
         </Button>
       </div>
       {error ? (
@@ -459,7 +475,8 @@ function SignAction({
           <>
             <dt className="text-muted-foreground">Payment</dt>
             <dd className="font-medium tabular-nums">
-              {assetAmount(summary)} to {shortAddress(summary.recipient, 14, 6)}
+              {spendAssets(summary).map(assetAmount).join(" + ")} to{" "}
+              {shortAddress(summary.recipient, 14, 6)}
             </dd>
           </>
         ) : summary.kind === "payroll_funding" ? (

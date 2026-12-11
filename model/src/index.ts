@@ -7,3 +7,4 @@ export * from "./payroll.ts";
 export * from "./proposals.ts";
 export * from "./rewards.ts";
 export * from "./transactions.ts";
+export * from "./activity.ts";

@@ -69,23 +69,14 @@ An admin outside this account's signer set sees a clear explanation instead of a
 "New payment" action. Admin-only proposal creation is the P0 product policy; on-chain authority
 continues to be the account's M-of-N.
 
-### 2.2 Pick the approving group before publication
+### 2.2 Select approvers or keep payment participation open
 
-The account has **N eligible signers**; a proposal chooses **exactly M distinct signers** from
-that set, including its Cardano proposer. This is an application choice, not a validator change.
-It avoids requiring all N Cardano keys just to satisfy an M-of-N account.
-
-Default: proposer plus the next M−1 signers in stored on-chain order. Review shows their names
-and chains, with "Change approvers" available. This is deterministic, not an availability guess.
-Never silently prefer a different group after someone has approved.
-
-All selected external signers approve first. All selected Cardano signers then sign the final
-body. A 2-of-3 account can therefore use {Cardano A, Ethereum B} or {Cardano A, Cardano C}; it
-does not wait for the unused signer. For M = 1, the proposer alone suffices.
-
-For M4 the group is fixed at publication. Reassignment/editing/revocation is deferred; the
-screen says who will be needed before reserving funds. This deliberately trades flexibility
-for a small, explicit signing flow. Record the policy in PRD R4 when implementing it.
+Payments support open participation and an explicitly selected group. See
+[the payment protocol](../spec/treasury.md#payment-bundles-and-open-approval)
+for the current rules. In either mode the final group contains exactly M
+signers including the Cardano proposer. Open mode assigns the remaining places
+to verified responses, atomically, before final preparation. Cardano availability
+is distinct from the final witness. Other proposal kinds retain selected mode.
 
 ### 2.3 Treasury funds and wallet funds remain explicit
 

@@ -12,7 +12,13 @@ import { buildProposal, slotTime, walletUtxos } from "../chain/recipes/spend.ts"
 import type { Db } from "../db/client.ts";
 import { accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { type BuildInfo, isProposal, type ProposalIntent, refKeyOf } from "./intents.ts";
+import {
+  type BuildInfo,
+  groupIsFull,
+  isProposal,
+  type ProposalIntent,
+  refKeyOf,
+} from "./intents.ts";
 import { expireTransaction, reconcileTransaction } from "./reconcile.ts";
 import {
   type DbOrTx,
@@ -90,6 +96,8 @@ export async function buildTransaction(
     );
   }
   const intent = row.intent as ProposalIntent;
+  if (!groupIsFull(intent))
+    throw apiError(409, "PARTICIPANTS_MISSING", "The payment is still waiting for participants.");
 
   const approved = await db.select().from(approvals).where(eq(approvals.transactionId, row.id));
   const byIndex = new Map(

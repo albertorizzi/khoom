@@ -184,6 +184,7 @@ Everything in this repository was written during the hackathon, from 10 Dec 2026
 | ContractsLibrary (`contracts-library-aiken`, `@contracts-library/meshjs`) | `on-chain/aiken.toml`, `off-chain/package.json` | Apache-2.0 |
 | aiken-lang/stdlib, aiken-lang/merkle-patricia-forestry (and `@aiken-lang/merkle-patricia-forestry`) | `on-chain/aiken.toml`, `off-chain/package.json` | Apache-2.0 / MPL-2.0 |
 | MeshJS, `@noble/curves`, `@noble/hashes`, `@scure/base` | `off-chain/package.json` | Apache-2.0 / MIT |
+| [shadcn/ui](https://github.com/shadcn-ui/ui) (Radix Luma components, including Toggle and Toggle Group) | `frontend/components/ui/` | MIT |
 | Next.js, Fastify, Drizzle, PGlite, TypeBox and the other npm dependencies | `package.json` of each workspace | MIT / Apache-2.0 |
 
 The payroll validator, the spend rules (`unlock_after`, `spend_limit`), the native-script treasury tooling, the payroll backend store, the backend and the frontend are our own. No code from the team members' earlier projects has been copied into this repository.

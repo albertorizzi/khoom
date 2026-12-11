@@ -8,7 +8,12 @@
 // It is followed while it moves (`useTransaction` polls), so two browsers on the same link see
 // each other's approvals and signatures.
 
-import type { RewardFundingSummary, TransactionDetail, TreasuryAccount } from "@khoom/model";
+import {
+  type RewardFundingSummary,
+  spendAssets,
+  type TransactionDetail,
+  type TreasuryAccount,
+} from "@khoom/model";
 import { ArrowLeft, Check, ChevronDown, Clock, Code2, Link2, Send, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -19,6 +24,7 @@ import { DropSummary } from "@/components/rewards/DropSummary";
 import { ProposalAction } from "@/components/transactions/ProposalAction";
 import { Fact, SignerName } from "@/components/transactions/ProposalParts";
 import { SettingsDiff } from "@/components/transactions/SettingsChangeFlow";
+import { TransactionProgress } from "@/components/transactions/TransactionProgress";
 import { CopyButton } from "@/components/treasury/TreasuryAddress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -156,10 +162,21 @@ function Loaded({
         actions={<CopyLinkButton />}
       />
 
-      <div className="flex flex-col gap-4">
-        <SummarySection detail={detail} account={account} />
-        <ParticipantsSection detail={detail} />
-        <ProposalAction detail={detail} account={account} onStale={onStale} />
+      <div className="flex flex-col gap-5">
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,1fr)]">
+          <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-5">
+            <div className="order-1 flex min-w-0 flex-col gap-4 xl:order-none">
+              <SummarySection detail={detail} account={account} />
+            </div>
+            <div className="order-3 xl:order-none">
+              <ParticipantsSection detail={detail} />
+            </div>
+          </div>
+          <div className="order-2 flex min-w-0 flex-col gap-5 xl:order-none xl:sticky xl:top-24">
+            <ProposalAction detail={detail} account={account} onStale={onStale} />
+            <TransactionProgress detail={detail} />
+          </div>
+        </div>
         {canWithdraw ? <WithdrawSection detail={detail} /> : null}
         <TechnicalDetails detail={detail} account={account} />
       </div>
@@ -307,7 +324,13 @@ function SummarySection({
           {summary.kind === "spend" ? (
             <>
               <Fact label="Amount">
-                <span className="text-base font-semibold tabular-nums">{assetAmount(summary)}</span>
+                <span className="text-base font-semibold tabular-nums">
+                  {spendAssets(summary).map((one) => (
+                    <span key={one.unit} className="block">
+                      {assetAmount(one)}
+                    </span>
+                  ))}
+                </span>
               </Fact>
               <Fact label="Recipient">
                 <span className="flex flex-wrap items-center gap-1.5">
@@ -329,7 +352,7 @@ function SummarySection({
                 </span>
               </Fact>
               {summary.accompanyingLovelace !== "0" ? (
-                <Fact label="ADA sent with the token">
+                <Fact label="Minimum ADA added">
                   {assetAmount({ unit: "lovelace", quantity: summary.accompanyingLovelace })}
                 </Fact>
               ) : null}
@@ -345,6 +368,14 @@ function SummarySection({
             <Fact label="Kind">{KIND_LABEL[summary.kind]}</Fact>
           )}
           {summary.purpose ? <Fact label="Purpose">{summary.purpose}</Fact> : null}
+          {detail.kind === "account_create" ? (
+            <>
+              <Fact label="Treasury">{account.name}</Fact>
+              <Fact label="Spend policy">
+                {account.settings.threshold} of {account.settings.signers.length} treasury signers
+              </Fact>
+            </>
+          ) : null}
           <TimingFacts detail={detail} />
         </dl>
       </SectionPanel>
@@ -403,9 +434,19 @@ function ParticipantsSection({ detail }: { detail: TransactionDetail }) {
     <Section>
       <SectionHeader
         icon={Users}
-        title="Approval status"
-        count={approvalsLine(detail)}
-        description={`${detail.threshold} of the treasury's ${detail.treasurySigners.length} signers approve this, chosen when it was proposed.`}
+        title={detail.kind === "account_create" ? "Creation signer" : "Approval status"}
+        count={
+          detail.kind === "account_create"
+            ? `${detail.collected} of ${detail.requiredCardanoSigners.length} signed`
+            : approvalsLine(detail)
+        }
+        description={
+          detail.kind === "account_create"
+            ? "The creator’s Cardano wallet signs the creation and pays the fee."
+            : detail.approvalMode === "open"
+              ? `Open approval · ${detail.participation?.collected ?? 1} of ${detail.threshold} participants. Availability is separate from the final Cardano signature.`
+              : `${detail.threshold} selected signers are required. External approvals come before the final Cardano signatures.`
+        }
       />
       <SectionPanel>
         {detail.participants.map((participant) => {

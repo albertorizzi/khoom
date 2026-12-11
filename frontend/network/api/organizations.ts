@@ -3,6 +3,7 @@ import type {
   CreateOrganization,
   Invitation,
   Member,
+  OrganizationOverview,
   OrganizationSummary,
   UpdateMember,
 } from "@khoom/model";
@@ -17,6 +18,8 @@ const BASE = "/api/organizations";
  * whether or not the organization exists, so an id tells an outsider nothing.
  */
 export const organizationsApi = {
+  overview: (organizationId: string, signal?: AbortSignal) =>
+    http.get<OrganizationOverview>(`${BASE}/${organizationId}/overview`, { signal }),
   /** The organizations this user belongs to, each with the roles they have in it. */
   list: (signal?: AbortSignal) => http.get<OrganizationSummary[]>(BASE, { signal }),
 

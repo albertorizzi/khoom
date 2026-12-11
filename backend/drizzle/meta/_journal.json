@@ -78,6 +78,13 @@
       "when": 1797025493070,
       "tag": "0010_claims_by_wallet",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797029519349,
+      "tag": "0011_payment_participation",
+      "breakpoints": true
     }
   ]
 }

@@ -12,6 +12,7 @@ import { useParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
+import { ActionInbox } from "@/components/transactions/ActionInbox";
 import { ProposeButton } from "@/components/transactions/ProposeButton";
 import { DepositDialog } from "@/components/treasury/DepositDialog";
 import { TreasuryTabs } from "@/components/treasury/detail/TreasuryTabs";
@@ -163,6 +164,7 @@ function Detail() {
           </Section>
         ) : null}
 
+        <ActionInbox key={account.id} accountId={account.id} />
         <TreasuryTabs account={account} />
       </motion.div>
 

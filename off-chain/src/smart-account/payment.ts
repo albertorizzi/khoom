@@ -20,6 +20,7 @@ import { SETTINGS_TOKEN_NAME, spendDigest } from "./intent.js";
 export type UnitAmounts = Record<string, bigint>;
 
 export type PaymentErrorCode =
+  | "INVALID_ASSETS"
   | "INVALID_RECIPIENT"
   | "WRONG_NETWORK"
   | "AMOUNT_TOO_SMALL"
@@ -146,14 +147,10 @@ export function recipientAddress(bech32: string, networkId: 0 | 1): Address {
   return address;
 }
 
-export type PaymentRequest = {
-  /** bech32 address of a wallet (key payment part). */
-  recipient: string;
-  /** `lovelace` or policy id + asset name, hex. */
-  unit: string;
-  /** In the asset's smallest unit. */
-  quantity: bigint;
-};
+export type PaymentRequest = { recipient: string } & (
+  | { assets: { unit: string; quantity: bigint }[] }
+  | { unit: string; quantity: bigint }
+);
 
 export type PreparePaymentArgs = {
   /** The account's script hash. */
@@ -324,51 +321,33 @@ export function prepareOutputs(a: PrepareOutputsArgs): PreparedOutputs {
 export function preparePayment(a: PreparePaymentArgs): PreparedPayment {
   const { request, networkId, coinsPerUtxoSize } = a;
   const recipient = recipientAddress(request.recipient, networkId);
-  const settingsUnit = a.accountHash + SETTINGS_TOKEN_NAME;
-  if (request.unit === settingsUnit) {
-    throw new PaymentError("SETTINGS_ASSET", "The treasury's settings token cannot be sent.");
+  const assets = "assets" in request ? request.assets : [{ unit: request.unit, quantity: request.quantity }];
+  if (!assets.length || new Set(assets.map((one) => one.unit)).size !== assets.length) {
+    throw new PaymentError("INVALID_ASSETS", "Choose at least one asset, with each asset listed once.");
   }
-  if (request.quantity <= 0n) {
-    throw new PaymentError("AMOUNT_TOO_SMALL", "Enter an amount greater than zero.");
+  const requested: UnitAmounts = { lovelace: 0n };
+  for (const asset of assets) {
+    if (asset.unit.startsWith(a.accountHash)) {
+      throw new PaymentError("SETTINGS_ASSET", "The treasury's settings token cannot be sent.");
+    }
+    if (asset.quantity <= 0n) throw new PaymentError("AMOUNT_TOO_SMALL", "Enter an amount greater than zero.");
+    requested[asset.unit] = asset.quantity;
   }
-
-  // The recipient's output: the asset, plus the lovelace it needs.
-  const isAda = request.unit === "lovelace";
-  const recipientOutput = (lovelace: bigint): TxOutput => ({
-    address: recipient,
-    assets: toLedgerAssets(isAda ? { lovelace } : { lovelace, [request.unit]: request.quantity }),
-    datum: { type: "none" },
-    referenceScript: null,
+  const output = (value: UnitAmounts): TxOutput => ({
+    address: recipient, assets: toLedgerAssets(value), datum: { type: "none" }, referenceScript: null,
   });
-  const recipientMin = minLovelace(recipientOutput(isAda ? request.quantity : 0n), networkId, coinsPerUtxoSize);
-  if (isAda && request.quantity < recipientMin) {
-    throw new PaymentError(
-      "AMOUNT_TOO_SMALL",
-      `An ADA payment must be at least ${formatAda(recipientMin)} ADA: the minimum a Cardano output holds.`,
-      { minimum: recipientMin.toString() },
-    );
+  const minimum = minLovelace(output(requested), networkId, coinsPerUtxoSize);
+  const isAda = !hasTokens(requested);
+  if (isAda && requested.lovelace! < minimum) {
+    throw new PaymentError("AMOUNT_TOO_SMALL", `An ADA payment must be at least ${formatAda(minimum)} ADA: the minimum a Cardano output holds.`, { minimum: minimum.toString() });
   }
-  const recipientValue: UnitAmounts = isAda
-    ? { lovelace: request.quantity }
-    : { lovelace: recipientMin, [request.unit]: request.quantity };
-
+  const extra = requested.lovelace! < minimum ? minimum - requested.lovelace! : 0n;
+  const recipientValue = { ...requested, lovelace: requested.lovelace! + extra };
   const prepared = prepareOutputs({
-    accountHash: a.accountHash,
-    accountAddress: a.accountAddress,
-    networkId,
-    utxos: a.utxos,
-    reserved: a.reserved,
-    requested: [recipientOutput(recipientValue.lovelace!)],
-    coinsPerUtxoSize,
+    ...a, requested: [output(recipientValue)],
     insufficientMessage: (have, need) => insufficientMessage(have, need, isAda),
   });
-  return {
-    ...prepared,
-    recipientValue,
-    accompanyingLovelace: isAda ? 0n : recipientMin,
-    debit: recipientValue,
-    recipientMinLovelace: recipientMin,
-  };
+  return { ...prepared, recipientValue, accompanyingLovelace: extra, debit: recipientValue, recipientMinLovelace: minimum };
 }
 
 const sumOf = (us: readonly UTxO[]) => us.reduce((s, u) => add(s, valueOf(u)), { lovelace: 0n } as UnitAmounts);

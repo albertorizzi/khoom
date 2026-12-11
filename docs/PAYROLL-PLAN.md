@@ -505,7 +505,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | P1 | Spec update, migration with triggers, model `payroll.ts`, intents | — | BE/MODEL | M0.11, M5.2 | **Done**, §8.0 |
 | P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | **Done**, §8.0.2 |
 | P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | **Done**, §8.0.3 |
-| P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | Exactly the amount, once; second concurrent claim refused with `retryAfter`; abandoned claim freed after the window |
+| P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | **Done**, §8.0.4 |
 | P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | Unclaimed value back at the treasury; claims refused while pending |
 | P6 | Follower | P4 | BE | PRD §10.1 rule 2 | A claim built and submitted outside the backend is recorded, or the payroll is reported out of sync |
 | P7 | API devnet walk-through, then preprod; the 12 × 20 measurement in ADA and in the test token | P4, P5 | BE/OPS/ON | M5.10 | Transaction links and cost numbers in PROGRESS for M7.6 |
@@ -590,6 +590,27 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
 - A settings change voids pending `payroll_funding` and `reclaim` proposals too.
 - Tests: `backend/test/payroll-funding.test.ts` (fee, preview, refusals, build → witness →
   confirm → rows, voiding). The devnet walk-through of a run is P7.
+
+### 8.0.4 P4 notes
+
+- `backend/src/payroll/claims.ts` and `backend/src/routes/payrolls.ts`: `GET /api/me/claims` and
+  `POST /api/payrolls/:payrollId/claims` (the id URL-encoded, `#` as `%23`). The period views for
+  admins (`GET /api/organizations/:id/payrolls`, `GET /api/payrolls/:payrollId`) come with P8.
+- The claim is a `claim` row with no treasury, built for the claimant's wallet, with the live
+  payroll UTxO and the payer inputs reserved in one database transaction. The lower bound is the
+  slot of `max(claim_after, now − 1 min)`, rounded up; the upper one now + 10 minutes
+  (`CLAIM_SIGNING_WINDOW_MS`), capped on a devnet. The chain must hold the live UTxO with the
+  recorded root, else `PAYROLL_OUT_OF_SYNC` (the follower, P6, will repair that case).
+- `ApiError` gained an optional `retryAfter` (also sent as `Retry-After`), used by `CLAIM_IN_FLIGHT`.
+- Access: a claim is seen by its claimant and the organization's admins only; it is signed and
+  discarded by its claimant only, with any Cardano wallet (the witness must shorten the list of
+  missing keys). The reconciler expires an unsigned claim past its window by the clock alone.
+- Confirmation (`recordClaim`): `PayrollStore` checks the event against the history, then the
+  `claimed` event, the removed leaf and the `payrolls` row. The last claim empties the payroll and
+  its deposit goes to the claimant's change.
+- Tests: `backend/test/payroll-claims.test.ts` (9 cases) on the fake chain with the real builder,
+  so the payroll validator runs on every claim; the setup shared with the funding tests is in
+  `backend/test/helpers/payroll.ts`. A token claim and the devnet walk-through are P7.
 
 ### 8.1 Verification that matters
 

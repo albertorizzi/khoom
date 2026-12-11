@@ -2,193 +2,34 @@
 // proposal, the fee, the refusals, and what its confirmation records (one `payrolls` row per
 // month, the leaves, the `created` events). The treasury is a 1-of-1 of Alice, inserted active,
 // on the fake chain of `helpers/chain.ts`; the builder is the real one.
-import type {
-  OrganizationSummary,
-  PayrollFundingSummary,
-  TransactionDetail,
-  TransactionPreview,
-} from "@khoom/model";
+import type { PayrollFundingSummary, TransactionDetail, TransactionPreview } from "@khoom/model";
 import {
-  accountSettingsData,
-  cardanoTestWallet,
   fromBech32,
   leafKey,
   PayrollStore,
   parsePayrollEvent,
   payrollScript,
-  SETTINGS_TOKEN_NAME,
-  serialiseHex,
-  toBech32,
 } from "@khoom/off-chain";
-import type { UTxO } from "@meshsdk/core";
 import { eq } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
-import { beforeAll, describe, expect, it } from "vitest";
-import { orderSigners, type StoredSettings, toAccountSettings } from "../src/accounts/settings.ts";
-import { accountFor } from "../src/chain/recipes/account-create.ts";
-import {
-  accountMembers,
-  accounts,
-  members,
-  payrollEvents,
-  payrollLeaves,
-  payrolls,
-  transactions,
-} from "../src/db/schema.ts";
+import { describe, expect, it } from "vitest";
+import type { StoredSettings } from "../src/accounts/settings.ts";
+import { payrollEvents, payrollLeaves, payrolls, transactions } from "../src/db/schema.ts";
 import { feeCents, payrollFee } from "../src/payroll/fee.ts";
-import { testApp } from "./helpers/app.ts";
-import { type CardanoTestWallet, MNEMONIC_A, signInCardano } from "./helpers/auth.ts";
-import { fakeChain, testWallet } from "./helpers/chain.ts";
-
-const ADA = 1_000_000n;
-const SLOW = { timeout: 60_000 };
-const FEE_ADDRESS = toBech32({ payment: { type: "key", hash: "fe".repeat(28) }, stake: null }, 0);
-const TOKEN = `${"70".repeat(28)}55534443`;
-const wallet = (byte: string) =>
-  toBech32({ payment: { type: "key", hash: byte.repeat(28) }, stake: null }, 0);
-const today = () => new Date().toISOString().slice(0, 10);
-
-let alice: CardanoTestWallet;
-beforeAll(async () => {
-  alice = await cardanoTestWallet(MNEMONIC_A);
-});
-
-const send = (
-  app: FastifyInstance,
-  method: "GET" | "POST",
-  url: string,
-  cookie: string,
-  payload?: object,
-) => app.inject({ method, url, payload, headers: { cookie } });
-
-/**
- * Acme: Alice (admin, Cardano signer, the treasury's only signer), three employees paid 100 ADA
- * a month, one paid in a token, one with no payout address. The treasury holds `funds`.
- */
-async function setup({ funds = [2_000n * ADA], fee = true } = {}) {
-  const chain = fakeChain();
-  const harness = await testApp({
-    chain,
-    fee: fee ? { address: FEE_ADDRESS, adaUsd: "0.50", usdTokens: { [TOKEN]: 6 } } : null,
-  });
-  const { app, db } = harness;
-  const cookie = await signInCardano(app, alice);
-  const created = await send(app, "POST", "/api/organizations", cookie, {
-    name: "Acme",
-    displayName: "Alice",
-    signerWallet: { chain: "cardano", key: alice.keyHash },
-  });
-  expect(created.statusCode, created.body).toBe(200);
-  const org = created.json() as OrganizationSummary;
-  const [aliceMember] = await db.select().from(members).where(eq(members.organizationId, org.id));
-  if (!aliceMember) throw new Error("no Alice");
-  const employee = (
-    name: string,
-    address: string | null,
-    unit = "lovelace",
-    quantity = 100n * ADA,
-  ) => ({
-    organizationId: org.id,
-    displayName: name,
-    isEmployee: true,
-    payoutAddress: address,
-    salaryUnit: unit,
-    salaryQuantity: quantity.toString(),
-  });
-  const staff = await db
-    .insert(members)
-    .values([
-      employee("Ann", wallet("a1")),
-      employee("Ben", wallet("b2")),
-      employee("Cat", wallet("c3")),
-      employee("Tok", wallet("d4"), TOKEN, 2_000_000_000n),
-      employee("Nod", null),
-    ])
-    .returning();
-  const ids = Object.fromEntries(staff.map((m) => [m.displayName, m.id])) as Record<string, string>;
-
-  const seed = { txHash: "5e".repeat(32), outputIndex: 1 };
-  const made = accountFor(seed, 0);
-  const stored: StoredSettings = {
-    signers: orderSigners([{ memberId: aliceMember.id, chain: "cardano", key: alice.keyHash }]),
-    threshold: 1,
-    spendRules: [],
-  };
-  const [account] = await db
-    .insert(accounts)
-    .values({
-      organizationId: org.id,
-      name: "Treasury",
-      parameters: { seed },
-      settings: stored,
-      scriptHash: made.scriptHash,
-      address: made.bech32,
-      network: "preprod",
-      status: "active",
-    })
-    .returning();
-  if (!account) throw new Error("no account");
-  await db
-    .insert(accountMembers)
-    .values({ accountId: account.id, memberId: aliceMember.id, signerIndex: 0 });
-  const settingsUtxo: UTxO = {
-    input: { txHash: "cd".repeat(32), outputIndex: 0 },
-    output: {
-      address: made.bech32,
-      amount: [
-        { unit: "lovelace", quantity: (5n * ADA).toString() },
-        { unit: made.scriptHash + SETTINGS_TOKEN_NAME, quantity: "1" },
-      ],
-      plutusData: serialiseHex(accountSettingsData(toAccountSettings(stored))),
-    },
-  };
-  const fundUtxos: UTxO[] = funds.map((q, i) => ({
-    input: { txHash: `f${i + 1}`.repeat(32), outputIndex: i },
-    output: { address: made.bech32, amount: [{ unit: "lovelace", quantity: q.toString() }] },
-  }));
-  chain.utxos.set(made.bech32, [settingsUtxo, ...fundUtxos]);
-  return { harness, app, db, chain, cookie, org, ids, account, settingsUtxo, fundUtxos };
-}
-
-type Setup = Awaited<ReturnType<typeof setup>>;
-
-const run = (
-  s: Setup,
-  over: Partial<{
-    unit: string;
-    firstPayday: string;
-    months: number;
-    memberIds: string[];
-    label: string;
-  }> = {},
-) => ({
-  unit: "lovelace",
-  firstPayday: today(),
-  months: 2,
-  memberIds: [s.ids.Ann!, s.ids.Ben!, s.ids.Cat!],
-  label: "Salaries",
-  ...over,
-});
-
-const preview = (s: Setup, request: object) =>
-  send(s.app, "POST", `/api/accounts/${s.account.id}/transactions/preview`, s.cookie, {
-    kind: "payroll_funding",
-    request,
-  });
-
-async function propose(s: Setup, request = run(s)) {
-  const reviewed = await preview(s, request);
-  expect(reviewed.statusCode, reviewed.body).toBe(200);
-  const p = reviewed.json() as TransactionPreview;
-  const res = await send(s.app, "POST", `/api/accounts/${s.account.id}/transactions`, s.cookie, {
-    kind: "payroll_funding",
-    request,
-    approverMemberIds: p.participants.map((x) => x.memberId),
-    previewHash: p.previewHash,
-  });
-  expect(res.statusCode, res.body).toBe(200);
-  return { preview: p, detail: res.json() as TransactionDetail };
-}
+import { MNEMONIC_A } from "./helpers/auth.ts";
+import { testWallet } from "./helpers/chain.ts";
+import {
+  ADA,
+  FEE_ADDRESS,
+  preview,
+  propose,
+  run,
+  SLOW,
+  send,
+  setup,
+  TOKEN,
+  today,
+  wallet,
+} from "./helpers/payroll.ts";
 
 describe("the Khoom fee", () => {
   it("prices months and employees, cheaper when prepaid", () => {

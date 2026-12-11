@@ -197,8 +197,12 @@ export async function transactionDetail(
     digest = null;
     if (row.status === "awaiting_signatures") {
       phase = missing.length === 0 ? "sending" : "cardano_signatures";
-      if (myKey && me?.signerType === "cardano" && missing.some((k) => k.keyHash === myKey))
-        myAction = "sign";
+      // A claim waits for whatever wallet its claimant pays from.
+      const mine =
+        row.kind === "claim"
+          ? row.proposedBy === userId && missing.length > 0
+          : !!myKey && me?.signerType === "cardano" && missing.some((k) => k.keyHash === myKey);
+      if (mine) myAction = "sign";
     } else phase = row.status === "awaiting_approvals" ? "external_approvals" : row.status;
   }
 

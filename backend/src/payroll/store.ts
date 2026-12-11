@@ -24,7 +24,7 @@ import type { PayrollFundingIntent } from "../transactions/intents.ts";
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Row = typeof transactions.$inferSelect;
 
-const networkIdOf = (bech32: string): 0 | 1 => (bech32.startsWith("addr_test") ? 0 : 1);
+export const networkIdOf = (bech32: string): 0 | 1 => (bech32.startsWith("addr_test") ? 0 : 1);
 
 /** `lovelace` or policy id + asset name → the datum's policy id and asset name. */
 export function assetOf(unit: string): { policyId: string; assetName: string } {

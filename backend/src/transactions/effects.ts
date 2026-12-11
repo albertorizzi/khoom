@@ -4,6 +4,7 @@ import type { TransactionKind } from "@khoom/model";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accountMembers, accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
+import { recordClaim } from "../payroll/claims.ts";
 import { recordFunding } from "../payroll/store.ts";
 import type { SettingsChangeIntent } from "./intents.ts";
 
@@ -114,10 +115,21 @@ const payrollFunding: TransactionEffects = {
   confirmed: recordFunding,
 };
 
+/**
+ * A claim changes the payroll only once it is on chain: the leaf is removed and the payroll moves
+ * to its continuing UTxO, or is emptied. A failed or expired claim only frees the UTxO.
+ */
+const claim: TransactionEffects = {
+  // Called through a closure: `claims.ts` imports the pipeline, which imports this module, so
+  // the binding is not there yet while this one is evaluated.
+  confirmed: (tx, row) => recordClaim(tx, row),
+};
+
 const EFFECTS: Partial<Record<TransactionKind, TransactionEffects>> = {
   account_create: accountCreate,
   settings_change: settingsChange,
   payroll_funding: payrollFunding,
+  claim,
 };
 
 export function effectsOf(kind: TransactionKind): TransactionEffects {

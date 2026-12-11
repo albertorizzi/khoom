@@ -203,6 +203,24 @@ async function outcomeOfIncluded(
   return approved.some((ref) => live.has(ref)) ? "invalid" : "valid";
 }
 
+export const EXPIRED_UNSIGNED = "Its validity window ended before it was signed.";
+
+/**
+ * A claim whose window ended unsigned can never be sent: it is expired, which frees the payroll
+ * UTxO for the next claimant. Unsigned means never handed to the chain (a send that failed keeps
+ * an `error`), so the clock alone decides.
+ */
+export function claimExpired(row: TransactionRow, now = Date.now()): boolean {
+  return (
+    row.kind === "claim" &&
+    row.status === "awaiting_signatures" &&
+    row.error === null &&
+    row.submittedAt === null &&
+    row.validUntil !== null &&
+    row.validUntil.getTime() <= now
+  );
+}
+
 /** Brings any transaction up to date with the chain, as far as it can be now. */
 export async function reconcileTransaction(
   db: Db,
@@ -212,6 +230,7 @@ export async function reconcileTransaction(
 ): Promise<TransactionRow> {
   if (!PENDING_STATUSES.includes(row.status as (typeof PENDING_STATUSES)[number])) return row;
   if (isProposal(row.kind)) return reconcileProposal(db, chain, row, log);
+  if (claimExpired(row)) return expireTransaction(db, row, "TRANSACTION_EXPIRED", EXPIRED_UNSIGNED);
   return refreshTransaction(db, chain, row, log);
 }
 

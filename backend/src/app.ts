@@ -14,6 +14,7 @@ import { authRoutes } from "./routes/auth.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { invitationRoutes } from "./routes/invitations.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
+import { payrollRoutes } from "./routes/payrolls.ts";
 import { transactionRoutes } from "./routes/transactions.ts";
 import { startReconciler } from "./transactions/reconcile.ts";
 
@@ -79,6 +80,7 @@ export async function buildApp({
   await app.register(invitationRoutes, { domain });
   await app.register(accountRoutes, { network: env.CARDANO_NETWORK });
   await app.register(transactionRoutes, { fee });
+  await app.register(payrollRoutes);
   if (chain && reconcileIntervalMs > 0) {
     let stop: (() => void) | undefined;
     app.addHook("onReady", async () => {

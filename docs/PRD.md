@@ -245,6 +245,8 @@ A settings change follows the same flow over the settings UTxO alone (`smartAcco
 - [ ] The treasury (M-of-N) can take back what is unclaimed at any time.
 - [ ] Payroll works with ADA and with a stablecoin test token; funding 12 months for 20 employees is one transaction.
 
+How Khoom runs it ([`PAYROLL-PLAN.md`](PAYROLL-PLAN.md)): a run pays one asset, for 1 to 12 months, from a first payday no earlier than today. Payout addresses are the employee's own, set when they accept the invitation; admins edit salaries, not addresses. A claim Khoom builds is valid for 10 minutes and holds the payroll UTxO meanwhile: another employee claiming the same month is asked to retry after it (`CLAIM_IN_FLIGHT`).
+
 **R7. Rewards (validator `payroll`, one UTxO per unlock date).** From a CSV (`address,amount`) of any size, Khoom computes the MPF root off-chain and locks the whole drop in **one** `payroll` UTxO with its claim date, or in a few shards (`shard`) for very large drops. Vesting is a series of drops, one per unlock date. The backend keeps the trie and builds each recipient's claim.
 - [ ] A recipient claims their amount of each unlocked drop, once; nothing is claimable before `claim_after`.
 - [ ] The treasury can recover what is unclaimed.

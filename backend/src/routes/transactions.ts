@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm";
 import { Type } from "typebox";
 import { requireAccount } from "../accounts/views.ts";
 import { transactions } from "../db/schema.ts";
+import { discardClaim } from "../payroll/claims.ts";
 import type { FeeConfig } from "../payroll/fee.ts";
 import { sessionUserId } from "../plugins/session.ts";
 import { addApproval } from "../transactions/approvals.ts";
@@ -173,7 +174,12 @@ export const transactionRoutes: FastifyPluginAsyncTypebox<{ fee?: FeeConfig | nu
     { schema: { params: TransactionParams, response: { 200: TransactionDetail } } },
     async (request) => {
       const userId = sessionUserId(request);
-      const row = await discardProposal(db, { transactionId: request.params.id, userId });
+      const input = { transactionId: request.params.id, userId };
+      const { transaction } = await requireTransaction(db, input.transactionId, userId);
+      const row =
+        transaction.kind === "claim"
+          ? await discardClaim(db, input)
+          : await discardProposal(db, input);
       return transactionDetail(db, row, userId);
     },
   );

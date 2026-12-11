@@ -122,9 +122,13 @@ the usual statuses: `awaiting_signatures` → `submitted` → `confirmed`, or
    leaves, which Khoom does not use).
 2. `trie = await store.rebuild(id)`, then `planned = await planBatch(trie, payouts)`
    (proofs in order; it mutates the trie).
-3. `payrollClaim(builder, { payroll: live UTxO, planned, rootAfter, rest, validFromSlot, … })`.
+3. `payrollClaim(builder, { payroll: live UTxO, planned, rootAfter, rest, validFromSlot, validUntilSlot, … })`.
    `rest` = UTxO value minus the claimed total, used only if the trie stays
-   non-empty. Set `validFromSlot` at or after `claim_after`.
+   non-empty. `validFromSlot` is the slot of `max(claim_after, now − 1 min)`,
+   rounded up so it is never before `claim_after`; `validUntilSlot` is
+   now + 10 minutes (on a devnet, at most 200 slots past the tip). Before
+   building, the backend checks that the chain holds the live UTxO with the
+   recorded root, and `checkClaimBody` checks the built body.
 4. Fee inputs, collateral and change come from the beneficiary's wallet
    (CIP-30 `getUtxos`, `getCollateral`, `getChangeAddress`). The
    beneficiary signs with `signTx(cbor, true)`; the backend submits.
@@ -134,6 +138,26 @@ the usual statuses: `awaiting_signatures` → `submitted` → `confirmed`, or
 
 If the submission fails because the live UTxO was spent first (another
 claim, a reclaim), re-read the chain, append what happened, and plan again.
+
+The API (`backend/src/routes/payrolls.ts`, `backend/src/payroll/claims.ts`):
+
+- `GET /api/me/claims`: every leaf of the caller, in every organization,
+  with its state (`upcoming`, `claimable`, `in_flight`, `claimed`,
+  `reclaimed`) and the caller's claim transaction.
+- `POST /api/payrolls/:payrollId/claims` with the wallet context: refuses
+  `NOT_A_BENEFICIARY`, `ALREADY_CLAIMED`, `PAYROLL_CLOSED`,
+  `NOT_YET_CLAIMABLE`, `PAYROLL_OUT_OF_SYNC` (the chain does not hold the
+  recorded UTxO and root), `CLAIM_IN_FLIGHT` with `retryAfter` (the end of
+  the holder's window), `PAYROLL_RECLAIM_PENDING`, `WALLET_TOO_POOR`.
+  Asking again while one's own claim is under way returns it.
+- The claim is then signed (`POST /api/transactions/:id/witnesses`) or
+  withdrawn before it is sent (`…/discard`) by its claimant only. A claim
+  is visible to its claimant and to the organization's admins, no one
+  else. An unsigned claim past its window is expired by the clock alone:
+  it was never handed to the chain.
+- On confirmation, in the database transaction that marks it confirmed:
+  `store.append(claimed)`, the `claimed` event, the removed leaf, and the
+  `payrolls` row (new live UTxO and root, or `emptied`).
 
 ### Reclaim
 

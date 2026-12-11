@@ -9,10 +9,10 @@ import { Button } from "@/components/ui/button";
 import { WalletPicker } from "@/components/wallets/WalletPicker";
 import { SIGN_IN_MESSAGE, useSignIn } from "@/hooks/api/use-auth-api";
 import { useWallets } from "@/hooks/use-wallets";
-
 export default function LoginPage() {
   // Someone already signed in has nothing to do here. The guard is in the page and not in
-  // the layout: see `app/(private)/layout.tsx`.
+  // the layout: see `app/(private)/layout.tsx`. Where a *fresh* sign-in lands is decided by
+  // `useSignIn`, which knows the organization the user left off in.
   return (
     <SessionGate needs="out" redirectTo="/dashboard">
       <SignIn />

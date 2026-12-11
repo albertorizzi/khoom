@@ -9,6 +9,9 @@ import {
   Lovelace,
   OrganizationSummary,
   PreviewAccount,
+  SpendRequest,
+  PreviewTransaction,
+  AddParticipation,
   TransactionKind,
   TransactionStatus,
   TreasuryAccount,
@@ -178,5 +181,21 @@ describe("model", () => {
   it("rejects malformed hashes and amounts", () => {
     expect(Value.Check(Hash28, "xyz")).toBe(false);
     expect(Value.Check(Lovelace, "-5")).toBe(false);
+  });
+});
+
+describe("payment request compatibility", () => {
+  it("accepts bundles and legacy single assets, while refusing fractional base units", () => {
+    expect(Value.Check(SpendRequest, { recipient: ADDRESS, assets: [{ unit: "lovelace", quantity: "1234567" }] })).toBe(true);
+    expect(Value.Check(SpendRequest, { recipient: ADDRESS, unit: "lovelace", quantity: "1234567" })).toBe(true);
+    expect(Value.Check(SpendRequest, { recipient: ADDRESS, assets: [] })).toBe(false);
+    expect(Value.Check(SpendRequest, { recipient: ADDRESS, assets: [{ unit: "lovelace", quantity: "1.5" }] })).toBe(false);
+  });
+  it("accepts open payment previews and structured Cardano participation proofs", () => {
+    const request = { recipient: ADDRESS, assets: [{ unit: "lovelace", quantity: "1000000" }] };
+    expect(Value.Check(PreviewTransaction, { kind: "spend", approvalMode: "open", request })).toBe(true);
+    expect(Value.Check(PreviewTransaction, { kind: "spend", approvalMode: "any", request })).toBe(false);
+    expect(Value.Check(AddParticipation, { proof: { chain: "cardano", signature: "aabb", key: "ccdd" } })).toBe(true);
+    expect(Value.Check(AddParticipation, { proof: { chain: "cardano", signature: "aabb" } })).toBe(false);
   });
 });

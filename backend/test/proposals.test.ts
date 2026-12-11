@@ -1295,3 +1295,253 @@ describe("settings changes", SLOW, () => {
     expect(await reservationsOf(s, change.id)).toEqual([]);
   });
 });
+
+async function openPayment(s: Setup, t: Treasury, request: object = payment(2n * ADA)) {
+  const body = { kind: "spend", approvalMode: "open", request };
+  const reviewed = await preview(s, t, s.cookies.alice, body);
+  expect(reviewed.statusCode, reviewed.body).toBe(200);
+  const made = await send(s.app, "POST", `/api/accounts/${t.id}/transactions`, s.cookies.alice, {
+    ...body,
+    previewHash: reviewed.json().previewHash,
+  });
+  expect(made.statusCode, made.body).toBe(200);
+  return made.json() as TransactionDetail;
+}
+
+const participate = async (
+  s: Setup,
+  detail: TransactionDetail,
+  message = detail.participationMessage!,
+) =>
+  send(s.app, "POST", `/api/transactions/${detail.id}/participations`, s.cookies.bob, {
+    proof: { chain: "cardano", ...(await bob.signData(message)) },
+  });
+
+describe("open payment participation", SLOW, () => {
+  it("records Cardano availability separately, fixes the group, and requires final witnesses", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { signers: ["alice", "bob", "eve"], threshold: 2 });
+    const made = await openPayment(s, t);
+    expect(made.phase).toBe("collecting_participants");
+    expect((await readTx(s, made.id, s.cookies.bob)).myAction).toBe("participate");
+    expect((await buildAs(s, made.id)).json().code).toBe("PARTICIPANTS_MISSING");
+    const joined = await participate(s, made);
+    expect(joined.statusCode, joined.body).toBe(200);
+    expect(joined.json().participation).toEqual({ collected: 2, required: 2 });
+    expect(joined.json().approvals).toEqual({ collected: 0, required: 2 });
+    expect(joined.json().phase).toBe("ready_to_build");
+    expect(
+      (
+        await approve(s, made.id, s.cookies.eve, ethereumWalletSign(EVE_KEY, made.approvalMessage!))
+      ).json().code,
+    ).toBe("GROUP_COMPLETE");
+    const built = (await buildAs(s, made.id)).json() as TransactionDetail;
+    expect(built.built?.requiredKeys).toEqual(expect.arrayContaining([alice.keyHash, bob.keyHash]));
+    const first = await witness(s, made.id, s.cookies.alice, MNEMONIC_A, built.built!.cbor);
+    expect(first.json().status).toBe("awaiting_signatures");
+    const second = await witness(s, made.id, s.cookies.bob, MNEMONIC_B, built.built!.cbor);
+    expect(second.statusCode, second.body).toBe(200);
+    expect(second.json().status).toBe("submitted");
+    expect(second.json().txHash).toBe(built.txHash);
+  });
+
+  it("takes the first verified response when Cardano and Ethereum arrive together", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { signers: ["alice", "bob", "eve"], threshold: 2 });
+    const made = await openPayment(s, t);
+    const responses = await Promise.all([
+      participate(s, made),
+      approve(s, made.id, s.cookies.eve, ethereumWalletSign(EVE_KEY, made.approvalMessage!)),
+    ]);
+    expect(responses.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+    const current = await readTx(s, made.id);
+    expect(current.participants).toHaveLength(2);
+    expect(current.participation?.collected).toBe(2);
+    expect(current.phase).toBe("ready_to_build");
+  });
+
+  it("rejects replayed participation proofs and ignores availability for the signature tally", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { funds: [20n * ADA, 20n * ADA] });
+    const first = await openPayment(s, t);
+    const second = await openPayment(s, t);
+    const replay = await participate(s, second, first.participationMessage!);
+    expect(replay.statusCode).toBe(400);
+    expect(replay.json().code).toBe("INVALID_APPROVAL");
+    expect((await readTx(s, second.id)).participation?.collected).toBe(1);
+    const wrong = await send(
+      s.app,
+      "POST",
+      `/api/transactions/${first.id}/participations`,
+      s.cookies.dan,
+      { proof: { chain: "cardano", ...(await dan.signData(first.participationMessage!)) } },
+    );
+    expect(wrong.statusCode).toBe(403);
+  });
+
+  it("makes threshold one immediately ready and binds the approval mode to review", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { threshold: 1 });
+    const body = { kind: "spend", approvalMode: "open", request: payment(2n * ADA) };
+    const reviewed = await preview(s, t, s.cookies.alice, body);
+    const stale = await send(s.app, "POST", `/api/accounts/${t.id}/transactions`, s.cookies.alice, {
+      ...body,
+      approvalMode: "selected",
+      approverMemberIds: [s.ids.alice],
+      previewHash: reviewed.json().previewHash,
+    });
+    expect(stale.json().code).toBe("PREVIEW_STALE");
+    const made = await openPayment(s, t);
+    expect(made.phase).toBe("ready_to_build");
+    expect(made.approvals.collected).toBe(0);
+    expect((await participate(s, made, "late response")).statusCode).toBe(409);
+  });
+
+  it("previews and executes a bundle, and normalizes legacy summaries", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { threshold: 1 });
+    const token = "ab".repeat(28) + "544f4b";
+    t.fundUtxos[0]!.output.amount.push({ unit: token, quantity: "100" });
+    const assets = [
+      { unit: "lovelace", quantity: "3000000" },
+      { unit: token, quantity: "7" },
+    ];
+    const made = await openPayment(s, t, { recipient: bob.address, assets });
+    expect(made.summary).toMatchObject({ assets, accompanyingLovelace: "0" });
+    const built = await buildAs(s, made.id);
+    expect(built.statusCode, built.body).toBe(200);
+    const final = await witness(s, made.id, s.cookies.alice, MNEMONIC_A, built.json().built.cbor);
+    expect(final.json().status).toBe("submitted");
+  });
+});
+
+describe("personal actions and organization overview", SLOW, () => {
+  it("keeps exact per-treasury counts across pages and removes completed participation actions", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const first = await treasury(s, { signers: ["alice", "bob"], funds: [20n * ADA] });
+    const second = await treasury(s, { signers: ["alice", "bob"] });
+    // Distinct out refs across accounts, as on chain.
+    second.fundUtxos.forEach((one) => {
+      one.input.txHash = "e2".repeat(32);
+    });
+    const a = await openPayment(s, first);
+    await openPayment(s, second);
+    const feed = await send(s.app, "GET", "/api/me/transaction-actions?limit=1", s.cookies.bob);
+    expect(feed.statusCode, feed.body).toBe(200);
+    expect(feed.json().total).toBe(2);
+    expect(feed.json().items).toHaveLength(1);
+    expect(feed.json().nextOffset).toBe(1);
+    expect(feed.json().byAccount).toHaveLength(2);
+    expect(feed.json().items[0].wallet).toMatchObject({
+      chain: "cardano",
+      address: bob.address,
+      key: bob.keyHash,
+    });
+    const scoped = await send(
+      s.app,
+      "GET",
+      `/api/me/transaction-actions?accountId=${first.id}`,
+      s.cookies.bob,
+    );
+    expect(scoped.json().total).toBe(2);
+    expect(
+      scoped.json().items.map((one: { transaction: { id: string } }) => one.transaction.id),
+    ).toEqual([a.id]);
+    expect((await participate(s, a)).statusCode).toBe(200);
+    expect(
+      (await send(s.app, "GET", "/api/me/transaction-actions", s.cookies.bob)).json().total,
+    ).toBe(1);
+    const aliceFeed = await send(s.app, "GET", "/api/me/transaction-actions", s.cookies.alice);
+    expect(aliceFeed.json().items[0].transaction.myAction).toBe("build");
+    expect(
+      (await send(s.app, "GET", "/api/me/transaction-actions", s.cookies.outsider)).json().total,
+    ).toBe(0);
+    expect((await send(s.app, "GET", "/api/me/transaction-actions")).statusCode).toBe(401);
+  });
+
+  it("shows actions from every organization, without duplicating linked wallets", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const one = await treasury(s, { signers: ["alice"], threshold: 1 });
+    await openPayment(s, one);
+    const firstOrg = s.org.id;
+    const secondOrg = await send(s.app, "POST", "/api/organizations", s.cookies.alice, {
+      name: "Second organization",
+      displayName: "Alice",
+      signerWallet: { chain: "cardano", key: alice.keyHash },
+    });
+    s.org = secondOrg.json();
+    const [me] = await s.db.select().from(members).where(eq(members.organizationId, s.org.id));
+    s.ids.alice = me!.id;
+    const two = await treasury(s, { signers: ["alice"], threshold: 1 });
+    two.fundUtxos.forEach((one) => {
+      one.input.txHash = "e3".repeat(32);
+    });
+    await openPayment(s, two);
+    const [wallet] = await s.db
+      .select()
+      .from(userWallets)
+      .where(eq(userWallets.key, alice.keyHash));
+    await s.db.insert(userWallets).values({
+      userId: wallet!.userId,
+      chain: "ethereum",
+      address: "0x" + "12".repeat(20),
+      key: "12".repeat(33),
+    });
+    const feed = await send(s.app, "GET", "/api/me/transaction-actions?limit=1", s.cookies.alice);
+    expect(feed.json().total).toBe(2);
+    expect(
+      feed
+        .json()
+        .byOrganization.map((one: { organizationId: string }) => one.organizationId)
+        .sort(),
+    ).toEqual([firstOrg, s.org.id].sort());
+  });
+
+  it("groups confirmations by UTC date, fills empty days and enforces roles", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const t = await treasury(s, { threshold: 1 });
+    const made = await openPayment(s, t);
+    const built = (await buildAs(s, made.id)).json() as TransactionDetail;
+    await witness(s, made.id, s.cookies.alice, MNEMONIC_A, built.built!.cbor);
+    const { transactions } = await import("../src/db/schema.ts");
+    const stamp = new Date("2026-12-10T23:30:00Z");
+    await s.db
+      .update(transactions)
+      .set({ status: "confirmed", confirmedAt: stamp })
+      .where(eq(transactions.id, made.id));
+    const { organizationOverview } = await import("../src/organizations/overview.ts");
+    const [me] = await s.db.select().from(members).where(eq(members.id, s.ids.alice));
+    const overview = await organizationOverview(
+      s.db,
+      s.org.id,
+      me!.userId!,
+      new Date("2026-12-11T00:30:00Z"),
+    );
+    expect(overview.operations?.activity).toHaveLength(30);
+    expect(overview.operations?.activity.at(-2)).toEqual({ date: "2026-12-10", count: 1 });
+    expect(overview.operations?.activity.at(-1)).toEqual({ date: "2026-12-11", count: 0 });
+    expect(overview.operations?.activeTreasuries).toBe(1);
+    const res = await send(s.app, "GET", `/api/organizations/${s.org.id}/overview`, s.cookies.bob);
+    expect(res.statusCode, res.body).toBe(200);
+    await s.db
+      .update(members)
+      .set({ isSigner: false, signerType: null, signerKey: null })
+      .where(eq(members.id, s.ids.bob));
+    expect(
+      (await send(s.app, "GET", `/api/organizations/${s.org.id}/overview`, s.cookies.bob)).json()
+        .operations,
+    ).toBeNull();
+    expect(
+      (await send(s.app, "GET", `/api/organizations/${s.org.id}/overview`, s.cookies.outsider))
+        .statusCode,
+    ).toBe(403);
+  });
+});

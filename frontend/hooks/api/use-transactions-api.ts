@@ -11,11 +11,13 @@ import type {
   BuildTransaction,
   CreateTransaction,
   PreviewTransaction,
+  TransactionActionsQuery,
   TransactionDetail,
 } from "@khoom/model";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { isTerminal } from "@/lib/transactions";
+import type { SignedProof as WalletProof } from "@/lib/wallets";
 import { client } from "@/network/client";
 import { queries } from "@/network/queries";
 import { TRANSACTION_POLL_MS, type TransactionPage } from "@/network/queries/transactions";
@@ -34,6 +36,7 @@ async function settle(queryClient: QueryClient, detail: TransactionDetail, { fun
   queryClient.setQueryData(queries.transactions.detail(detail.id).queryKey, detail);
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queries.transactions.all }),
+    queryClient.invalidateQueries({ queryKey: queries.organizations.all }),
     funds ? queryClient.invalidateQueries({ queryKey: queries.accounts.all }) : null,
     detail.kind === "claim"
       ? queryClient.invalidateQueries({ queryKey: queries.claims.all })
@@ -74,9 +77,7 @@ export function useTransaction(transactionId: string | undefined) {
     if (!settledNow && !creationDone) return;
     void queryClient.invalidateQueries({ queryKey: queries.accounts.all });
     void queryClient.invalidateQueries({ queryKey: queries.transactions.all });
-    if (kind === "account_create" || kind === "settings_change") {
-      void queryClient.invalidateQueries({ queryKey: queries.organizations.all });
-    }
+    void queryClient.invalidateQueries({ queryKey: queries.organizations.all });
     if (kind === "claim") void queryClient.invalidateQueries({ queryKey: queries.claims.all });
     if (touchesPayroll(kind)) {
       void queryClient.invalidateQueries({ queryKey: queries.payrolls.all });
@@ -160,5 +161,17 @@ export function useDiscardTransaction(transactionId: string) {
     mutationFn: () => client.transactions.discard(transactionId),
     meta: { silent: true },
     onSuccess: (detail) => settle(queryClient, detail, { funds: true }),
+  });
+}
+
+export const useTransactionActions = (page: TransactionActionsQuery = {}) =>
+  useQuery(queries.transactions.actions(page));
+
+export function useParticipateTransaction(transactionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (proof: WalletProof) => client.transactions.participate(transactionId, proof),
+    meta: { silent: true },
+    onSuccess: (detail) => settle(queryClient, detail),
   });
 }

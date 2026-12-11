@@ -16,7 +16,7 @@ export type StoredRef = { txHash: string; outputIndex: number };
 export type StoredInput = StoredRef & { assets: { unit: string; quantity: string }[] };
 
 type ProposalBase = {
-  version: 1;
+  version: 1 | 2;
   purpose: string | null;
   /** The settings UTxO the proposal was checked against, and its datum's CBOR. */
   settingsRef: StoredRef;
@@ -35,7 +35,13 @@ type ProposalBase = {
 
 export type SpendIntent = ProposalBase & {
   kind: "spend";
-  request: { recipient: string; unit: string; quantity: string };
+  approvalMode?: "open" | "selected";
+  request: {
+    recipient: string;
+    unit?: string;
+    quantity?: string;
+    assets?: { unit: string; quantity: string }[];
+  };
   summary: SpendSummary;
 };
 
@@ -178,3 +184,9 @@ export function isProposal(kind: string): kind is ProposalIntent["kind"] {
 }
 
 export const refKeyOf = (r: StoredRef) => `${r.txHash}#${r.outputIndex}`;
+
+export const isOpenPayment = (intent: ProposalIntent): intent is SpendIntent =>
+  intent.kind === "spend" && intent.approvalMode === "open";
+
+export const groupIsFull = (intent: ProposalIntent) =>
+  !isOpenPayment(intent) || intent.participants.length === intent.settingsSnapshot.threshold;

@@ -2,8 +2,15 @@
 // create, what a threshold means in words, and how an asset reads. Pure, so they are tested
 // without a page.
 
-import type { AccountCost, Chain, Invitation, Member, TreasuryAccount } from "@khoom/model";
-import { formatAmount } from "@/lib/format";
+import type {
+  AccountCost,
+  AssetAmount,
+  Chain,
+  Invitation,
+  Member,
+  TreasuryAccount,
+} from "@khoom/model";
+import { amountToDecimalString, formatAmount } from "@/lib/format";
 
 /** A member who can be put in a treasury's signer list: a signer with a proved key. */
 export type EligibleSigner = {
@@ -114,7 +121,9 @@ export function fundAssets<T extends { unit: string }>(
 }
 
 export function assetAmount({ unit, quantity }: { unit: string; quantity: string }): string {
-  return unit === "lovelace" ? ada(quantity) : `${quantity} ${assetLabel(unit)}`;
+  return unit === "lovelace"
+    ? `${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(amountToDecimalString({ amount: quantity, decimals: 6 }))} ADA`
+    : `${quantity} ${assetLabel(unit)}`;
 }
 
 /**
@@ -185,7 +194,13 @@ export const transactionHref = (path: TreasuryPath, transactionId: string) =>
 /** The payment form, optionally prefilled from an earlier request that expired or failed. */
 export function newPaymentHref(
   path: TreasuryPath,
-  prefill?: { recipient: string; unit: string; quantity: string; purpose: string | null },
+  prefill?: {
+    recipient: string;
+    unit: string;
+    quantity: string;
+    assets?: AssetAmount[];
+    purpose: string | null;
+  },
 ): string {
   const base = `/o/${path.organizationId}/treasury/${path.accountId}/transactions/new`;
   if (!prefill) return base;
@@ -194,6 +209,7 @@ export function newPaymentHref(
     unit: prefill.unit,
     quantity: prefill.quantity,
   });
+  if (prefill.assets) query.set("assets", JSON.stringify(prefill.assets));
   if (prefill.purpose) query.set("purpose", prefill.purpose);
   return `${base}?${query}`;
 }

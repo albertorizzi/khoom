@@ -18,8 +18,10 @@ import {
   missingPayerKeys,
   names,
   parseAmount,
+  readPaymentAssets,
   stateLabel,
   transactionHeadline,
+  transactionSteps,
   transactionTitle,
   waitingFor,
   witnessWasKept,
@@ -278,5 +280,43 @@ describe("reward drop proposals", () => {
     expect(transactionHeadline({ summary: { ...drop, recipients: 1, unlocks: [one] } })).toMatch(
       /· 1 recipient, 1 unlock$/,
     );
+  });
+});
+
+describe("bundle retry links and transaction steps", () => {
+  it("preserves every requested asset and rejects malformed retry parameters", () => {
+    const assets = [
+      { unit: "lovelace", quantity: "1234567" },
+      { unit: "ab".repeat(28) + "74", quantity: "9007199254740993" },
+    ];
+    expect(readPaymentAssets(JSON.stringify(assets))).toEqual(assets);
+    for (const bad of ["{", "[]", '{"unit":"lovelace"}', '[{"unit":"x","quantity":"1"}]'])
+      expect(readPaymentAssets(bad)).toBeUndefined();
+  });
+  it("shows future steps and does not confuse Cardano availability with completion", () => {
+    const detail = {
+      kind: "spend" as const,
+      phase: "ready_to_build" as const,
+      participants: [participant({ isProposer: true }), participant({ state: "available" })],
+      approvalMode: "open" as const,
+      participation: { collected: 2, required: 2 },
+      threshold: 2,
+      built: null,
+    };
+    const steps = transactionSteps(detail);
+    expect(steps.map((one) => one.state)).toEqual([
+      "complete",
+      "current",
+      "future",
+      "future",
+      "future",
+    ]);
+    expect(steps[2]?.description).toContain("Availability is not this signature");
+    expect(
+      transactionSteps({ ...detail, phase: "confirmed" }).every((one) => one.state === "complete"),
+    ).toBe(true);
+    expect(
+      transactionSteps({ ...detail, phase: "expired" }).some((one) => one.state === "complete"),
+    ).toBe(false);
   });
 });

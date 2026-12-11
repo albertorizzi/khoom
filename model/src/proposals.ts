@@ -2,7 +2,7 @@
 // chain. One lifecycle for every kind (PRD R4):
 //   1. an admin who is a Cardano signer of the treasury previews and publishes it; its account
 //      UTxOs are reserved and the exact outputs and digest are fixed;
-//   2. the selected Ethereum / Bitcoin signers approve the digest;
+//   2. selected external signers approve; open payments first fill their group;
 //   3. the proposer prepares the final transaction with their wallet (fee and collateral);
 //   4. the selected Cardano signers sign it, and the backend submits it.
 //
@@ -16,7 +16,7 @@
 //   POST /api/transactions/:id/discard                   → TransactionDetail (unbuilt only)
 import { type Static, Type } from "typebox";
 import { AssetAmount, SignerRef, SpendRuleSpec, SpendRuleView } from "./accounts.ts";
-import { Chain } from "./auth.ts";
+import { Chain, SignedProof } from "./auth.ts";
 import {
   Address,
   AssetUnit,
@@ -46,6 +46,7 @@ import { TransactionKind, TransactionStatus, WalletContext } from "./transaction
  * - then `submitted`, `confirmed`, `failed`, `expired`.
  */
 export const TransactionPhase = Type.Union([
+  Type.Literal("collecting_participants"),
   Type.Literal("external_approvals"),
   Type.Literal("ready_to_build"),
   Type.Literal("cardano_signatures"),
@@ -57,17 +58,16 @@ export const TransactionPhase = Type.Union([
 ]);
 export type TransactionPhase = Static<typeof TransactionPhase>;
 
-/** A plain payment: one recipient, one asset. */
-export const SpendRequest = Type.Object({
-  /** A wallet address (key payment part) on the treasury's network. */
-  recipient: Address,
-  unit: AssetUnit,
-  /** In the asset's smallest unit (lovelace for ADA). */
-  quantity: Quantity,
-  /** Off-chain context for the team, e.g. "December hosting". Not on chain. */
-  purpose: Type.Optional(Type.String({ maxLength: 120 })),
-});
+/** One wallet recipient; legacy single-asset requests remain accepted. */
+const SpendContext = { recipient: Address, purpose: Type.Optional(Type.String({ maxLength: 120 })) };
+export const SpendRequest = Type.Union([
+  Type.Object({ ...SpendContext, assets: Type.Array(AssetAmount, { minItems: 1 }) }),
+  Type.Object({ ...SpendContext, unit: AssetUnit, quantity: Quantity }),
+]);
 export type SpendRequest = Static<typeof SpendRequest>;
+
+export const ApprovalMode = Type.Union([Type.Literal("open"), Type.Literal("selected")]);
+export type ApprovalMode = Static<typeof ApprovalMode>;
 
 /**
  * The next signers and threshold, and optionally the next spend rules: given, they replace the
@@ -83,13 +83,14 @@ export type SettingsChangeRequest = Static<typeof SettingsChangeRequest>;
 
 /**
  * A proposal to review. `approverMemberIds`: exactly M current signers of the treasury, the
- * proposer among them; left out, the default group (the proposer, then the next signers in the
- * on-chain order).
+ * proposer among them in selected mode. Open payments omit the group and fill it
+ * through verified participation before preparation.
  */
 export const PreviewTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("spend"),
     request: SpendRequest,
+    approvalMode: Type.Optional(ApprovalMode),
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),
   Type.Object({
@@ -123,7 +124,8 @@ export const CreateTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("spend"),
     request: SpendRequest,
-    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    approvalMode: Type.Optional(ApprovalMode),
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),
   Type.Object({
@@ -172,6 +174,8 @@ export const ApprovedOutput = Type.Object({
 export type ApprovedOutput = Static<typeof ApprovedOutput>;
 
 export const SpendSummary = Type.Object({
+  /** Requested assets; present on new responses, absent in legacy records. */
+  assets: Type.Optional(Type.Array(AssetAmount, { minItems: 1 })),
   kind: Type.Literal("spend"),
   recipient: Address,
   unit: AssetUnit,
@@ -185,6 +189,10 @@ export const SpendSummary = Type.Object({
   purpose: Type.Union([Type.String(), Type.Null()]),
 });
 export type SpendSummary = Static<typeof SpendSummary>;
+
+/** Normalize persisted v1 summaries without changing their approved outputs or digest. */
+export const spendAssets = (summary: SpendSummary): AssetAmount[] =>
+  summary.assets ?? [{ unit: summary.unit, quantity: summary.quantity }];
 
 export const SettingsSide = Type.Object({
   signers: Type.Array(SignerRef),
@@ -229,6 +237,8 @@ export type ProposalSummary = Static<typeof ProposalSummary>;
  * - Cardano signers: `waiting_transaction` until it is prepared, `waiting_signature`, `signed`.
  */
 export const ParticipantState = Type.Union([
+  Type.Literal("waiting_participation"),
+  Type.Literal("available"),
   Type.Literal("waiting_approval"),
   Type.Literal("approved"),
   Type.Literal("waiting_transaction"),
@@ -251,6 +261,7 @@ export type Participant = Static<typeof Participant>;
 
 /** What reviewing a proposal shows. Nothing is stored or reserved. */
 export const TransactionPreview = Type.Object({
+  approvalMode: Type.Optional(ApprovalMode),
   kind: Type.Union([
     Type.Literal("spend"),
     Type.Literal("settings_change"),
@@ -277,6 +288,7 @@ export type TransactionPreview = Static<typeof TransactionPreview>;
 
 /** What the caller is expected to do next, if anything. A hint: every mutation checks again. */
 export const MyAction = Type.Union([
+  Type.Literal("participate"),
   Type.Literal("approve"),
   Type.Literal("build"),
   Type.Literal("sign"),
@@ -338,6 +350,10 @@ export const TransactionDetail = Type.Evaluate(
   Type.Intersect([
     TransactionSummary,
     Type.Object({
+      approvalMode: Type.Optional(ApprovalMode),
+      participationMessage: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+      /** Selected participants (including proposer), distinct from actual approvals. */
+      participation: Type.Optional(Type.Object({ collected: Type.Integer(), required: Type.Integer() })),
       participants: Type.Array(Participant),
       /** Every current signer of the treasury, selected or not. */
       treasurySigners: Type.Array(SignerRef),
@@ -371,6 +387,9 @@ export const AddApproval = Type.Object({
   signature: Type.String({ minLength: 1, maxLength: 200 }),
 });
 export type AddApproval = Static<typeof AddApproval>;
+
+export const AddParticipation = Type.Object({ proof: SignedProof });
+export type AddParticipation = Static<typeof AddParticipation>;
 
 /** The proposer's wallet, freshly read: it pays the fee and shows the collateral. */
 export const BuildTransaction = Type.Object({

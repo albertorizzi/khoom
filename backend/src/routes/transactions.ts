@@ -5,10 +5,13 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import {
   AddApproval,
+  AddParticipation,
   AddWitness,
   BuildTransaction,
   CreateTransaction,
   PreviewTransaction,
+  TransactionActions,
+  TransactionActionsQuery,
   TransactionDetail,
   TransactionList,
   TransactionListQuery,
@@ -22,8 +25,10 @@ import { transactions } from "../db/schema.ts";
 import { discardClaim } from "../payroll/claims.ts";
 import type { FeeConfig } from "../payroll/fee.ts";
 import { sessionUserId } from "../plugins/session.ts";
+import { transactionActions } from "../transactions/actions.ts";
 import { addApproval } from "../transactions/approvals.ts";
 import { buildTransaction } from "../transactions/build.ts";
+import { addParticipation } from "../transactions/participation.ts";
 import { createProposal, previewProposal } from "../transactions/proposals.ts";
 import { discardProposal, reconcileTransaction } from "../transactions/reconcile.ts";
 import { addWitness, requireTransaction, type TransactionRow } from "../transactions/service.ts";
@@ -48,6 +53,14 @@ export const transactionRoutes: FastifyPluginAsyncTypebox<{ fee?: FeeConfig | nu
     if (!row) throw new Error("the transaction vanished");
     return row;
   }
+
+  app.get(
+    "/api/me/transaction-actions",
+    {
+      schema: { querystring: TransactionActionsQuery, response: { 200: TransactionActions } },
+    },
+    async (request) => transactionActions(db, sessionUserId(request), request.query),
+  );
 
   app.post(
     "/api/accounts/:accountId/transactions/preview",
@@ -113,6 +126,26 @@ export const transactionRoutes: FastifyPluginAsyncTypebox<{ fee?: FeeConfig | nu
       const userId = sessionUserId(request);
       const { transaction } = await requireTransaction(db, request.params.id, userId);
       const row = await reconcileTransaction(db, app.chain, transaction, request.log);
+      return transactionDetail(db, row, userId);
+    },
+  );
+
+  app.post(
+    "/api/transactions/:id/participations",
+    {
+      schema: {
+        params: TransactionParams,
+        body: AddParticipation,
+        response: { 200: TransactionDetail },
+      },
+    },
+    async (request) => {
+      const userId = sessionUserId(request);
+      const row = await addParticipation(
+        db,
+        { transactionId: request.params.id, userId, body: request.body },
+        (row) => reconcileTransaction(db, app.chain, row, request.log),
+      );
       return transactionDetail(db, row, userId);
     },
   );

@@ -14,6 +14,7 @@ import { motion } from "motion/react";
 import Link from "next/link";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
+import { OperationalOverview } from "@/components/organizations/OperationalOverview";
 import { RoleChips } from "@/components/organizations/RoleChips";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -103,123 +104,77 @@ export default function OrganizationPage() {
         actions={<RoleChips roles={organization.roles} />}
       />
 
+      <OperationalOverview organizationId={organization.id} isAdmin={organization.roles.isAdmin} />
+
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25, ease: "easeOut" }}
-        className="grid gap-4 xl:grid-cols-[1.6fr_1fr]"
       >
-        <Section className="min-w-0">
+        <Section>
           <SectionHeader
-            title={`${list.length - done} steps to a running back office`}
-            count={done > 0 ? `${done} of ${list.length} done` : undefined}
+            title="Team setup"
+            count={`${done} of ${list.length} ready`}
             action={
-              <Button variant="ghost" size="sm" asChild>
-                <Link href={`/o/${organization.id}/members`}>Start here</Link>
-              </Button>
-            }
-          />
-          <SectionPanel>
-            {list.map((step) => (
-              <SectionRow
-                key={step.title}
-                href={step.blocked ? undefined : step.href}
-                disabled={step.blocked}
-              >
-                <span
-                  className={cn(
-                    "grid size-7 shrink-0 place-items-center rounded-full",
-                    step.done
-                      ? "bg-primary text-primary-foreground"
-                      : "border border-dashed border-border text-muted-foreground",
-                  )}
-                >
-                  {step.done ? (
-                    <Check aria-hidden="true" className="size-3.5" />
-                  ) : (
-                    <step.icon aria-hidden="true" className="size-3.5" />
-                  )}
-                </span>
-
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium">{step.title}</span>
-                    {step.blocked ? (
-                      <Badge variant="outline" className="text-muted-foreground">
-                        Needs the step above
-                      </Badge>
-                    ) : null}
-                  </span>
-                  {isPending ? (
-                    <Skeleton className="h-3.5 w-3/4" />
-                  ) : (
-                    <span className="block text-xs text-pretty text-muted-foreground">
-                      {step.description}
-                    </span>
-                  )}
-                </span>
-              </SectionRow>
-            ))}
-          </SectionPanel>
-        </Section>
-
-        <div className="flex min-w-0 flex-col gap-4">
-          <Section>
-            <SectionHeader
-              icon={Landmark}
-              title="Treasury"
-              action={
-                organization.roles.isAdmin || organization.roles.isSigner ? (
-                  <Button variant="ghost" size="sm" asChild>
-                    <Link href={`/o/${organization.id}/treasury`}>Open</Link>
-                  </Button>
-                ) : undefined
-              }
-            />
-            <SectionPanel divided={false} className="p-3.5">
-              {treasuryCount > 0 ? (
-                <p className="text-xs text-pretty text-muted-foreground">
-                  {treasuryCount} {treasuryCount === 1 ? "treasury" : "treasuries"}. Anyone can pay
-                  into one: a deposit is a plain payment to its address.
-                </p>
-              ) : (
-                <p className="text-xs text-pretty text-muted-foreground">
-                  Not created yet. It is a multisig smart account whose signers can sign from
-                  Cardano, Ethereum or Bitcoin wallets, and whose address never changes — signers
-                  and threshold change without moving funds.
-                </p>
-              )}
-            </SectionPanel>
-          </Section>
-
-          <Section>
-            <SectionHeader
-              icon={Users}
-              title="People"
-              action={
+              organization.roles.isAdmin ? (
                 <Button variant="ghost" size="sm" asChild>
                   <Link href={`/o/${organization.id}/members`}>
-                    {organization.roles.isAdmin ? "Invite" : "See"}
+                    {pending.length ? `${pending.length} invitations pending` : "Manage team"}
                   </Link>
                 </Button>
-              }
-            />
-            <SectionPanel>
-              <SectionRow>
-                <span className="flex-1 text-sm text-muted-foreground">Accepted</span>
-                <span className="text-sm font-medium tabular-nums">
-                  {isPending ? "—" : (members?.length ?? 0)}
-                </span>
-              </SectionRow>
-              {organization.roles.isAdmin ? (
-                <SectionRow>
-                  <span className="flex-1 text-sm text-muted-foreground">Invitations pending</span>
-                  <span className="text-sm font-medium tabular-nums">{pending.length}</span>
-                </SectionRow>
-              ) : null}
-            </SectionPanel>
-          </Section>
-        </div>
+              ) : undefined
+            }
+          />
+          <SectionPanel divided={false}>
+            <details open={treasuryCount === 0}>
+              <summary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground">
+                Setup checklist
+              </summary>
+              <div className="divide-y divide-border/60">
+                {list.map((step) => (
+                  <SectionRow
+                    key={step.title}
+                    href={step.blocked ? undefined : step.href}
+                    disabled={step.blocked}
+                  >
+                    <span
+                      className={cn(
+                        "grid size-7 shrink-0 place-items-center rounded-full",
+                        step.done
+                          ? "bg-primary text-primary-foreground"
+                          : "border border-dashed border-border text-muted-foreground",
+                      )}
+                    >
+                      {step.done ? (
+                        <Check aria-hidden="true" className="size-3.5" />
+                      ) : (
+                        <step.icon aria-hidden="true" className="size-3.5" />
+                      )}
+                    </span>
+
+                    <span className="min-w-0 flex-1 space-y-0.5">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium">{step.title}</span>
+                        {step.blocked ? (
+                          <Badge variant="outline" className="text-muted-foreground">
+                            Needs the step above
+                          </Badge>
+                        ) : null}
+                      </span>
+                      {isPending ? (
+                        <Skeleton className="h-3.5 w-3/4" />
+                      ) : (
+                        <span className="block text-xs text-pretty text-muted-foreground">
+                          {step.description}
+                        </span>
+                      )}
+                    </span>
+                  </SectionRow>
+                ))}
+              </div>
+            </details>
+          </SectionPanel>
+        </Section>
       </motion.div>
     </div>
   );

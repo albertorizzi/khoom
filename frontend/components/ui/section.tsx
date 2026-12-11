@@ -60,7 +60,7 @@ function SectionHeader({
         <h2 className="truncate text-sm font-semibold">
           {title}
           {count !== undefined ? (
-            <span className="ml-1.5 font-normal text-muted-foreground">{count}</span>
+            <span className="ml-1.5 font-normal text-muted-foreground"> {count}</span>
           ) : null}
         </h2>
         {description ? (

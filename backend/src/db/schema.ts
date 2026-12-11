@@ -46,7 +46,11 @@ export const transactionStatus = pgEnum("transaction_status", [
   "failed",
   "expired",
 ]);
-export const signatureKind = pgEnum("signature_kind", ["external", "cardano_witness"]);
+export const signatureKind = pgEnum("signature_kind", [
+  "external",
+  "cardano_witness",
+  "cardano_intent",
+]);
 
 // ------------------------------------------------------------------ identity
 

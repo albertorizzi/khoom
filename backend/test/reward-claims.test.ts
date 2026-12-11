@@ -124,6 +124,14 @@ describe("claiming a reward", SLOW, () => {
       status: "awaiting_signatures",
       myAction: "sign",
     });
+    const actions = await send(s.app, "GET", "/api/me/transaction-actions", dan.cookie);
+    expect(actions.statusCode, actions.body).toBe(200);
+    expect(actions.json().total).toBe(1);
+    expect(actions.json().items[0]).toMatchObject({
+      claimSource: "reward",
+      transaction: { id: detail.id, myAction: "sign" },
+      wallet: { address: dan.address },
+    });
     const payout = deserializeTx(detail.built!.cbor).body().outputs()[0]!;
     expect(payout.address().toBech32()).toBe(dan.address);
     expect(payout.amount().coin()).toBe(10n * ADA);

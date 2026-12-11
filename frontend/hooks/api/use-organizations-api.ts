@@ -96,3 +96,6 @@ export function useUpdateMember(organizationId: string) {
       }),
   });
 }
+
+export const useOrganizationOverview = (organizationId: string) =>
+  useQuery(queries.organizations.overview(organizationId));

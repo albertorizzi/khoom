@@ -12,6 +12,7 @@ import { Suspense } from "react";
 import { PaymentFlow } from "@/components/transactions/PaymentFlow";
 import { ProposalFrameFallback } from "@/components/transactions/ProposalFrame";
 import { ProposalGate } from "@/components/transactions/ProposalGate";
+import { readPaymentAssets } from "@/lib/transactions";
 
 export default function NewPaymentPage() {
   return (
@@ -26,6 +27,7 @@ function NewPayment() {
   const params = useSearchParams();
   const prefill = {
     recipient: params.get("recipient"),
+    assets: readPaymentAssets(params.get("assets")),
     unit: params.get("unit"),
     quantity: params.get("quantity"),
     purpose: params.get("purpose"),

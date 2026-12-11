@@ -1,4 +1,4 @@
-import type { TransactionFilter } from "@khoom/model";
+import type { TransactionActionsQuery, TransactionFilter } from "@khoom/model";
 import { queryOptions } from "@tanstack/react-query";
 import { awaitsOutcome } from "@/lib/transactions";
 import { client } from "../client";
@@ -17,6 +17,13 @@ export type TransactionPage = { filter: TransactionFilter; cursor?: string };
 
 export const transactionQueries = {
   all,
+  actions: (page: TransactionActionsQuery = {}) =>
+    queryOptions({
+      queryKey: [...all, "actions", page] as const,
+      queryFn: ({ signal }) => client.transactions.actions(page, signal),
+      refetchInterval: 15_000,
+      meta: { silent: true },
+    }),
 
   /** Every list of one treasury, whatever the filter or page. */
   account: (accountId: string) => [...all, "account", accountId] as const,

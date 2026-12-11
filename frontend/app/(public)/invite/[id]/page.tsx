@@ -52,7 +52,7 @@ const CLOSED_REASON: Record<string, string> = {
  */
 export default function InvitePage() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center py-12">
+    <div className="container flex flex-1 flex-col items-center justify-center py-12">
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}

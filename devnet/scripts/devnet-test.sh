@@ -17,6 +17,7 @@
 set -eu
 
 API_URL="http://localhost:8080/api/v1/"
+ADMIN_URL="http://localhost:10000"
 LOG=".yaci-devnet.log"
 # Written by the npm `yaci-devkit` wrapper; a later `yaci-devkit` run kills the
 # PID it names.
@@ -153,70 +154,27 @@ devnet_diagnostics() {
 # Wait up to $1 seconds until the node forges, the indexer follows it and the
 # faucet can submit.
 wait_ready() {
-  node -e "
-const url = '${API_URL}blocks/latest';
-const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
-const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
-// An enterprise address with an all-zero key hash. Nobody can spend from it,
-// so the probe's ADA never shows up in a test wallet.
-const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + ${1} * 1000;
-let firstHeight;
-let chainReady = false;
-let lastFaucet = 'no response';
-const probe = async () => {
-  try {
-    if (!chainReady) {
-      const [res, admin] = await Promise.all([
-        fetch(url, { signal: AbortSignal.timeout(5000) }),
-        fetch(adminUrl, { signal: AbortSignal.timeout(5000) }),
-      ]);
-      if (res.ok && admin.ok) {
-        const block = await res.json();
-        const { tips } = await admin.json();
-        const tip = tips?.find((value) => value.nodeName === 'node-1');
-        if (Number.isInteger(tip?.blockNumber) && tip.blockNumber >= 0 &&
-            Number.isInteger(block.height) && block.height >= 0) {
-          firstHeight ??= tip.blockNumber;
-          // HTTP 200 (including a genesis/bootstrapped tip) is not readiness:
-          // wait for the live node to forge and the indexer to catch up.
-          chainReady = tip.blockNumber > firstHeight && block.height >= firstHeight;
-        }
-      }
-    }
-    // A moving chain doesn't mean the faucet can submit yet: on slow machines
-    // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
-    // once the transaction is in a block).
-    if (chainReady) {
-      const res = await fetch(faucetUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: probeAddress, adaAmount: 2 }),
-        signal: AbortSignal.timeout(20000),
-      });
-      if (res.ok) process.exit(0);
-      lastFaucet = 'HTTP ' + res.status + ' ' + (await res.text());
-    }
-  } catch (err) {
-    if (chainReady) lastFaucet = String(err);
-  }
-  if (Date.now() > deadline) {
-    console.error(chainReady
-      ? 'timed out waiting for the devnet faucet (last response: ' + lastFaucet + ')'
-      : 'timed out waiting for the devnet node and indexer');
-    process.exit(1);
-  }
-  setTimeout(probe, 3000);
-};
-probe();
-"
+  node scripts/wait-ready.mjs "$API_URL" "$ADMIN_URL" "$1"
 }
 
+# The shared devnet (`just shared`, see ../README.md): when it is up, run the
+# tests on it and leave it running. Starting an ephemeral devnet would stop it
+# (the `yaci-devkit` wrapper stops whatever its PID file names), and every
+# session would lose it. DEVNET_EPHEMERAL=1 skips the check; CI never has one.
+SHARED_API_URL="http://localhost:${DEVNET_SHARED_INDEXER_PORT:-38080}/api/v1/"
+SHARED_ADMIN_URL="http://localhost:10000"
+USING_SHARED=""
+if [ -z "${DEVNET_STARTED:-}" ] && [ -z "${DEVNET_EPHEMERAL:-}" ] &&
+  node scripts/wait-ready.mjs "$SHARED_API_URL" "$SHARED_ADMIN_URL" 20 --quiet; then
+  echo "Using the shared devnet at $SHARED_API_URL (left running) ..."
+  API_URL="$SHARED_API_URL"
+  ADMIN_URL="$SHARED_ADMIN_URL"
+  USING_SHARED=1
 # DEVNET_STARTED=1: a devnet was already started (CI boots it in the
 # background while it installs, builds and runs the unit tests). Wait for it
 # and use it; whoever started it stops it, so DEVNET_PID stays empty and
 # teardown leaves it alone, unless this script has to restart it.
-if [ -n "${DEVNET_STARTED:-}" ]; then
+elif [ -n "${DEVNET_STARTED:-}" ]; then
   echo "Using the devnet that is already starting (logs: $LOG) ..."
 else
   echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
@@ -231,7 +189,7 @@ fi
 attempts="${DEVNET_ATTEMPTS:-3}"
 wait_seconds="${DEVNET_WAIT_SECONDS:-180}"
 attempt=1
-while :; do
+while [ -z "$USING_SHARED" ]; do
   echo "Waiting for the devnet node, indexer and faucet (attempt $attempt of $attempts, up to ${wait_seconds}s) ..."
   if wait_ready "$wait_seconds"; then
     break
@@ -256,7 +214,7 @@ INDEXER_URL="$API_URL" node integration.test.mjs
 for component in off-chain protocol; do
   if [ -f "../$component/Justfile" ]; then
     echo "Running $component integration tests against the devnet ..."
-    INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+    INDEXER_URL="$API_URL" YACI_ADMIN_URL="$ADMIN_URL" \
       just -f "../$component/Justfile" test
   fi
 done
@@ -266,6 +224,6 @@ done
 if [ -f "../backend/package.json" ]; then
   echo "Running the backend walk-through against the devnet ..."
   just -f ../off-chain/Justfile build
-  (cd .. && INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+  (cd .. && INDEXER_URL="$API_URL" YACI_ADMIN_URL="$ADMIN_URL" \
     npm run --silent test:devnet -w backend)
 fi

@@ -97,6 +97,8 @@ export type PayrollFundingSummary = Static<typeof PayrollFundingSummary>;
 export const ReclaimSummary = Type.Object({
   kind: Type.Literal("reclaim"),
   payrollId: UtxoRef,
+  /** The drop the payroll belongs to; absent or null for a payroll month. */
+  dropId: Type.Optional(Type.Union([Uuid, Type.Null()])),
   label: Type.Union([Type.String(), Type.Null()]),
   payday: PayDate,
   unit: AssetUnit,

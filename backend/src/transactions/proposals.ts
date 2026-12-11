@@ -1011,6 +1011,7 @@ async function prepareReclaimProposal(
   const summary = {
     kind: "reclaim" as const,
     payrollId: payroll.id,
+    dropId: payroll.dropId,
     label: payroll.label,
     payday: new Date(Number(payroll.claimAfter)).toISOString().slice(0, 10),
     unit,

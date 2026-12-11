@@ -32,10 +32,10 @@ function Amounts({ list }: { list: readonly { unit: string; quantity: string }[]
 }
 
 /** "Payroll page", for the band of a section shown on a proposal's page. */
-function PayrollLink({ href }: { href: string }) {
+function PayrollLink({ href, label = "Payroll page" }: { href: string; label?: string }) {
   return (
     <Button variant="ghost" size="sm" asChild>
-      <Link href={href}>Payroll page</Link>
+      <Link href={href}>{label}</Link>
     </Button>
   );
 }
@@ -223,7 +223,14 @@ export function ReclaimSummaryView({
       <SectionHeader
         icon={Undo2}
         title={title}
-        action={payrollHref ? <PayrollLink href={payrollHref} /> : undefined}
+        action={
+          payrollHref ? (
+            <PayrollLink
+              href={payrollHref}
+              label={people === "employees" ? "Payroll page" : "Drop page"}
+            />
+          ) : undefined
+        }
       />
       <SectionPanel>
         <dl className="divide-y divide-border/60">

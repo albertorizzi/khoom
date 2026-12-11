@@ -40,7 +40,7 @@ import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
 import { payrollHref, periodHref } from "@/lib/payroll";
-import { rewardsHref } from "@/lib/rewards";
+import { dropHref, rewardsHref } from "@/lib/rewards";
 import {
   approvalsLine,
   isMine,
@@ -255,7 +255,12 @@ function SummarySection({
           summary={summary}
           treasuryName={account.name}
           title="Take back unclaimed"
-          payrollHref={periodHref(organization.id, summary.payrollId)}
+          payrollHref={
+            summary.dropId
+              ? dropHref(organization.id, summary.dropId)
+              : periodHref(organization.id, summary.payrollId)
+          }
+          people={summary.dropId ? "recipients" : "employees"}
         />
         <TimingSection detail={detail} />
       </>

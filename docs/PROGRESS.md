@@ -25,7 +25,7 @@
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
 | M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
-| M5 | Payroll (R6) | M4 | `[ ]` |
+| M5 | Payroll (R6) | M4 | `[~]` backend of runs and claims in (P1–P4); reclaim, follower, screens and the devnet/preprod runs left |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[ ]` |
 | M8 | DeFi swap (R8) | M4 | `[ ]` |

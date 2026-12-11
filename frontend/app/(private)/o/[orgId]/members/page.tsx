@@ -22,6 +22,7 @@ import { useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { InviteMemberDialog } from "@/components/organizations/InviteMemberDialog";
+import { MemberDetailDialog } from "@/components/organizations/MemberDetailDialog";
 import { RoleChips } from "@/components/organizations/RoleChips";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,9 @@ export default function MembersPage() {
   const { data: members, isPending } = useMembers(organization.id);
   const { data: invitations } = useOrganizationInvitations(organization.id, { enabled: admin });
   const [inviting, setInviting] = useState(false);
+  // The table shortens a key to a dozen characters, which is right for scanning and useless
+  // for checking: opening a row shows all of it.
+  const [showing, setShowing] = useState<Member | null>(null);
 
   const pending = invitations?.filter((one) => one.status === "pending") ?? [];
 
@@ -151,7 +155,7 @@ export default function MembersPage() {
                 </TableHeader>
                 <TableBody>
                   {members?.map((member) => (
-                    <MemberRow key={member.id} member={member} />
+                    <MemberRow key={member.id} member={member} onOpen={() => setShowing(member)} />
                   ))}
                 </TableBody>
               </Table>
@@ -166,12 +170,6 @@ export default function MembersPage() {
               title="Invitations"
               count={pending.length > 0 ? `${pending.length} pending` : undefined}
               description="Khoom delivers nothing: each one is a link you pass on. Only the invited wallet can take it."
-              action={
-                <Button variant="outline" size="sm" onClick={() => setInviting(true)}>
-                  <UserPlus data-icon="inline-start" aria-hidden="true" />
-                  Invite
-                </Button>
-              }
             />
             <SectionPanel>
               {pending.length === 0 ? (
@@ -200,11 +198,13 @@ export default function MembersPage() {
           onOpenChange={setInviting}
         />
       ) : null}
+
+      <MemberDetailDialog member={showing} onOpenChange={() => setShowing(null)} />
     </div>
   );
 }
 
-function MemberRow({ member }: { member: Member }) {
+function MemberRow({ member, onOpen }: { member: Member; onOpen: () => void }) {
   const identity = member.signer
     ? { chain: member.signer.chain, value: member.signer.key, what: "signs with" }
     : member.payoutAddress
@@ -213,9 +213,14 @@ function MemberRow({ member }: { member: Member }) {
   const salary = salaryText(member.salary);
 
   return (
-    <TableRow className="border-border/60">
+    // The whole row opens the member; the name is a button so a keyboard reaches it too.
+    <TableRow className="cursor-pointer border-border/60" onClick={onOpen}>
       <TableCell className="py-2.5">
-        <span className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="flex items-center gap-2.5 text-left outline-none focus-visible:underline"
+        >
           <Avatar name={member.displayName} />
           <span className="min-w-0">
             <span className="block truncate font-medium">{member.displayName}</span>
@@ -223,7 +228,7 @@ function MemberRow({ member }: { member: Member }) {
               <span className="block text-xs text-muted-foreground">{identity.what}</span>
             ) : null}
           </span>
-        </span>
+        </button>
       </TableCell>
       <TableCell>
         <RoleChips roles={member.roles} />

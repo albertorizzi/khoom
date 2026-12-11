@@ -81,6 +81,9 @@ const API_TITLE: Record<string, string> = {
   WALLET_MISMATCH: "Not the proposer's wallet",
   PAYER_INPUT_RESERVED: "Your wallet's funds are in use",
   UNSUPPORTED_SPEND_RULE: "A spend rule is not supported yet",
+  FUNDS_LOCKED: "The treasury's funds are still locked",
+  SPEND_LIMIT_EXCEEDED: "Over the treasury's spend limit",
+  SPEND_RULE_NOT_REGISTERED: "A spend rule is not set up on this network",
   SETTINGS_TOPUP_REQUIRED: "The settings need more ADA",
   DISCARDED: "This proposal was withdrawn",
   // The chain, as the API reports it (backend/src/chain/errors.ts).

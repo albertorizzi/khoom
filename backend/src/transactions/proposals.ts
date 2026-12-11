@@ -13,18 +13,24 @@ import type {
   TransactionPreview,
 } from "@khoom/model";
 import {
+  accountOutflow,
   amountsView,
   digestText,
+  formatAda,
   fromBech32,
   hexToBytes,
+  type KnownSpendRule,
+  knownSpendRule,
   loadOutputs,
   minLovelace,
   PaymentError,
   preparePayment,
-  ruleScript,
   SETTINGS_TOKEN_NAME,
+  SpendRuleConfigError,
+  type SpendRuleViolation,
   settingsOutput,
   spendDigest,
+  spendRuleViolations,
   storeOutputs,
   valueOf as utxoValue,
 } from "@khoom/off-chain";
@@ -199,20 +205,72 @@ export function resolveParticipants(
   return [...indices].sort((a, b) => a - b);
 }
 
-/** The scripts of the treasury's spend rules this backend can run; refuses any other. */
-export function ruleScriptsOf(stored: StoredSettings, networkId: 0 | 1) {
-  const known = [ruleScript("unlock_after", networkId), ruleScript("spend_limit", networkId)];
-  return (stored.spendRules ?? []).map((rule) => {
-    const script = known.find((k) => k.hash === rule.script.toLowerCase());
-    if (!script) {
+/**
+ * The treasury's spend rules, decoded. Refuses a rule this backend cannot run, and a
+ * configuration its script cannot read (no spend could pass it), rather than dropping either.
+ */
+export function spendRulesOf(stored: StoredSettings, networkId: 0 | 1): KnownSpendRule[] {
+  return toAccountSettings(stored).spendRules.map((rule) => {
+    let known: KnownSpendRule | null;
+    try {
+      known = knownSpendRule(rule, networkId);
+    } catch (error) {
+      if (!(error instanceof SpendRuleConfigError)) throw error;
+      throw apiError(
+        422,
+        "UNSUPPORTED_SPEND_RULE",
+        `This treasury's ${error.rule} rule has a configuration its script cannot read, so no spend can pass it. Change the treasury's settings to fix it.`,
+      );
+    }
+    if (!known) {
       throw apiError(
         422,
         "UNSUPPORTED_SPEND_RULE",
         `This treasury runs a spend rule Khoom cannot execute yet (${rule.script}). Its funds can still be moved with another tool.`,
       );
     }
-    return script;
+    return known;
   });
+}
+
+/** The scripts of the treasury's spend rules, each run as a zero withdrawal in a spend. */
+export const ruleScriptsOf = (stored: StoredSettings, networkId: 0 | 1) =>
+  spendRulesOf(stored, networkId).map((r) => r.script);
+
+/** The refusal of a spend that a rule would make on chain. */
+export function spendRuleRefusal(violation: SpendRuleViolation) {
+  if (violation.code === "FUNDS_LOCKED") {
+    return apiError(
+      422,
+      "FUNDS_LOCKED",
+      `This treasury's funds are locked until ${new Date(Number(violation.until)).toISOString()}: no payment can leave it before then.`,
+    );
+  }
+  const { unit, cap, outflow } = violation;
+  return apiError(
+    422,
+    "SPEND_LIMIT_EXCEEDED",
+    unit === "lovelace"
+      ? `This treasury lets at most ${formatAda(cap)} ADA leave it in one transaction, and this payment takes ${formatAda(outflow)} ADA. Pay less, or raise the limit with a settings change.`
+      : `This treasury lets at most ${cap} of this token leave it in one transaction, and this payment takes ${outflow}. Pay less, or raise the limit with a settings change.`,
+  );
+}
+
+/**
+ * Refuses spends from a treasury whose rules' stake credentials are not registered on this
+ * network: every spend withdraws zero from each of them, and the ledger refuses a withdrawal from
+ * an unregistered credential. A rule is registered once per network, for every treasury.
+ */
+async function requireRulesRegistered(chain: Chain, rules: readonly KnownSpendRule[]) {
+  const states = await Promise.all(rules.map((r) => chain.stakeRegistered(r.script.rewardAddress)));
+  const missing = rules.filter((_, i) => states[i] === false).map((r) => r.name);
+  if (missing.length > 0) {
+    throw apiError(
+      409,
+      "SPEND_RULE_NOT_REGISTERED",
+      `This treasury's ${missing.join(" and ")} rule is not registered on this network yet, so the chain would refuse any payment from it. Ask whoever runs this Khoom deployment to register it.`,
+    );
+  }
 }
 
 async function memberNames(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
@@ -290,7 +348,7 @@ async function prepareSpend(
   request: SpendRequest,
   approverMemberIds?: readonly string[],
 ) {
-  ruleScriptsOf(ctx.stored, chain.networkId);
+  const rules = spendRulesOf(ctx.stored, chain.networkId);
   const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
   let prepared: ReturnType<typeof preparePayment>;
   try {
@@ -310,6 +368,11 @@ async function prepareSpend(
   } catch (error) {
     return mapPaymentError(error);
   }
+  // The rules' own checks, before anyone approves: a spend they would refuse never gets signed.
+  const outflow = accountOutflow(ctx.account.scriptHash, prepared.inputs, prepared.outputs);
+  const [violation] = spendRuleViolations(rules, { now: BigInt(Date.now()), outflow });
+  if (violation) throw spendRuleRefusal(violation);
+  await requireRulesRegistered(chain, rules);
   const outputs = storeOutputs(prepared.outputs, chain.networkId);
   const settingsRef = {
     txHash: ctx.settingsUtxo.input.txHash,

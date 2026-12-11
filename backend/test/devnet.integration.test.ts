@@ -5,118 +5,86 @@
 // the treasury pays: Alice proposes an ADA payment to Bob approved by {Alice, Eve (Ethereum)},
 // Eve approves the digest with her Ethereum wallet, Alice prepares the final transaction with
 // her wallet and signs it, and the backend submits it and follows it to `confirmed`. A second
-// payment is approved by two Cardano signers, Alice and Bob. Last, a treasury created with spend
+// payment is approved by two Cardano signers, Alice and Bob. Next, a treasury created with spend
 // rules (`unlock_after` in the past, `spend_limit`) refuses a payment over its limit and pays
-// one within it, its final transaction running both rule scripts.
+// one within it, its final transaction running both rule scripts. Last, payroll: the first
+// treasury funds two months of salaries for two employees, approved by Alice and Eve; each
+// employee claims this month's salary from their own wallet, one while the other's claim holds
+// the payroll UTxO, and the backend refuses a second claim and a claim before payday.
 //
 // The chain is the real one the server would create from the environment, pointed at the
 // devnet. Runs only when INDEXER_URL and YACI_ADMIN_URL are set (`just test-integration` sets
 // them; so does `just -f devnet/Justfile dev`, in the root .env); otherwise it is skipped.
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { randomBytes } from "node:crypto";
 import type {
   AccountBalance,
   AccountPreview,
+  ApiError,
   CreatedAccount,
+  MyClaim,
   OrganizationSummary,
+  PayrollFundingSummary,
   TransactionDetail,
   TransactionPreview,
   TreasuryAccount,
   UnsignedTransaction,
 } from "@khoom/model";
 import {
-  cardanoTestWallet,
   ethereumWalletSign,
+  payrollScript,
   registerScriptStake,
   ruleScript,
+  toBech32,
 } from "@khoom/off-chain";
-import type { DevnetProvider } from "@khoom/off-chain/node";
-import { collateral, MeshWallet, type UTxO } from "@meshsdk/core";
-import { deserializeTx, toTxUnspentOutput } from "@meshsdk/core-cst";
+import { collateral } from "@meshsdk/core";
+import { deserializeTx } from "@meshsdk/core-cst";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Chain, createChain } from "../src/chain/provider.ts";
-import { members, userWallets } from "../src/db/schema.ts";
+import { members, payrolls, userWallets } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
+import { ethKey, ethPublicKeyOf, signInCardano, signInEthereum } from "./helpers/auth.ts";
 import {
-  type CardanoTestWallet,
-  ethKey,
-  ethPublicKeyOf,
-  signInCardano,
-  signInEthereum,
-} from "./helpers/auth.ts";
+  ADA,
+  devnetEnabled as enabled,
+  devnetEnv as env,
+  type FreshWallet,
+  topup as faucetTopup,
+  freshWallet,
+  fundAddress,
+  lovelaceOf,
+  until,
+  walletContextOf,
+} from "./helpers/devnet.ts";
 
-/** The root .env under the process environment, as the off-chain devnet test reads them. */
-function readEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  const path = resolve(import.meta.dirname, "..", "..", ".env");
-  if (existsSync(path)) {
-    for (const line of readFileSync(path, "utf-8").split(/\r?\n/)) {
-      const m = /^([A-Z_]+)=(.*)$/.exec(line);
-      if (m?.[1] && m[2] !== undefined) env[m[1]] = m[2].trim();
-    }
-  }
-  for (const [key, value] of Object.entries(process.env)) if (value) env[key] = value;
-  return env;
-}
-
-const env = readEnv();
-const enabled = !!env.INDEXER_URL && !!env.YACI_ADMIN_URL;
 const CHAIN_TIMEOUT = 300_000;
-const ADA = 1_000_000n;
 const EVE_KEY = ethKey("55");
 const ETH_SIGNER = ethPublicKeyOf(EVE_KEY);
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const lovelaceOf = (us: readonly UTxO[]) =>
-  us.reduce(
-    (n, u) => n + BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0"),
-    0n,
-  );
+/** Where the Khoom fee of payroll runs goes: an address nobody else pays. */
+const FEE_ADDRESS = toBech32(
+  { payment: { type: "key", hash: randomBytes(28).toString("hex") }, stake: null },
+  0,
+);
 
 describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAIN_TIMEOUT }, () => {
   let chain: Chain;
   let harness: Awaited<ReturnType<typeof testApp>>;
   let app: FastifyInstance;
-  let alice: CardanoTestWallet;
-  /** Alice's wallet as the browser has it: the same mnemonic, answering `signTx`. */
-  let aliceWallet: MeshWallet;
-  let bob: CardanoTestWallet;
-  let bobWallet: MeshWallet;
+  /** Alice's keys and her wallet as the browser has it, answering `signTx`. */
+  let alice: FreshWallet;
+  let bob: FreshWallet;
   let cookie: string;
-  /** The treasury the first test creates; the payments spend from it. */
+  /** The treasury the payments spend from: the first test's, then the one with spend rules. */
   let account: TreasuryAccount | undefined;
+  /** The first test's 2-of-3 treasury, which also funds the payroll run. */
+  let operations: TreasuryAccount | undefined;
   let org: OrganizationSummary;
   let ids: { alice: string; bob: string; eve: string };
 
   const send = (method: "GET" | "POST", url: string, payload?: object, as = cookie) =>
     app.inject({ method, url, payload, headers: { cookie: as } });
-
-  /** Waits until `check` holds, polling every two seconds. */
-  async function until<T>(what: string, read: () => Promise<T>, check: (v: T) => boolean) {
-    let last: T | undefined;
-    for (let i = 0; i < 60; i++) {
-      last = await read();
-      if (check(last)) return last;
-      await sleep(2000);
-    }
-    throw new Error(`timed out waiting for ${what}; last: ${JSON.stringify(last)}`);
-  }
-
-  /** The faucet, retried: it fails now and then while another test uses it. */
-  async function topup(address: string, ada: number) {
-    const faucet = chain.provider as DevnetProvider;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await faucet.addressTopup(address, String(ada));
-        return;
-      } catch (error) {
-        if (attempt === 10) throw error;
-        await sleep(3000);
-      }
-    }
-  }
+  const topup = (address: string, ada: number) => faucetTopup(chain, address, ada);
 
   beforeAll(async () => {
     chain = await createChain({
@@ -125,18 +93,15 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
       INDEXER_URL: env.INDEXER_URL ?? "",
       YACI_ADMIN_URL: env.YACI_ADMIN_URL ?? "",
     });
-    harness = await testApp({ chain });
+    harness = await testApp({
+      chain,
+      fee: { address: FEE_ADDRESS, adaUsd: "0.50", usdTokens: {} },
+    });
     app = harness.app;
 
     // Fresh keys every run, so a persistent devnet carries nothing over from the last one.
-    const words = MeshWallet.brew() as string[];
-    alice = await cardanoTestWallet(words);
-    aliceWallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
-    await aliceWallet.init();
-    const bobWords = MeshWallet.brew() as string[];
-    bob = await cardanoTestWallet(bobWords);
-    bobWallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words: bobWords } });
-    await bobWallet.init();
+    alice = await freshWallet();
+    bob = await freshWallet();
 
     cookie = await signInCardano(app, alice);
     const created = await send("POST", "/api/organizations", {
@@ -184,23 +149,15 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     await harness?.[Symbol.asyncDispose]();
   });
 
-  /** What the dApp sends: the change address, the UTxOs and the collateral, CIP-30 CBOR. */
-  async function walletContext() {
-    const utxos = await chain.utxosAt(alice.address);
-    const cbor = (u: UTxO) => toTxUnspentOutput(u).toCbor();
-    const collateral = utxos
-      .filter((u) => u.output.amount.length === 1 && lovelaceOf([u]) >= 5n * ADA)
-      .sort((a, b) => (lovelaceOf([a]) < lovelaceOf([b]) ? -1 : 1))
-      .slice(0, 1);
-    return {
-      changeAddress: alice.address,
-      utxos: utxos.map(cbor),
-      collateral: collateral.map(cbor),
-    };
-  }
+  /** What Alice's wallet sends: the change address, the UTxOs and the collateral. */
+  const walletContext = () => walletContextOf(chain, alice.address);
 
   it("creates a 2-of-3 treasury, confirms it, and shows a deposit in its balance", async () => {
-    const choice = { signerMemberIds: [ids.alice, ids.bob, ids.eve], threshold: 2, stake: "self" };
+    const choice = {
+      signerMemberIds: [ids.alice, ids.bob, ids.eve],
+      threshold: 2,
+      stake: "self",
+    };
 
     // 1. The preview states the cost from the devnet's protocol parameters.
     const previewRes = await send("POST", `/api/organizations/${org.id}/accounts/preview`, choice);
@@ -217,6 +174,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     expect(createRes.statusCode, createRes.body).toBe(200);
     const { account: made, transaction } = createRes.json() as CreatedAccount;
     account = made;
+    operations = made;
     expect(made.status).toBe("creating");
     expect(transaction.requiredCardanoSigners).toEqual([alice.keyHash]);
     const body = deserializeTx(transaction.unsignedCbor).body();
@@ -227,7 +185,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     expect(registrations.map((c) => c.hash)).toEqual([made.scriptHash]);
 
     // 3. Alice signs it in her wallet; with her witness it is complete and goes out.
-    const witness = await aliceWallet.signTx(transaction.unsignedCbor, true);
+    const witness = await alice.signTx(transaction.unsignedCbor);
     const signed = await send("POST", `/api/transactions/${transaction.id}/witnesses`, {
       witness,
     });
@@ -359,7 +317,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     // 3. Alice prepares it with her wallet (fee and collateral are hers) and signs it.
     const built = await prepare(proposal.id);
     expect(built.requiredKeys).toContain(alice.keyHash);
-    const witness = await aliceWallet.signTx(built.cbor, true);
+    const witness = await alice.signTx(built.cbor);
     const signed = await send("POST", `/api/transactions/${proposal.id}/witnesses`, { witness });
     expect(signed.statusCode, signed.body).toBe(200);
     expect((signed.json() as TransactionDetail).status).toBe("submitted");
@@ -387,7 +345,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     expect(built.requiredKeys).toEqual(expect.arrayContaining([alice.keyHash, bob.keyHash]));
 
     const first = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
-      witness: await aliceWallet.signTx(built.cbor, true),
+      witness: await alice.signTx(built.cbor),
     });
     expect(first.statusCode, first.body).toBe(200);
     expect((first.json() as TransactionDetail).status).toBe("awaiting_signatures");
@@ -396,7 +354,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     const second = await send(
       "POST",
       `/api/transactions/${proposal.id}/witnesses`,
-      { witness: await bobWallet.signTx(built.cbor, true) },
+      { witness: await bob.signTx(built.cbor) },
       bobCookie,
     );
     expect(second.statusCode, second.body).toBe(200);
@@ -424,7 +382,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
       ],
       { payer: { changeAddress: ctx.changeAddress, utxos: ctx.utxos } },
     );
-    await built.addWitnesses(await aliceWallet.signTx(built.tx, true));
+    await built.addWitnesses(await alice.signTx(built.tx));
     try {
       await built.submit();
     } catch (error) {
@@ -470,7 +428,7 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     const { account: made, transaction } = createRes.json() as CreatedAccount;
     expect(made.settings.spendRules.map((r) => r.kind)).toEqual(["unlock_after", "spend_limit"]);
     const signed = await send("POST", `/api/transactions/${transaction.id}/witnesses`, {
-      witness: await aliceWallet.signTx(transaction.unsignedCbor, true),
+      witness: await alice.signTx(transaction.unsignedCbor),
     });
     expect(signed.statusCode, signed.body).toBe(200);
     await until(
@@ -511,17 +469,238 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     );
     expect(body.validityStartInterval()).toBeDefined();
     const first = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
-      witness: await aliceWallet.signTx(built.cbor, true),
+      witness: await alice.signTx(built.cbor),
     });
     expect(first.statusCode, first.body).toBe(200);
     const bobCookie = await link(ids.bob, () => signInCardano(app, bob), bob.keyHash);
     const second = await send(
       "POST",
       `/api/transactions/${proposal.id}/witnesses`,
-      { witness: await bobWallet.signTx(built.cbor, true) },
+      { witness: await bob.signTx(built.cbor) },
       bobCookie,
     );
     expect(second.statusCode, second.body).toBe(200);
     await confirmed(proposal.id, before - amount);
+  });
+
+  const claimUrl = (payrollId: string) => `/api/payrolls/${encodeURIComponent(payrollId)}/claims`;
+
+  /** An employee asks for their claim, paying from `payer`'s wallet. */
+  const askClaim = async (payrollId: string, payer: FreshWallet, as: string) =>
+    send("POST", claimUrl(payrollId), { wallet: await walletContextOf(chain, payer.address) }, as);
+
+  const builtOf = (detail: TransactionDetail) => {
+    if (!detail.built) throw new Error(`transaction ${detail.id} was not built`);
+    return detail.built;
+  };
+
+  /** The claimant signs their claim with the wallet that pays it; it goes out and lands. */
+  async function signClaim(detail: TransactionDetail, payer: FreshWallet, as: string) {
+    const signed = await send(
+      "POST",
+      `/api/transactions/${detail.id}/witnesses`,
+      { witness: await payer.signTx(builtOf(detail).cbor) },
+      as,
+    );
+    expect(signed.statusCode, signed.body).toBe(200);
+    expect((signed.json() as TransactionDetail).status).toBe("submitted");
+    const final = await until(
+      "the claim to confirm",
+      async () =>
+        (
+          await send("GET", `/api/transactions/${detail.id}`, undefined, as)
+        ).json() as TransactionDetail,
+      (t) => t.status !== "submitted",
+    );
+    expect(final.status).toBe("confirmed");
+    return final;
+  }
+
+  const claimsOf = async (as: string) => {
+    const res = await send("GET", "/api/me/claims", undefined, as);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as MyClaim[];
+  };
+
+  it("funds a payroll run, and each employee claims this month's salary from their own wallet", async () => {
+    if (!operations) throw new Error("the treasury was not created");
+    account = operations;
+    const salary = 10n * ADA;
+    // Ann pays her claim from one wallet and has her salary paid to another of hers; Ben is paid
+    // to the wallet he claims from.
+    const ann = await freshWallet();
+    const annPayout = await freshWallet();
+    const ben = await freshWallet();
+    await fundAddress(chain, operations.address, 100);
+    await fundAddress(chain, ann.address, 20);
+    await fundAddress(chain, ben.address, 20);
+    const employee = (displayName: string, payoutAddress: string) => ({
+      organizationId: org.id,
+      displayName,
+      isEmployee: true,
+      payoutAddress,
+      salaryUnit: "lovelace",
+      salaryQuantity: salary.toString(),
+    });
+    const [annMember, benMember] = await harness.db
+      .insert(members)
+      .values([employee("Ann", annPayout.address), employee("Ben", ben.address)])
+      .returning();
+    if (!annMember || !benMember) throw new Error("no employees");
+
+    // 1. Alice proposes two months from today for both, approved by her and Eve.
+    const today = new Date().toISOString().slice(0, 10);
+    const request = {
+      unit: "lovelace",
+      firstPayday: today,
+      months: 2,
+      memberIds: [annMember.id, benMember.id],
+      label: "Salaries",
+    };
+    const approvers = [ids.alice, ids.eve];
+    const previewRes = await send("POST", `/api/accounts/${operations.id}/transactions/preview`, {
+      kind: "payroll_funding",
+      request,
+      approverMemberIds: approvers,
+    });
+    expect(previewRes.statusCode, previewRes.body).toBe(200);
+    const reviewed = previewRes.json() as TransactionPreview;
+    const summary = reviewed.summary as PayrollFundingSummary;
+    expect(summary.paydays[0]).toBe(today);
+    expect(summary.runTotal).toBe((4n * salary).toString());
+    // 2 months × (2 + 0.2 × 2) USD at 0.50 USD per ADA.
+    expect(summary.fee?.amount).toBe(9_600_000n.toString());
+    const createRes = await send("POST", `/api/accounts/${operations.id}/transactions`, {
+      kind: "payroll_funding",
+      request,
+      approverMemberIds: approvers,
+      previewHash: reviewed.previewHash,
+    });
+    expect(createRes.statusCode, createRes.body).toBe(200);
+    const proposal = createRes.json() as TransactionDetail;
+    expect(proposal.phase).toBe("external_approvals");
+
+    // 2. Eve approves the digest; Alice prepares and signs; it lands as one transaction.
+    const eveCookie = await link(ids.eve, () => signInEthereum(app, EVE_KEY), ETH_SIGNER);
+    const approved = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/approvals`,
+      { signature: ethereumWalletSign(EVE_KEY, proposal.approvalMessage as string) },
+      eveCookie,
+    );
+    expect(approved.statusCode, approved.body).toBe(200);
+    const before = await treasuryLovelace();
+    const built = await prepare(proposal.id);
+    const signed = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
+      witness: await alice.signTx(built.cbor),
+    });
+    expect(signed.statusCode, signed.body).toBe(200);
+    const debit = BigInt(summary.treasuryDebit.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+    const funding = await confirmed(proposal.id, before - debit);
+    const thisMonth = `${funding.txHash}#0`;
+    const nextMonth = `${funding.txHash}#1`;
+
+    // Two payroll UTxOs at the payroll address, each the month's salaries and its deposit, and
+    // the fee at Khoom's address.
+    const rows = await harness.db.select().from(payrolls);
+    expect(rows.map((r) => r.id).sort()).toEqual([thisMonth, nextMonth]);
+    const payrollAddress = rows[0]?.address ?? "";
+    expect(payrollAddress).toBe(
+      toBech32(
+        {
+          payment: { type: "script", hash: payrollScript().hash },
+          stake: { type: "script", hash: operations.scriptHash },
+        },
+        chain.networkId,
+      ),
+    );
+    const atPayroll = await until(
+      "the payroll UTxOs",
+      () => chain.utxosAt(payrollAddress),
+      (us) => us.filter((u) => u.input.txHash === funding.txHash).length === 2,
+    );
+    for (const u of atPayroll.filter((x) => x.input.txHash === funding.txHash)) {
+      expect(lovelaceOf([u])).toBe(2n * salary + BigInt(summary.depositPerPayroll));
+    }
+    expect(lovelaceOf(await chain.utxosAt(FEE_ADDRESS))).toBe(9_600_000n);
+
+    // 3. Ann and Ben sign in; this month is claimable, next month upcoming.
+    const annCookie = await link(annMember.id, () => signInCardano(app, ann), ann.keyHash);
+    const benCookie = await link(benMember.id, () => signInCardano(app, ben), ben.keyHash);
+    const states = (claims: MyClaim[]) =>
+      Object.fromEntries(claims.map((c) => [c.payrollId, c.state]));
+    expect(states(await claimsOf(annCookie))).toEqual({
+      [thisMonth]: "claimable",
+      [nextMonth]: "upcoming",
+    });
+
+    // 4. Ann claims this month, paying from her wallet; until she signs, Ben's claim waits.
+    const annRes = await askClaim(thisMonth, ann, annCookie);
+    expect(annRes.statusCode, annRes.body).toBe(200);
+    const annClaim = annRes.json() as TransactionDetail;
+    expect(annClaim).toMatchObject({ kind: "claim", status: "awaiting_signatures" });
+    const [payout] = deserializeTx(builtOf(annClaim).cbor).body().outputs();
+    expect(payout?.address().toBech32()).toBe(annPayout.address);
+    expect(payout?.amount().coin()).toBe(salary);
+    const benEarly = await send(
+      "POST",
+      claimUrl(thisMonth),
+      { wallet: await walletContextOf(chain, ben.address) },
+      benCookie,
+    );
+    expect(benEarly.statusCode, benEarly.body).toBe(409);
+    const busy = benEarly.json() as ApiError;
+    expect(busy.code).toBe("CLAIM_IN_FLIGHT");
+    expect(busy.retryAfter).toBe(annClaim.validUntil);
+    expect(states(await claimsOf(benCookie))[thisMonth]).toBe("in_flight");
+
+    // 5. Ann signs; the claim lands, her salary is at her payout address, exactly.
+    const annDone = await signClaim(annClaim, ann, annCookie);
+    const paid = await until(
+      "Ann's salary",
+      async () => lovelaceOf(await chain.utxosAt(annPayout.address)),
+      (n) => n > 0n,
+    );
+    expect(paid).toBe(salary);
+    const annNow = (await claimsOf(annCookie)).find((c) => c.payrollId === thisMonth);
+    expect(annNow).toMatchObject({ state: "claimed", txHash: annDone.txHash });
+
+    // 6. Only once, and not before payday.
+    const twice = await askClaim(thisMonth, ann, annCookie);
+    expect(twice.statusCode).toBe(409);
+    expect(twice.json().code).toBe("ALREADY_CLAIMED");
+    const early = await askClaim(nextMonth, ann, annCookie);
+    expect(early.statusCode).toBe(409);
+    expect(early.json().code).toBe("NOT_YET_CLAIMABLE");
+
+    // 7. Ben tries again and claims from the UTxO Ann's claim left at the payroll address. His
+    // is the month's last leaf: no payroll output is left, and its deposit comes to his wallet.
+    const benBefore = lovelaceOf(await chain.utxosAt(ben.address));
+    const benRes = await askClaim(thisMonth, ben, benCookie);
+    expect(benRes.statusCode, benRes.body).toBe(200);
+    const benClaim = benRes.json() as TransactionDetail;
+    const body = deserializeTx(builtOf(benClaim).cbor).body();
+    const spent = body
+      .inputs()
+      .toCore()
+      .map((i) => `${i.txId}#${i.index}`);
+    expect(spent).toContain(`${annDone.txHash}#1`);
+    expect(body.outputs().map((o) => o.address().toBech32())).not.toContain(payrollAddress);
+    const benDone = await signClaim(benClaim, ben, benCookie);
+    const deposit = BigInt(summary.depositPerPayroll);
+    const benAfter = await until(
+      "Ben's salary",
+      async () => lovelaceOf(await chain.utxosAt(ben.address)),
+      (n) => n !== benBefore,
+    );
+    expect(benAfter).toBe(benBefore + salary + deposit - BigInt(builtOf(benClaim).fee));
+    expect((await claimsOf(benCookie)).find((c) => c.payrollId === thisMonth)).toMatchObject({
+      state: "claimed",
+      txHash: benDone.txHash,
+    });
+    const [month] = await harness.db.select().from(payrolls).where(eq(payrolls.id, thisMonth));
+    expect(month).toMatchObject({ status: "emptied", liveUtxo: null });
+    const [later] = await harness.db.select().from(payrolls).where(eq(payrolls.id, nextMonth));
+    expect(later).toMatchObject({ status: "open", liveUtxo: nextMonth });
   });
 });

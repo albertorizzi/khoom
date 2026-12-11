@@ -60,7 +60,8 @@ const API_TITLE: Record<string, string> = {
  * next. Any other code shows the API's own sentence.
  */
 const API_SENTENCE: Record<string, string> = {
-  NOT_AN_ADMIN: "Creating or renaming a treasury is for the organization's admins.",
+  NOT_AN_ADMIN:
+    "This is for the organization's admins. Ask one of them to do it, or to make you an admin.",
   NO_SIGNERS: "Choose at least one signer: a treasury with nobody to approve could never spend.",
   NO_CARDANO_SIGNER:
     "Choose at least one signer on a Cardano wallet: they sign the transaction body, so a person sees the whole transaction before it leaves.",

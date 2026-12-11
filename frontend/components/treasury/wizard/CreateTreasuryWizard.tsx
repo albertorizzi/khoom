@@ -226,7 +226,9 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
             />
           }
           ready={signing.state === "ready" && preview.isSuccess}
-          building={collecting || create.isPending}
+          // Still "building" after success: the page is navigating to the sign step, and a second
+          // click would create a second account from the same wallet.
+          building={collecting || create.isPending || create.isSuccess}
           buildError={buildError}
           onBuild={() => void build()}
         />

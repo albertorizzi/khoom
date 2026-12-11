@@ -10,7 +10,7 @@ import type { OrganizationSummary } from "@khoom/model";
 import { Check, X } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { KhoomLogo } from "@/components/logo/KhoomLogo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,6 +41,19 @@ export function WizardFrame({
   summary: ReactNode;
   children: ReactNode;
 }) {
+  // A new step replaces the content under the keyboard: move focus to its heading, so a screen
+  // reader announces it and Tab starts from the top of the step. Not on the first step's first
+  // paint, where the name field takes the focus.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef<WizardStep | null>(null);
+  useEffect(() => {
+    const first = shown.current === null;
+    if (shown.current === step) return;
+    shown.current = step;
+    if (first && step === 0) return;
+    heading.current?.focus();
+  }, [step]);
+
   return (
     <div className="flex flex-1 flex-col">
       <TopBar>
@@ -64,6 +77,9 @@ export function WizardFrame({
 
       <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 pb-10 md:px-6">
         <StepBar current={step} />
+        <h1 ref={heading} tabIndex={-1} className="sr-only">
+          {`Step ${step + 1} of ${WIZARD_STEPS.length}: ${WIZARD_STEPS[step]}`}
+        </h1>
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <motion.div
             key={step}

@@ -28,6 +28,11 @@ describe("errorNotice", () => {
     }
   });
 
+  it("keeps the admin refusal generic: invitation routes raise it too", () => {
+    const notice = errorNotice(new ApiRequestError(403, "NOT_AN_ADMIN", "not an admin"));
+    expect(notice.description).not.toMatch(/treasur/i);
+  });
+
   it("keeps the API's own sentence for other codes", () => {
     expect(errorMessage(new ApiRequestError(409, "CONFLICT", "Already taken."))).toBe(
       "Already taken.",

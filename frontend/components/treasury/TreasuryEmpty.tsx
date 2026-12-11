@@ -75,7 +75,7 @@ export function TreasuryEmpty({ organization }: { organization: OrganizationSumm
                 </Link>
               </Button>
             ) : (
-              <Button disabled aria-describedby="create-blocked">
+              <Button disabled aria-describedby={blocker ? "create-blocked" : undefined}>
                 <Plus data-icon="inline-start" aria-hidden="true" />
                 Create treasury
               </Button>

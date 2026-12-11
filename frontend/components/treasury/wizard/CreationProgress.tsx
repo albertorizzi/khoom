@@ -34,6 +34,7 @@ import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
 import { recallCreation } from "@/lib/treasury-creations";
+import { ApiRequestError } from "@/network/errors";
 import { SummaryPanel } from "./SummaryPanel";
 import { WizardFrame } from "./WizardFrame";
 
@@ -79,6 +80,9 @@ export function CreationProgress({
     [session, required],
   );
   const signing = useSigningWallet({ chain: "cardano", accept });
+  // The signing wallet reads an empty accept list as "any account". Here it means the opposite:
+  // none of this user's keys is one the body needs, so there is nothing for them to sign.
+  const nothingToSign = required !== undefined && accept.length === 0;
 
   const data = account.data;
   const summary = (
@@ -126,13 +130,32 @@ export function CreationProgress({
       await addWitness.mutateAsync({ witness });
     } catch (e) {
       setSignError(errorMessage(e));
+      // Someone else's witness got there first, or it expired: show where it really stands.
+      if (e instanceof ApiRequestError && e.code === "TRANSACTION_CLOSED") {
+        void transaction.refetch();
+        void account.refetch();
+      }
     } finally {
       setPhase("idle");
     }
   };
 
+  // Announced to screen readers as the creation moves on; the panel below shows the same.
+  const announcement = done
+    ? "Your treasury is live."
+    : failed
+      ? "The creation did not go through."
+      : status === "submitted"
+        ? "Submitted, waiting for the chain."
+        : status === "awaiting_signatures"
+          ? "Waiting for a signature."
+          : "";
+
   return (
     <WizardFrame organization={organization} step={4} summary={summary}>
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
       <div className="flex flex-col gap-4">
         <Section>
           <SectionHeader
@@ -179,6 +202,12 @@ export function CreationProgress({
                   </Link>
                 </Button>
               </Outcome>
+            ) : status === "awaiting_signatures" && nothingToSign ? (
+              <Outcome
+                icon={<PenLine aria-hidden="true" className="size-5 text-muted-foreground" />}
+                title="Waiting for the creator's signature"
+                text="This transaction needs the creator's key; you have nothing to sign here. This page updates once it is signed and confirmed."
+              />
             ) : status === "awaiting_signatures" ? (
               <div className="space-y-3 px-3.5 py-4">
                 <ConnectCardanoWallet

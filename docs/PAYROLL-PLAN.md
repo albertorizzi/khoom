@@ -508,9 +508,9 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | **Done**, §8.0.4 |
 | P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | **Done**, §8.0.5 |
 | P6 | Follower | P4 | BE | PRD §10.1 rule 2 | **Done**, §8.0.6 |
-| P7 | API devnet walk-through, then preprod; the 12 × 20 measurement in ADA and in the test token | P4, P5 | BE/OPS/ON | M5.10 | Transaction links and cost numbers in PROGRESS for M7.6 |
+| P7 | API devnet walk-through, then preprod; the 12 × 20 measurement in ADA and in the test token | P4, P5 | BE/OPS/ON | M5.10 | Devnet **done**, §8.0.7; preprod runs and links left |
 | P8 | Payroll page: employees, salary edit, new run, periods, reclaim | P3 (P5 for reclaim) | FE | M5.1, M5.7 | Run proposed and co-signed from two browsers |
-| P9 | My salary, dashboard claims, onboarding note | P4 | FE | M5.8, M5.9 | Employee claims from their wallet and sees the claim in history after reload |
+| P9 | My salary, dashboard claims, onboarding note | P4 | FE | M5.8, M5.9 | **Built**, §8.0.8; the wallet walk-through in a browser is left |
 
 P2 can start beside P1; the frontend can start from the model after P1. Keep PRs small:
 foundation (P1–P2), funding (P3), claims and reclaim (P4–P5), follower (P6), dApp (P8–P9).
@@ -650,6 +650,43 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
   outage ends the pass without marking anything.
 - Tests: `backend/test/payroll-follower.test.ts` (external claim recorded and then refused as
   `ALREADY_CLAIMED`, external reclaim, out of sync with both refusals, indexer lag).
+
+### 8.0.7 P7 notes (devnet)
+
+- `backend/test/devnet.integration.test.ts` walks a run through the API on the devnet: 2 months
+  × 2 employees from the 2-of-3 treasury (Alice, Eve with Ethereum), fee output included; Ann
+  claims to an address other than the wallet that pays, Ben's claim is the last leaf and empties
+  the period. `ALREADY_CLAIMED`, `NOT_YET_CLAIMABLE` and `CLAIM_IN_FLIGHT` (with `retryAfter`)
+  are checked on the real chain. About 13 s of `just test`. Shared helpers in
+  `backend/test/helpers/devnet.ts`. No backend change was needed.
+- Measurement, opt-in: `npm run measure:devnet -w backend`
+  (`backend/test/payroll-measure.integration.test.ts`). Sizes are those of the signed
+  transaction the backend sent: Yaci's `/txs/{hash}` gives neither size nor CBOR.
+
+| Transaction (devnet) | Size | Fee | Mem / steps | Outputs |
+|---|---:|---:|---:|---:|
+| Funding, ADA, 12 × 20 | 9,085 B | 0.623798 ADA | 0.45 M / 0.53 G | 15 |
+| Claim, ADA, one leaf of 20 | 6,487 B | 0.479888 ADA | 0.41 M / 0.15 G | 3 |
+| Funding, tUSD, 12 × 20 | 10,180 B | 0.692973 ADA | 0.63 M / 0.67 G | 15 |
+| Claim, tUSD, one leaf of 20 | 6,467 B | 0.474280 ADA | 0.35 M / 0.13 G | 3 |
+
+- Size is the limit to watch (55–62% of 16,384 B for funding); reference scripts would cut it.
+  The token run spends one more treasury UTxO, hence one more treasury script run.
+- Left: a reclaim on the devnet, and the preprod runs with their links (M7.6).
+
+### 8.0.8 P9 notes
+
+- `/o/<id>/salary`: the caller's claims in four groups (claimable, upcoming, claimed with the
+  transaction link, taken back), an empty state and the "Before you claim" note.
+  `/dashboard` lists claimable salaries across organizations, or the next payday.
+- `components/salary/ClaimDialog.tsx`: prepare (any Cardano wallet, amount, address, fee and
+  collateral, a low-balance warning), sign (exact fee, countdown to `validUntil`,
+  `signTx(cbor, true)`, withdraw), follow to confirmed or failed/expired. A reload resumes the
+  claim under way. `CLAIM_IN_FLIGHT` waits until `retryAfter` and retries once.
+- Frontend domain `claims` (`network/api/claims.ts`, `network/queries/claims.ts`,
+  `hooks/api/use-claims-api.ts`), apart from P8's admin pages. `ApiRequestError` carries
+  `retryAfter`. Pure logic in `lib/claims.ts` with tests.
+- Not yet walked in a browser with a wallet against preprod.
 
 ### 8.1 Verification that matters
 

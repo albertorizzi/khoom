@@ -58,13 +58,19 @@ per drop (for example 12 unlock dates × 2 shards, or 24 × 1); a bigger schedul
   payout to a script address would arrive with the claim's tag as its datum); script addresses
   and other networks are refused with the line numbers (`INVALID_RECIPIENT`).
 - The same address twice is refused (`DUPLICATE_RECIPIENT`, with the lines), as the trie key is the address and a silent sum hides mistakes.
-- Amounts must be positive; a vesting split must leave every tranche at least 1 base unit.
-- Upload: the dApp reads the file and sends the rows as JSON to the preview; the backend
-  validates everything again. At most **10,000** rows through the API (about 1 MB of JSON; trie builds of a few seconds). See §2.6 for the 1,000,000 case.
+- Amounts must be positive; a vesting split must leave every tranche at least 1 base unit, and in
+  ADA at least the minimum a payout output must hold (`AMOUNT_TOO_SMALL`, with the lines).
+- A line with `;` uses `;` between fields and may write decimals with a comma (a spreadsheet
+  saved with an Italian or German locale). Quotes around a field are dropped.
+- Upload: the dApp reads the file and sends its text to the preview; the backend parses it
+  (`parseRewardCsv` in `@khoom/off-chain`) and validates every line, so there is one parser and
+  the errors name the file's own line numbers. At most **10,000** rows through the API (about
+  1 MB of text, so the route raises Fastify's body limit; trie builds of a few seconds). See §2.6
+  for the 1,000,000 case.
 
 ### 2.3 Vesting
 
-A schedule is `{ firstUnlock: date, unlocks: 1–24, everyMonths: 1 | 3 | 6 | 12, cliffMonths? }`.
+A schedule is `{ firstUnlock: date, unlocks: 1–24, everyMonths: 1 | 3 | 6 | 12 }`.
 Each recipient's total is split evenly over the unlocks, the remainder of the division on the last
 one, so the sum is exact. A single date is `unlocks: 1`. One `payroll` UTxO per unlock date
 (times the shards): what is not yet unlocked is not claimable on chain, `claim_after` says so.

@@ -138,8 +138,6 @@ export async function preparePayrollFunding(a: PreparePayrollFundingArgs): Promi
   }
 
   const isAda = a.unit === "lovelace";
-  const [policyId, assetName] = isAda ? ["", ""] : [a.unit.slice(0, 56), a.unit.slice(56)];
-  const asset = (q: bigint): UnitAmounts => (isAda ? { lovelace: q } : { lovelace: 0n, [a.unit]: q });
 
   // Every claim pays one employee in an output tagged with the payroll's out ref: in ADA, the
   // amount alone must be enough for that output.
@@ -183,56 +181,22 @@ export async function preparePayrollFunding(a: PreparePayrollFundingArgs): Promi
     a.months,
     a.employees.map((e) => ({ beneficiary: beneficiaries.get(e.key)!, total: e.amount * BigInt(a.months) })),
   );
-
-  const periods: FundingPeriod[] = [];
-  const requested: TxOutput[] = [];
-  for (const p of schedule) {
-    const payouts: Payout[] = p.payouts;
-    const root = rootOf(await buildTrie(payouts));
-    const total = payouts.reduce((n, x) => n + x.amount, 0n);
-    const datum = {
-      type: "inline" as const,
-      data: payrollDatum(root, { policyId, assetName, claimAfter: p.claimAfter, owner }),
-    };
-    const shape = (value: UnitAmounts): TxOutput => ({
-      address,
-      assets: toLedgerAssets(value),
-      datum,
-      referenceScript: null,
-    });
-    // ADA: the deposit is what stays once every payout is claimed. Token: the output's ADA.
-    const deposit = minLovelace(shape(isAda ? { lovelace: 0n } : asset(total)), networkId, coinsPerUtxoSize);
-    const value = isAda ? { lovelace: total + deposit } : { ...asset(total), lovelace: deposit };
-    requested.push(shape(value));
-    periods.push({
-      payday: dayOf(p.claimAfter),
-      claimAfter: p.claimAfter,
-      root,
-      payouts: a.employees.map((e) => ({ ...e, beneficiary: beneficiaries.get(e.key)! })),
-      total,
-      deposit,
-      value,
-    });
-  }
-
-  let fee: PreparedPayrollFunding["fee"] = null;
-  if (a.fee) {
-    const feeAddress = recipientAddress(a.fee.address, networkId);
-    const out = (lovelace: bigint): TxOutput => ({
-      address: feeAddress,
-      assets: toLedgerAssets(isAda ? { lovelace } : { lovelace, [a.unit]: a.fee!.amount }),
-      datum: { type: "none" },
-      referenceScript: null,
-    });
-    const min = minLovelace(out(isAda ? a.fee.amount : 0n), networkId, coinsPerUtxoSize);
-    if (isAda && a.fee.amount < min) {
-      throw new PaymentError("AMOUNT_TOO_SMALL", "The fee is below the ADA a Cardano output must hold.", {
-        minimum: min.toString(),
-      });
-    }
-    requested.push(out(isAda ? a.fee.amount : min));
-    fee = { address: a.fee.address, amount: a.fee.amount, accompanyingLovelace: isAda ? 0n : min };
-  }
+  const locked = await lockPeriods({
+    address,
+    owner,
+    unit: a.unit,
+    periods: schedule,
+    fee: a.fee,
+    networkId,
+    coinsPerUtxoSize,
+  });
+  const periods: FundingPeriod[] = schedule.map((p, i) => ({
+    payday: dayOf(p.claimAfter),
+    claimAfter: p.claimAfter,
+    ...locked.periods[i]!,
+    payouts: a.employees.map((e) => ({ ...e, beneficiary: beneficiaries.get(e.key)! })),
+  }));
+  const { requested, fee } = locked;
 
   const prepared = prepareOutputs({
     accountHash: a.treasury.hash,
@@ -246,4 +210,85 @@ export async function preparePayrollFunding(a: PreparePayrollFundingArgs): Promi
       "The treasury does not hold enough for this run: the salaries, the ADA locked with each month, and the fee.",
   });
   return { ...prepared, payrollAddress: toBech32(address, networkId), periods, fee };
+}
+
+/** What `lockPeriods` locks for one period. */
+export type LockedPeriod = {
+  root: string;
+  /** The payouts together, in the asset. */
+  total: bigint;
+  /** Lovelace locked beside the payouts so the output holds its minimum ADA. */
+  deposit: bigint;
+  /** The payroll output's value. */
+  value: UnitAmounts;
+};
+
+/**
+ * The payroll outputs of `periods`, one each and in their order (the MPF root of its payouts in
+ * the datum, with its claim date and the owner), then the fee output when there is one: the
+ * approved outputs of a run or a drop, before the treasury's change. Throws `AMOUNT_TOO_SMALL`
+ * for an ADA fee below an output's minimum.
+ */
+export async function lockPeriods(a: {
+  /** The payroll address: the payroll script, the treasury's stake credential. */
+  address: Address;
+  /** The treasury: who may reclaim. */
+  owner: Address;
+  unit: string;
+  periods: readonly { claimAfter: bigint; payouts: readonly Payout[] }[];
+  fee: { address: string; amount: bigint } | null;
+  networkId: 0 | 1;
+  coinsPerUtxoSize: number;
+}): Promise<{
+  requested: TxOutput[];
+  periods: LockedPeriod[];
+  fee: { address: string; amount: bigint; accompanyingLovelace: bigint } | null;
+}> {
+  const { networkId, coinsPerUtxoSize } = a;
+  const isAda = a.unit === "lovelace";
+  const [policyId, assetName] = isAda ? ["", ""] : [a.unit.slice(0, 56), a.unit.slice(56)];
+  const asset = (q: bigint): UnitAmounts => (isAda ? { lovelace: q } : { lovelace: 0n, [a.unit]: q });
+
+  const requested: TxOutput[] = [];
+  const periods: LockedPeriod[] = [];
+  for (const p of a.periods) {
+    const root = rootOf(await buildTrie([...p.payouts]));
+    const total = p.payouts.reduce((n, x) => n + x.amount, 0n);
+    const datum = {
+      type: "inline" as const,
+      data: payrollDatum(root, { policyId, assetName, claimAfter: p.claimAfter, owner: a.owner }),
+    };
+    const shape = (value: UnitAmounts): TxOutput => ({
+      address: a.address,
+      assets: toLedgerAssets(value),
+      datum,
+      referenceScript: null,
+    });
+    // ADA: the deposit is what stays once every payout is claimed. Token: the output's ADA.
+    const deposit = minLovelace(shape(isAda ? { lovelace: 0n } : asset(total)), networkId, coinsPerUtxoSize);
+    const value = isAda ? { lovelace: total + deposit } : { ...asset(total), lovelace: deposit };
+    requested.push(shape(value));
+    periods.push({ root, total, deposit, value });
+  }
+
+  let fee: { address: string; amount: bigint; accompanyingLovelace: bigint } | null = null;
+  if (a.fee) {
+    const feeAddress = recipientAddress(a.fee.address, networkId);
+    const amount = a.fee.amount;
+    const out = (lovelace: bigint): TxOutput => ({
+      address: feeAddress,
+      assets: toLedgerAssets(isAda ? { lovelace } : { lovelace, [a.unit]: amount }),
+      datum: { type: "none" },
+      referenceScript: null,
+    });
+    const min = minLovelace(out(isAda ? amount : 0n), networkId, coinsPerUtxoSize);
+    if (isAda && amount < min) {
+      throw new PaymentError("AMOUNT_TOO_SMALL", "The fee is below the ADA a Cardano output must hold.", {
+        minimum: min.toString(),
+      });
+    }
+    requested.push(out(isAda ? amount : min));
+    fee = { address: a.fee.address, amount, accompanyingLovelace: isAda ? 0n : min };
+  }
+  return { requested, periods, fee };
 }

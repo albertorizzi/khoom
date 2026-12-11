@@ -15,8 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-export const WIZARD_STEPS = ["Name", "Who signs", "Signatures", "Review", "Sign"] as const;
-export type WizardStep = 0 | 1 | 2 | 3 | 4;
+export const WIZARD_STEPS = ["Name", "Who signs", "Signatures", "Rules", "Review", "Sign"] as const;
+export type WizardStep = 0 | 1 | 2 | 3 | 4 | 5;
+/** The review, where the backend's preview is shown: it animates in once its data arrives. */
+export const REVIEW_STEP = 4 satisfies WizardStep;
+/** Sign and confirm, once the transaction exists (`CreationProgress`). */
+export const SIGN_STEP = 5 satisfies WizardStep;
 
 function ExitRow({ children }: { children: ReactNode }) {
   return (
@@ -80,7 +84,7 @@ export function WizardFrame({
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <motion.div
             key={step}
-            initial={step === 3 ? false : { opacity: 0, x: 12 }}
+            initial={step === REVIEW_STEP ? false : { opacity: 0, x: 12 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="min-w-0"

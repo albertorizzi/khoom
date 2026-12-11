@@ -183,7 +183,7 @@ export function transactionTitle(transaction: Pick<TransactionSummary, "summary"
     case "spend":
       return `Pay ${assetAmount(summary)}`;
     case "settings_change":
-      return "Change signers or threshold";
+      return "Change treasury settings";
     case "account_create":
       return "Treasury creation";
     default:

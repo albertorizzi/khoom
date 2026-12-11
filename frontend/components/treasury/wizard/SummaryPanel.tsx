@@ -1,13 +1,14 @@
 // What has been decided so far. Empty lines say "not yet" rather than disappear, so the user
 // can see what is still to come as well as what is done.
 
-import type { AccountCost, Chain } from "@khoom/model";
+import type { AccountCost, Chain, SpendRuleSpec, SpendRuleView } from "@khoom/model";
 import { ClipboardList } from "lucide-react";
 import type { ReactNode } from "react";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { shortAddress } from "@/lib/format";
+import { ruleSentence } from "@/lib/spend-rules";
 import { ada, estimatedCreationDebit, thresholdSentence } from "@/lib/treasury";
 import { toWalletChain } from "@/network/api/chains";
 
@@ -36,6 +37,7 @@ export function SummaryPanel({
   name,
   signers,
   threshold,
+  spendRules,
   cost,
   address,
   loading = false,
@@ -43,6 +45,8 @@ export function SummaryPanel({
   name: string;
   signers: readonly SummarySigner[];
   threshold: number | null;
+  /** Undefined until the rules step: "not yet" rather than "none". */
+  spendRules?: readonly (SpendRuleSpec | SpendRuleView)[];
   cost?: AccountCost;
   address?: string;
   loading?: boolean;
@@ -90,6 +94,20 @@ export function SummaryPanel({
             thresholdSentence(threshold, signers.length)
           ) : (
             <Later>Not decided yet</Later>
+          )}
+        </Line>
+
+        <Line label="Spend rules">
+          {spendRules === undefined ? (
+            <Later>Not decided yet</Later>
+          ) : spendRules.length === 0 ? (
+            "None"
+          ) : (
+            <ul className="space-y-1">
+              {spendRules.map((rule) => (
+                <li key={"script" in rule ? rule.script : rule.kind}>{ruleSentence(rule)}</li>
+              ))}
+            </ul>
           )}
         </Line>
 

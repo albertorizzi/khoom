@@ -1,9 +1,10 @@
 "use client";
 
-// Creating a treasury, the four steps before the signature: Name → Who signs → How many
-// signatures → Review. The fifth, Sign and confirm, is `CreationProgress`: once the backend
-// has built the transaction, the URL names the new account and its transaction, and from then
-// on the page reads its state from the server, so closing the tab loses nothing.
+// Creating a treasury, the five steps before the signature: Name → Who signs → How many
+// signatures → Spend rules (optional) → Review. The sixth, Sign and confirm, is
+// `CreationProgress`: once the backend has built the transaction, the URL names the new account
+// and its transaction, and from then on the page reads its state from the server, so closing
+// the tab loses nothing.
 //
 // What lives here is only the user's choices, in component state: nothing is stored until
 // "Build the transaction", and a preview stores nothing either. Each rule the API enforces is
@@ -24,6 +25,7 @@ import {
   Loader2,
   PenLine,
   RotateCw,
+  ShieldCheck,
   TriangleAlert,
   Type,
   UserPlus,
@@ -33,6 +35,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
 import { InviteMemberDialog } from "@/components/organizations/InviteMemberDialog";
+import { SpendRulesFields } from "@/components/treasury/SpendRulesFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -53,6 +56,7 @@ import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { useTreasurySigners } from "@/hooks/use-treasury-signers";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
+import { EMPTY_RULES, type RulesDraft, ruleSentence, rulesFromDraft } from "@/lib/spend-rules";
 import {
   ada,
   CREATE_BLOCKER_SENTENCE,
@@ -64,7 +68,7 @@ import {
 import { cn } from "@/lib/utils";
 import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
 import { SummaryPanel } from "./SummaryPanel";
-import { WizardFrame, type WizardStep } from "./WizardFrame";
+import { REVIEW_STEP, WizardFrame, type WizardStep } from "./WizardFrame";
 
 const NAME_EXAMPLES = ["Operations", "Payroll reserve", "Grants", "Community fund"] as const;
 const NAME_MAX = 80;
@@ -80,6 +84,7 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   /** Null until the user picks: it then follows the majority of whoever is chosen. */
   const [chosenThreshold, setChosenThreshold] = useState<number | null>(null);
+  const [rulesDraft, setRulesDraft] = useState<RulesDraft>(EMPTY_RULES);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [collecting, setCollecting] = useState(false);
 
@@ -103,19 +108,28 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
   );
   const signing = useSigningWallet({ chain: "cardano", accept });
 
+  const rules = rulesFromDraft(rulesDraft);
   const request: PreviewAccount = {
     signerMemberIds: chosen.map((one) => one.memberId),
     threshold,
     stake: "self",
+    spendRules: rules.rules ?? [],
   };
 
   const summary = (
     <SummaryPanel
       name={name}
-      signers={step >= 3 && preview.data ? preview.data.signers : step >= 1 ? chosen : []}
+      signers={step >= REVIEW_STEP && preview.data ? preview.data.signers : step >= 1 ? chosen : []}
       threshold={step >= 2 ? threshold : null}
-      cost={step >= 3 ? preview.data?.cost : undefined}
-      loading={step === 3 && (preview.isPending || preview.isIdle)}
+      spendRules={
+        step >= REVIEW_STEP && preview.data
+          ? preview.data.spendRules
+          : step >= 3
+            ? (rules.rules ?? undefined)
+            : undefined
+      }
+      cost={step >= REVIEW_STEP ? preview.data?.cost : undefined}
+      loading={step === REVIEW_STEP && (preview.isPending || preview.isIdle)}
     />
   );
 
@@ -150,13 +164,13 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
 
   const goTo = (next: WizardStep) => {
     // Going back from the review forgets its numbers: they were for the choices being changed.
-    if (next < 3) preview.reset();
+    if (next < REVIEW_STEP) preview.reset();
     setBuildError(null);
     setStep(next);
   };
 
   const review = () => {
-    setStep(3);
+    setStep(REVIEW_STEP);
     preview.mutate(request);
   };
 
@@ -214,6 +228,14 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
           threshold={threshold}
           onChange={setChosenThreshold}
           onBack={() => goTo(1)}
+          onNext={() => goTo(3)}
+        />
+      ) : step === 3 ? (
+        <RulesStep
+          draft={rulesDraft}
+          onChange={setRulesDraft}
+          problem={rules.problem}
+          onBack={() => goTo(2)}
           onNext={review}
         />
       ) : (
@@ -221,7 +243,7 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
           preview={preview}
           signerCount={chosen.length}
           onRetry={() => preview.mutate(request)}
-          onBack={() => goTo(2)}
+          onBack={() => goTo(3)}
           wallet={
             <ConnectCardanoWallet
               state={signing.state}
@@ -582,13 +604,58 @@ function ThresholdStep({
           onBack={onBack}
           next={
             <Button type="button" onClick={onNext}>
-              Review
+              Continue
               <ArrowRight data-icon="inline-end" aria-hidden="true" />
             </Button>
           }
         />
       </SectionPanel>
     </Section>
+  );
+}
+
+function RulesStep({
+  draft,
+  onChange,
+  problem,
+  onBack,
+  onNext,
+}: {
+  draft: RulesDraft;
+  onChange: (draft: RulesDraft) => void;
+  /** Why the draft cannot be sent yet, or null. */
+  problem: string | null;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!problem) onNext();
+  };
+
+  return (
+    <form onSubmit={submit} noValidate>
+      <SpendRulesFields
+        draft={draft}
+        onChange={onChange}
+        description="Optional limits the chain enforces on every payment, whoever approves it. The signers can change them later with a settings change."
+      >
+        <div>
+          {problem ? (
+            <p className="px-3.5 pt-3 text-sm text-pretty text-muted-foreground">{problem}</p>
+          ) : null}
+          <StepNav
+            onBack={onBack}
+            next={
+              <Button type="submit" disabled={Boolean(problem)}>
+                Review
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              </Button>
+            }
+          />
+        </div>
+      </SpendRulesFields>
+    </form>
   );
 }
 
@@ -670,6 +737,12 @@ function ReviewStep({
                   {thresholdSentence(data.threshold, data.signers.length)}
                 </span>
               </SectionRow>
+              {data.spendRules.map((rule) => (
+                <SectionRow key={rule.script}>
+                  <ShieldCheck aria-hidden="true" className="size-4 text-muted-foreground" />
+                  <span className="flex-1 text-sm text-pretty">{ruleSentence(rule)}</span>
+                </SectionRow>
+              ))}
               <SectionRow>
                 <Coins aria-hidden="true" className="size-4 text-muted-foreground" />
                 <span className="flex-1 text-sm text-pretty">
@@ -694,7 +767,8 @@ function ReviewStep({
               The network fee, estimated.
             </CostRow>
             <CostRow amount={data ? ada(data.cost.settingsOutput) : undefined}>
-              Stays locked with the settings NFT, which holds the signers and the threshold.
+              Stays locked with the settings NFT, which holds the signers, the threshold and the
+              spend rules.
             </CostRow>
             <CostRow amount={data ? ada(data.cost.stakeDeposit) : undefined}>
               The stake deposit. Refundable: it comes back if the stake credential is ever

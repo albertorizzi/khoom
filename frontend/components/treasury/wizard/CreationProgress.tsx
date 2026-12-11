@@ -38,7 +38,7 @@ import { shortAddress } from "@/lib/format";
 import { isSending, witnessWasKept } from "@/lib/transactions";
 import { ApiRequestError } from "@/network/errors";
 import { SummaryPanel } from "./SummaryPanel";
-import { WizardFrame } from "./WizardFrame";
+import { SIGN_STEP, WizardFrame } from "./WizardFrame";
 
 export function CreationProgress({
   organization,
@@ -81,13 +81,14 @@ export function CreationProgress({
       name={data?.name ?? ""}
       signers={data?.settings.signers ?? []}
       threshold={data?.settings.threshold ?? null}
+      spendRules={data?.settings.spendRules}
       address={data?.address}
     />
   );
 
   if (account.isPending || account.isError || !data || data.organizationId !== organization.id) {
     return (
-      <WizardFrame organization={organization} step={4} summary={summary}>
+      <WizardFrame organization={organization} step={SIGN_STEP} summary={summary}>
         {account.isPending ? (
           <Skeleton className="h-72 w-full rounded-3xl" />
         ) : (
@@ -150,7 +151,7 @@ export function CreationProgress({
             : "";
 
   return (
-    <WizardFrame organization={organization} step={4} summary={summary}>
+    <WizardFrame organization={organization} step={SIGN_STEP} summary={summary}>
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>

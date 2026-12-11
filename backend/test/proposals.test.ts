@@ -885,6 +885,9 @@ describe("Cardano witnesses, submission and confirmation", SLOW, () => {
     expect(
       await s.db.select().from(approvals).where(eq(approvals.transactionId, detail.id)),
     ).toEqual([]);
+    // The working approvals are gone, but Eve's approval stays on record.
+    expect(participant(done, s.ids.eve)?.state).toBe("approved");
+    expect(done.approvals).toEqual({ collected: 2, required: 2 });
     const list = (
       await send(s.app, "GET", `/api/accounts/${t.id}/transactions?filter=pending`, s.cookies.alice)
     ).json() as TransactionList;

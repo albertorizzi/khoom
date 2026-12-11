@@ -1,9 +1,10 @@
 "use client";
 
 // Step 5, Sign and confirm. Everything on it comes from the server: the account (its address,
-// signers and `status`) and its creation transaction (the unsigned body and its `status`). So
-// the page can be closed at any moment and opened again from the list — a `creating` treasury
-// links here — and it shows where the creation stands, not where the tab was.
+// signers, `status` and the id of its latest creation transaction) and that transaction (the
+// unsigned body and its `status`). So the page can be closed at any moment and opened again
+// from any browser — a `creating` treasury links here — and it shows where the creation
+// stands, not where the tab was.
 //
 // The order on screen is the order of the plan's rule: the **address** first, built and known
 // before anything is signed; then the one wallet prompt; then the hash, with a link to check it
@@ -20,7 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { ConnectCardanoWallet } from "@/components/treasury/ConnectCardanoWallet";
 import { TreasuryAddress } from "@/components/treasury/TreasuryAddress";
 import { Button } from "@/components/ui/button";
@@ -33,23 +34,9 @@ import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
-import { recallCreation } from "@/lib/treasury-creations";
 import { ApiRequestError } from "@/network/errors";
 import { SummaryPanel } from "./SummaryPanel";
 import { WizardFrame } from "./WizardFrame";
-
-const noSubscription = () => () => {};
-
-/** The transaction id from the URL, or else the one this browser remembers for the account. */
-function useCreationTransaction(accountId: string, fromUrl: string | null): string | undefined {
-  // Read after hydration only: the server has no storage, and both renders must agree.
-  const remembered = useSyncExternalStore(
-    noSubscription,
-    () => recallCreation(accountId),
-    () => undefined,
-  );
-  return fromUrl ?? remembered;
-}
 
 export function CreationProgress({
   organization,
@@ -60,8 +47,10 @@ export function CreationProgress({
   accountId: string;
   transactionId: string | null;
 }) {
-  const transactionId = useCreationTransaction(accountId, fromUrl);
   const account = useAccount(accountId, { follow: true });
+  // The server's id wins over the link's: starting again from the same wallet replaces an
+  // unsigned creation and expires its transaction, so an old link still lands on the live one.
+  const transactionId = account.data?.creationTransactionId ?? fromUrl ?? undefined;
   const transaction = useTransaction(transactionId);
   const addWitness = useAddWitness(transactionId ?? "");
   const { data: session } = useSession();
@@ -190,17 +179,29 @@ export function CreationProgress({
                 icon={<XCircle aria-hidden="true" className="size-5 text-destructive" />}
                 title={
                   status === "expired"
-                    ? "The transaction expired"
+                    ? "Replaced by a newer creation"
                     : "The creation did not go through"
                 }
-                text="The treasury was not created. Start again: a new transaction is built, with a new address."
+                text={
+                  // A transaction expires when the same organization starts the creation again
+                  // from the same wallet: the newer one is the treasury's creation now.
+                  status === "expired" && data.status === "creating"
+                    ? "The creation was started again, so this transaction no longer counts. The treasuries page links to the newer one."
+                    : "The treasury was not created: its creation transaction could not be submitted. Start again to build a new one."
+                }
               >
-                <Button variant="outline" asChild>
-                  <Link href={`/o/${organization.id}/treasury/new`}>
-                    <RotateCw data-icon="inline-start" aria-hidden="true" />
-                    Start again
-                  </Link>
-                </Button>
+                {status === "expired" && data.status === "creating" ? (
+                  <Button variant="outline" asChild>
+                    <Link href={`/o/${organization.id}/treasury`}>All treasuries</Link>
+                  </Button>
+                ) : (
+                  <Button variant="outline" asChild>
+                    <Link href={`/o/${organization.id}/treasury/new`}>
+                      <RotateCw data-icon="inline-start" aria-hidden="true" />
+                      Start again
+                    </Link>
+                  </Button>
+                )}
               </Outcome>
             ) : status === "awaiting_signatures" && nothingToSign ? (
               <Outcome
@@ -259,7 +260,7 @@ export function CreationProgress({
                 text={
                   status === "submitted"
                     ? "Usually under a minute. You can close this page: Khoom follows the transaction, and the treasury turns active on its own."
-                    : "This creation was started in another browser, so the transaction to sign is not linked here. If it is already signed, this page updates once it confirms."
+                    : "Khoom has no creation transaction for this treasury yet. This page updates on its own."
                 }
               />
             ) : transaction.isError ? (

@@ -3,29 +3,46 @@ import { ApiRequestError } from "@/network/errors";
 import { errorMessage, errorNotice } from "./errors";
 
 describe("errorNotice", () => {
-  it("turns a treasury refusal into a sentence that says what to do", () => {
-    const notice = errorNotice(new ApiRequestError(400, "NO_CARDANO_SIGNER", "no cardano signer"));
-    expect(notice.title).toBe("A Cardano signer is needed");
-    expect(notice.description).toMatch(/signer on a Cardano wallet/);
-  });
-
-  it("covers every refusal of the treasury routes", () => {
+  it("names every refusal of the treasury and transaction routes", () => {
     for (const code of [
       "NOT_AN_ADMIN",
       "NO_SIGNERS",
+      "UNKNOWN_SIGNER",
       "NO_CARDANO_SIGNER",
       "CREATOR_NOT_A_SIGNER",
       "THRESHOLD_OUT_OF_RANGE",
       "DUPLICATE_SIGNER_KEY",
+      "INVALID_SETTINGS",
+      "INVALID_WALLET",
       "NO_SEED_UTXO",
       "WALLET_TOO_POOR",
+      "ACCOUNT_NOT_FOUND",
+      "TRANSACTION_NOT_FOUND",
       "WITNESS_NOT_A_SIGNER",
+      "ALREADY_SIGNED",
+      "INVALID_WITNESS",
       "TRANSACTION_CLOSED",
+      "CHAIN_NOT_CONFIGURED",
+      "CHAIN_UNAVAILABLE",
+      "INSUFFICIENT_FUNDS",
+      "TX_REJECTED",
     ]) {
-      const notice = errorNotice(new ApiRequestError(400, code, code));
-      expect(notice.title).not.toBe("That did not go through");
-      expect(notice.description).not.toBe(code);
+      const notice = errorNotice(new ApiRequestError(400, code, "The API's sentence."));
+      expect(notice.title, code).not.toBe("That did not go through");
     }
+  });
+
+  it("keeps the API's sentence where it carries the numbers", () => {
+    const message = "Creating this treasury needs at least 10 ADA in two or more UTxOs.";
+    expect(errorMessage(new ApiRequestError(422, "WALLET_TOO_POOR", message))).toBe(message);
+  });
+
+  it("explains a server with no chain access", () => {
+    const notice = errorNotice(
+      new ApiRequestError(503, "CHAIN_NOT_CONFIGURED", "Chain access is not configured."),
+    );
+    expect(notice.title).toBe("Not connected to Cardano");
+    expect(notice.description).toMatch(/Nothing was changed/);
   });
 
   it("keeps the admin refusal generic: invitation routes raise it too", () => {

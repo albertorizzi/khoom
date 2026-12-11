@@ -2,7 +2,7 @@
 // create, what a threshold means in words, and how an asset reads. Pure, so they are tested
 // without a page.
 
-import type { Chain, Invitation, Member } from "@khoom/model";
+import type { Chain, Invitation, Member, TreasuryAccount } from "@khoom/model";
 import { formatAmount } from "@/lib/format";
 
 /** A member who can be put in a treasury's signer list: a signer with a proved key. */
@@ -95,6 +95,31 @@ export function assetLabel(unit: string): string {
   return printable ? String.fromCharCode(...name) : `${unit.slice(0, 8)}…${unit.slice(52, 56)}`;
 }
 
+/**
+ * The assets that are funds: everything but the settings NFT. The treasury's own script mints
+ * only that token, so any unit under its policy (`scriptHash`) is it, wherever it sits.
+ */
+export function fundAssets<T extends { unit: string }>(
+  assets: readonly T[],
+  scriptHash: string,
+): T[] {
+  const policy = scriptHash.toLowerCase();
+  return assets.filter(
+    (one) => one.unit === "lovelace" || !one.unit.toLowerCase().startsWith(policy),
+  );
+}
+
 export function assetAmount({ unit, quantity }: { unit: string; quantity: string }): string {
   return unit === "lovelace" ? ada(quantity) : `${quantity} ${assetLabel(unit)}`;
+}
+
+/**
+ * Where a treasury still being created is followed and signed: the wizard's last step, on the
+ * creation transaction the server names for it.
+ */
+export function creationHref(
+  account: Pick<TreasuryAccount, "id" | "organizationId" | "creationTransactionId">,
+): string {
+  const base = `/o/${account.organizationId}/treasury/new?account=${account.id}`;
+  return account.creationTransactionId ? `${base}&tx=${account.creationTransactionId}` : base;
 }

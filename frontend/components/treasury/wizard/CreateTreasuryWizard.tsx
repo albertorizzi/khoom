@@ -58,7 +58,6 @@ import {
   majority,
   thresholdSentence,
 } from "@/lib/treasury";
-import { rememberCreation } from "@/lib/treasury-creations";
 import { cn } from "@/lib/utils";
 import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
 import { SummaryPanel } from "./SummaryPanel";
@@ -173,7 +172,6 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
       { ...request, name: name.trim(), wallet },
       {
         onSuccess: ({ account, transaction }) => {
-          rememberCreation(account.id, transaction.id);
           router.replace(
             `/o/${organization.id}/treasury/new?account=${account.id}&tx=${transaction.id}`,
           );

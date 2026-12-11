@@ -42,17 +42,38 @@ const API_TITLE: Record<string, string> = {
   ADDRESS_MISMATCH: "Signed by another key",
   UNSUPPORTED_CHAIN: "Not available yet",
   WALLET_TAKEN: "That wallet is taken",
-  // Treasuries and the transaction pipeline (docs/TREASURY-PLAN.md §4.2).
+  // Treasuries and the transaction pipeline (backend/src/accounts, backend/src/transactions).
   NOT_AN_ADMIN: "Only an admin can do this",
   NO_SIGNERS: "No signers chosen",
+  UNKNOWN_SIGNER: "That signer cannot be chosen",
   NO_CARDANO_SIGNER: "A Cardano signer is needed",
-  CREATOR_NOT_A_SIGNER: "Your key is not in the set",
+  CREATOR_NOT_A_SIGNER: "Not your signing wallet",
   THRESHOLD_OUT_OF_RANGE: "That threshold does not fit",
   DUPLICATE_SIGNER_KEY: "Two signers share a key",
+  INVALID_SETTINGS: "Those settings are not valid",
+  INVALID_WALLET: "The wallet sent something unreadable",
   NO_SEED_UTXO: "Nothing in the wallet to start from",
   WALLET_TOO_POOR: "Not enough ADA in the wallet",
-  WITNESS_NOT_A_SIGNER: "Signed by a key the transaction does not need",
+  ACCOUNT_NOT_FOUND: "No such treasury",
+  TRANSACTION_NOT_FOUND: "No such transaction",
+  WITNESS_NOT_A_SIGNER: "Your key is not needed here",
+  ALREADY_SIGNED: "Already signed",
+  INVALID_WITNESS: "That signature does not fit",
   TRANSACTION_CLOSED: "This transaction is closed",
+  // The chain, as the API reports it (backend/src/chain/errors.ts).
+  CHAIN_NOT_CONFIGURED: "Not connected to Cardano",
+  CHAIN_UNAVAILABLE: "Cardano is not answering",
+  INSUFFICIENT_FUNDS: "Not enough funds",
+  INSUFFICIENT_COLLATERAL: "No collateral",
+  OUTPUT_BELOW_MIN_COIN: "An output is below the minimum ADA",
+  SCRIPT_FAILED: "The contract refused it",
+  UTXO_NOT_FOUND: "An input is gone",
+  TX_TOO_LARGE: "Transaction too large",
+  MISSING_SIGNATURES: "Signatures still missing",
+  NOT_YET_VALID: "Not valid yet",
+  TX_EXPIRED: "The transaction expired",
+  TX_REJECTED: "The network refused it",
+  INVALID_TRANSACTION: "The transaction could not be built",
 };
 
 /**
@@ -60,25 +81,15 @@ const API_TITLE: Record<string, string> = {
  * next. Any other code shows the API's own sentence.
  */
 const API_SENTENCE: Record<string, string> = {
+  // Raised by organization and invitation routes too, so it names no feature.
   NOT_AN_ADMIN:
     "This is for the organization's admins. Ask one of them to do it, or to make you an admin.",
-  NO_SIGNERS: "Choose at least one signer: a treasury with nobody to approve could never spend.",
-  NO_CARDANO_SIGNER:
-    "Choose at least one signer on a Cardano wallet: they sign the transaction body, so a person sees the whole transaction before it leaves.",
-  CREATOR_NOT_A_SIGNER:
-    "You sign the creation, so your own Cardano key has to be one of the signers. Keep yourself in the set, and connect the Cardano wallet you signed in with.",
-  THRESHOLD_OUT_OF_RANGE:
-    "The number of signatures must be at least 1 and at most the number of signers.",
-  DUPLICATE_SIGNER_KEY:
-    "Two of the chosen signers sign with the same key. Keep one of them: a key counts once.",
-  NO_SEED_UTXO:
-    "Your wallet has no UTxO the treasury can be built from. Send a few ADA to it from another wallet, or to itself, and try again.",
-  WALLET_TOO_POOR:
-    "Your wallet cannot cover the creation: the fee, the ADA that stays with the settings NFT, the refundable stake deposit, and collateral on top. Add ADA, ideally as more than one UTxO, and try again.",
   WITNESS_NOT_A_SIGNER:
     "The wallet that signed is not one this transaction needs. Switch to the account whose key is in the signer list, then sign again.",
   TRANSACTION_CLOSED:
-    "This transaction is no longer waiting for signatures: it was submitted, failed or expired. Reload to see where it stands.",
+    "This transaction no longer takes signatures: it was submitted, replaced by a newer creation, or it failed. The page now shows where it stands.",
+  CHAIN_NOT_CONFIGURED:
+    "This Khoom server is not connected to the Cardano network, so it cannot read balances or build transactions. Nothing was changed. Whoever runs the server has to give it a chain provider.",
 };
 
 /** A wallet refusing, missing or sitting on the wrong network is its own kind of failure. */

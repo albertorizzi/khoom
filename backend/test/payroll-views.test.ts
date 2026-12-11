@@ -151,7 +151,7 @@ describe("editing a salary", SLOW, () => {
     expect((await patch(s, s.ids.Ann!, { payoutAddress: wallet("ee") })).statusCode).toBe(400);
     expect(
       (await patch(s, s.ids.Ann!, { salary: { unit: "lovelace", quantity: "0" } })).json(),
-    ).toMatchObject({ code: "INVALID_SALARY" });
+    ).toMatchObject({ code: "SALARY_ZERO" });
     const [alice] = (
       (
         await send(s.app, "GET", `/api/organizations/${s.org.id}/members`, s.cookie)
@@ -159,7 +159,7 @@ describe("editing a salary", SLOW, () => {
     ).filter((m) => m.displayName === "Alice");
     expect(
       (await patch(s, alice!.id, { salary: { unit: "lovelace", quantity: "1" } })).json(),
-    ).toMatchObject({ code: "NOT_AN_EMPLOYEE" });
+    ).toMatchObject({ code: "SALARY_NOT_EMPLOYEE" });
   });
 
   it("refuses non-admins", async () => {

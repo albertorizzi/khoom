@@ -366,7 +366,7 @@ worth showing there and stay out of it.
 | `PAYROLL_OUT_OF_SYNC` | The live UTxO moved in a way the backend could not record (§6.5); claims stop until resolved |
 | `RECLAIM_NEEDS_TREASURY_UTXO` | Deposit any amount to the treasury first |
 | `WALLET_TOO_POOR` | Not enough ADA for fee, collateral and (token) payout min-ADA; says how much |
-| `MEMBER_NOT_FOUND`, `NOT_AN_EMPLOYEE`, `INVALID_SALARY` | Salary edit: no such member here, a salary for a non-employee, a salary of zero |
+| `MEMBER_NOT_FOUND`, `SALARY_NOT_EMPLOYEE`, `SALARY_ZERO` | Salary edit: no such member here, a salary for a non-employee, a salary of zero (the last two as for invitations) |
 
 ### 6.2 Files
 
@@ -510,7 +510,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | **Done**, §8.0.5 |
 | P6 | Follower | P4 | BE | PRD §10.1 rule 2 | **Done**, §8.0.6 |
 | P7 | API devnet walk-through, then preprod; the 12 × 20 measurement in ADA and in the test token | P4, P5 | BE/OPS/ON | M5.10 | Devnet **done**, §8.0.7; preprod runs and links left |
-| P8 | Payroll page: employees, salary edit, new run, periods, reclaim | P3 (P5 for reclaim) | FE | M5.1, M5.7 | Run proposed and co-signed from two browsers |
+| P8 | Payroll page: employees, salary edit, new run, periods, reclaim | P3 (P5 for reclaim) | FE | M5.1, M5.7 | **Built**, §8.0.9; the two-browser walk-through is left |
 | P9 | My salary, dashboard claims, onboarding note | P4 | FE | M5.8, M5.9 | **Built**, §8.0.8; the wallet walk-through in a browser is left |
 
 P2 can start beside P1; the frontend can start from the model after P1. Keep PRs small:
@@ -688,6 +688,24 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
   `hooks/api/use-claims-api.ts`), apart from P8's admin pages. `ApiRequestError` carries
   `retryAfter`. Pure logic in `lib/claims.ts` with tests.
 - Not yet walked in a browser with a wallet against preprod.
+
+### 8.0.9 P8 notes
+
+- Backend: `GET /api/organizations/:id/payrolls` and `GET /api/payrolls/:payrollId`
+  (`backend/src/payroll/views.ts`): counts and totals from the leaves and removed leaves, the
+  funding proposal by transaction hash, a pending reclaim by `intent.request.payrollId`. Admins
+  and signers only; another organization's payroll answers 404. `PATCH
+  /api/organizations/:id/members/:memberId` sets or clears a salary with the invitations'
+  checks (`SALARY_NOT_EMPLOYEE`, `SALARY_ZERO`); a payout address in the body is a 400. Tests:
+  `backend/test/payroll-views.test.ts`.
+- Frontend: `/o/<id>/payroll` (periods, "Funding pending", employees with "Edit salary"),
+  `/o/<id>/payroll/<payrollId>` (leaves, "Take back unclaimed"), `/o/<id>/payroll/new` (run,
+  then review from `PayrollFundingSummary`) and `/o/<id>/payroll/<payrollId>/reclaim`, all on
+  `useProposalFlow` like payments. The proposal page renders both summaries. Pure logic in
+  `frontend/lib/payroll.ts` with tests.
+- Known gaps: "Funding pending" polls each treasury's pending list (a field on the payrolls list
+  would be cheaper); the reclaim review cannot foresee `RECLAIM_NEEDS_TREASURY_UTXO`; paydays are
+  UTC dates. Not yet walked in two browsers against preprod.
 
 ### 8.1 Verification that matters
 

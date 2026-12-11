@@ -25,7 +25,7 @@
 | M2 | Organizations, members, invitations (R2) | M1 | `[~]` API and dApp in; three-person run-through left
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
 | M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
-| M5 | Payroll (R6) | M4 | `[~]` backend of runs, claims, reclaims and the chain follower in (P1–P6), devnet walk-through and measurement (P7), My salary page (P9); payroll admin page (P8), reclaim on devnet and preprod runs left |
+| M5 | Payroll (R6) | M4 | `[~]` backend of runs, claims, reclaims and the chain follower in (P1–P6), devnet walk-through and measurement (P7), My salary page (P9), payroll admin page (P8); browser walk-throughs, reclaim on devnet and preprod runs left |
 | M6 | Rewards and vesting (R7) | M5 | `[ ]` |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[~]` shared staging up on Coolify, spend rules registered on preprod |
 | M8 | DeFi swap (R8) | M4 | `[ ]` |
@@ -196,7 +196,7 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 | M5.5 | BE | Reclaim unclaimed salaries as an M4 intent (`reclaim`) | M5.3 | `[x]` treasury UTxO + payroll UTxO back to the treasury; `backend/test/payroll-reclaim.test.ts` |
 | M5.6 | BE | One claim in flight per payroll UTxO: queue / retry answer | M5.4 | `[x]` the claim reserves the payroll UTxO for its 10-minute window; others get `CLAIM_IN_FLIGHT` with `retryAfter` |
 | M5.6b | BE | Follow payroll UTxOs on chain: record claims and reclaims made with other tools, or mark the payroll out of sync | M5.4 | `[x]` `followPayrolls` in the reconciler pass; `backend/test/payroll-follower.test.ts` |
-| M5.7 | FE | Payroll page: employee table, months to fund, totals and fee preview, propose the run | M5.3 | `[ ]` |
+| M5.7 | FE | Payroll page: employee table, months to fund, totals and fee preview, propose the run | M5.3 | `[~]` `/o/<id>/payroll`, new run, period detail and reclaim; not yet walked in two browsers on preprod |
 | M5.8 | FE | Employee page: claimable salaries, claim button, history of claims | M5.4 | `[~]` `/o/<id>/salary`, dashboard claims, claim dialog; not yet walked with a wallet on preprod |
 | M5.9 | FE | Onboarding note: beneficiaries need ADA for fees, collateral and min-ADA | M5.8 | `[x]` `ClaimOnboardingNote`, invitation text |
 | M5.10 | ON/OFF | e2e: fund 12 months for 20 employees in one transaction, in ADA and in a stablecoin test token; measure the cost | M5.3 | `[~]` devnet: walk-through in `just test`, 12 × 20 measured (funding 9.1 kB / 0.62 ADA, claim 6.5 kB / 0.48 ADA; PAYROLL-PLAN §8.0.7); preprod left |

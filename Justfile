@@ -97,6 +97,14 @@ _env:
 smoke-preprod arg="": _install build-on-chain build-off-chain
     @npm run --silent smoke:preprod -w backend -- {{arg}}
 
+# Says whether the stake credentials of the spend rules (unlock_after, spend_limit) are registered
+# on preprod: every spend from a treasury with a rule withdraws zero from them, so each one is
+# registered once per network. `submit` registers the missing ones with the test wallet of
+# off-chain/.env.local (fee + 2 test ADA deposit each, locked for good). Needs a Demeter key.
+# Not part of `just test`.
+register-rules-preprod arg="": _install build-on-chain build-off-chain
+    @npm run --silent register-rules:preprod -w backend -- {{arg}}
+
 # Hashes and addresses (blueprint/addresses.json), after a build.
 addresses: build-on-chain
     @just -f off-chain/Justfile addresses

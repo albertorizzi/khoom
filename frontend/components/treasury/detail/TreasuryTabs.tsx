@@ -19,6 +19,7 @@ import { parseTreasuryTab, type TreasuryTab } from "@/lib/treasury";
 import { AssetsSection } from "./AssetsSection";
 import { RenameTreasury } from "./RenameTreasury";
 import { SignersSection } from "./SignersSection";
+import { SpendRulesSection } from "./SpendRulesSection";
 import { TransactionsSection } from "./TransactionsSection";
 import { UtxosSection } from "./UtxosSection";
 
@@ -69,6 +70,7 @@ export function TreasuryTabs({ account }: { account: TreasuryAccount }) {
       <TabsContent value="settings" className="flex flex-col gap-4">
         <NameSection account={account} />
         <SignersSection account={account} pendingChange={pendingChange} />
+        <SpendRulesSection account={account} pendingChange={pendingChange} />
       </TabsContent>
     </Tabs>
   );

@@ -58,7 +58,8 @@ const ENDED: Record<string, string> = {
     "It was withdrawn. Khoom will not use its approvals, and the funds it reserved are available again.",
   TRANSACTION_EXPIRED: "It expired before it was sent. The funds it reserved are available again.",
   INPUTS_SPENT: "The funds it was going to use were spent by another transaction.",
-  SETTINGS_CHANGED: "The treasury's signers or threshold changed after it was proposed.",
+  SETTINGS_CHANGED:
+    "The treasury's signers, threshold or spend rules changed after it was proposed.",
 };
 
 export function ProposalAction({

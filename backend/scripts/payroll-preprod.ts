@@ -1,10 +1,11 @@
-// A payroll on preprod through the API (PAYROLL-PLAN P7, PROGRESS M5.10 and M7.6): the
-// treasury funds a run, an employee claims, the company takes back what is left, and the
-// treasury pays its funds back to the test wallet. Every transaction gets a Cardanoscan link and
+// A payroll and a reward drop on preprod through the API (PAYROLL-PLAN P7, REWARDS-PLAN R7,
+// PROGRESS M5.10 and M7.6): the treasury funds a run, an employee claims, the company takes back
+// what is left; then a drop of two monthly unlocks, a recipient claims the first from their
+// wallet, the company takes both back; and the treasury pays its funds back to the test wallet. Every transaction gets a Cardanoscan link and
 // its size and fee, for PROGRESS. Not part of `just test`, never run by CI.
 //
 //   just payroll-preprod           # reads the wallets and balances; sends nothing
-//   just payroll-preprod submit    # the whole walk-through, about 10 transactions
+//   just payroll-preprod submit    # the whole walk-through, about 14 transactions
 //
 // Wallets: all derived from MNEMONIC in off-chain/.env.local (preprod test ADA only). Account 0
 // is Alice, who signs in, creates the organization and the treasury, and pays every fee; accounts
@@ -24,6 +25,7 @@ import type {
   OrganizationSummary,
   PayrollFundingSummary,
   ReclaimSummary,
+  RewardFundingSummary,
   TransactionDetail,
   TransactionPreview,
   UnsignedTransaction,
@@ -42,12 +44,16 @@ const ADA = 1_000_000n;
 /** Each employee's salary, per month. */
 const SALARY = 5n * ADA;
 const MONTHS = 2;
-/** What Alice puts in the treasury: two months of two salaries, the deposits and the fee. */
-const DEPOSIT = 45n * ADA;
+/** What Alice puts in the treasury: the run (two months of two salaries, the deposits, the fee)
+ * and the drop (two unlocks of 10 ADA, the deposits, the flat USD 20 fee: 44.5 ADA at 0.45). */
+const DEPOSIT = 110n * ADA;
+/** The drop: Ben 6 ADA and Alice 4 ADA, over two monthly unlocks from today. */
+const DROP_BEN = 6n * ADA;
+const DROP_ALICE = 4n * ADA;
 /** What each employee's wallet keeps for a claim: the fee and a 5 ADA collateral. */
 const EMPLOYEE_FLOAT = 10n * ADA;
 /** Alice's balance needed for a whole run, before the treasury pays most of it back. */
-const NEEDED = 85n * ADA;
+const NEEDED = 150n * ADA;
 const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
 const scan = (txHash: string) => `https://preprod.cardanoscan.io/transaction/${txHash}`;
 
@@ -128,9 +134,10 @@ async function plan() {
   }
   const alice = total(await chain.utxosAt(people[0]!.address));
   console.log(
-    `\n\`submit\` sends about 10 transactions: treasury creation, a deposit of ${ada(DEPOSIT)}, ` +
+    `\n\`submit\` sends about 14 transactions: treasury creation, a deposit of ${ada(DEPOSIT)}, ` +
       `${MONTHS} months for Ann and Ben at ${ada(SALARY)}, Ann's claim of month 1, two reclaims, ` +
-      "and the treasury's funds back to Alice. Ann and Ben are topped up to " +
+      "a reward drop to Ben and Alice in two monthly unlocks, Ben's claim of the first, two " +
+      "reclaims, and the treasury's funds back to Alice. Ann and Ben are topped up to " +
       `${ada(EMPLOYEE_FLOAT)} each.`,
   );
   console.log(
@@ -353,7 +360,7 @@ async function submit() {
     await link(eve.id, ETH_SIGNER);
     const annCookie = await signIn(ann);
     await link(annMember.id, ann.keyHash);
-    await signIn(ben);
+    const benCookie = await signIn(ben);
     await link(benMember.id, ben.keyHash);
 
     // 4. The 2-of-2 treasury (Alice on Cardano, Eve on Ethereum), created and confirmed.
@@ -407,7 +414,7 @@ async function submit() {
      * asked again.
      */
     async function proposal(
-      kind: "payroll_funding" | "reclaim" | "spend",
+      kind: "payroll_funding" | "reward_funding" | "reclaim" | "spend",
       request: object,
       step: string,
     ) {
@@ -514,7 +521,60 @@ async function submit() {
     );
     await proposal("reclaim", { payrollId: month2 }, "Reclaim of month 2 (untouched)");
 
-    // 9. The treasury pays what it can spend back to Alice.
+    // 9. A reward drop: Ben and Alice by address, two monthly unlocks from today. Ben claims the
+    //    first from his wallet as a recipient (the drop's leaf has no member); the company takes
+    //    back the rest of both unlocks.
+    const drop = await proposal(
+      "reward_funding",
+      {
+        unit: "lovelace",
+        csv: `address,amount\n${ben.address},${Number(DROP_BEN) / 1e6}\n${alice.address},${Number(DROP_ALICE) / 1e6}\n`,
+        schedule: {
+          firstUnlock: new Date().toISOString().slice(0, 10),
+          unlocks: 2,
+          everyMonths: 1,
+        },
+        label: "Preprod drop",
+      },
+      "Reward drop: 2 recipients × 2 monthly unlocks, with the Khoom fee",
+    );
+    const dropSummary = drop.reviewed.summary as RewardFundingSummary;
+    console.log(
+      `  unlocks ${dropSummary.unlocks.map((u) => u.date).join(", ")}; fee ${JSON.stringify(dropSummary.fee)}`,
+    );
+    const unlock1 = `${drop.txHash}#0`;
+    const unlock2 = `${drop.txHash}#1`;
+    const { json: reward } = await send<TransactionDetail>(
+      "POST",
+      `/api/payrolls/${encodeURIComponent(unlock1)}/claims`,
+      { wallet: walletContext(ben.address, await chain.utxosAt(ben.address)) },
+      benCookie,
+    );
+    if (!reward.built) throw new Error("the reward claim was not built");
+    await send<TransactionDetail>(
+      "POST",
+      `/api/transactions/${reward.id}/witnesses`,
+      { witness: await ben.mesh.signTx(reward.built.cbor, true) },
+      benCookie,
+    );
+    const rewarded = await landed(reward.id, benCookie);
+    note({
+      step: "Ben claims the drop's first unlock from his wallet",
+      txHash: rewarded.txHash as string,
+      ...(await measure(reward.id)),
+    });
+    await proposal(
+      "reclaim",
+      { payrollId: unlock1 },
+      "Reclaim of the drop's first unlock (Alice's, unclaimed)",
+    );
+    await proposal(
+      "reclaim",
+      { payrollId: unlock2 },
+      "Reclaim of the drop's second unlock (locked)",
+    );
+
+    // 10. The treasury pays what it can spend back to Alice.
     const balance = await until(
       "the treasury's balance with nothing reserved",
       async () => (await send<AccountBalance>("GET", `/api/accounts/${account.id}/balance`)).json,
@@ -529,9 +589,9 @@ async function submit() {
       `The treasury pays ${ada(spendable)} back to Alice`,
     );
 
-    // 10. The report, for PROGRESS.
+    // 11. The report, for PROGRESS.
     const lines = [
-      `Payroll on preprod through the API, ${new Date().toISOString().slice(0, 10)}`,
+      `Payroll and reward drop on preprod through the API, ${new Date().toISOString().slice(0, 10)}`,
       "",
       "| Step | Size | Fee | Transaction |",
       "|---|---:|---:|---|",

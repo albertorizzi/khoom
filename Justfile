@@ -97,8 +97,9 @@ _env:
 smoke-preprod arg="": _install build-on-chain build-off-chain
     @npm run --silent smoke:preprod -w backend -- {{arg}}
 
-# A payroll on preprod through the API with the test wallet: run, claim, reclaims, funds back.
-# No argument: read the wallets and balances only. `submit`: send it all (about 10 transactions).
+# A payroll and a reward drop on preprod through the API with the test wallet: run, claim,
+# reclaims, a drop and its claim, funds back. No argument: read the wallets and balances only.
+# `submit`: send it all (about 14 transactions).
 payroll-preprod arg="": _install build-on-chain build-off-chain
     @npm run --silent payroll:preprod -w backend -- {{arg}}
 

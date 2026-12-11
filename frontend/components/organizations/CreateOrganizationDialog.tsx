@@ -5,7 +5,8 @@
 // The treasury follows once the team has accepted its invitations (PRD R3).
 //
 // The organization itself is off-chain: a row whose creator becomes its first admin (R2).
-// The creator can also sign with a wallet already verified at sign-in.
+// The creator is an admin, and an admin is always a signer: the signing wallet, one already
+// verified at sign-in, is required.
 
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
@@ -62,7 +63,6 @@ export function CreateOrganizationDialog({
   const walletId = useId();
   const { data: session } = useSession();
   const connected = useConnectedWallet();
-  const [isSigner, setIsSigner] = useState(true);
   const [selectedWalletKey, setSelectedWalletKey] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -84,15 +84,13 @@ export function CreateOrganizationDialog({
     if (!next) {
       setName("");
       setDisplayName("");
-      setIsSigner(true);
       setSelectedWalletKey(null);
       reset();
     }
     onOpenChange(next);
   }
 
-  const ready =
-    name.trim().length > 0 && displayName.trim().length > 0 && (!isSigner || !!signerWallet);
+  const ready = name.trim().length > 0 && displayName.trim().length > 0 && !!signerWallet;
 
   return (
     <Dialog open={open} onOpenChange={change}>
@@ -100,14 +98,12 @@ export function CreateOrganizationDialog({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!ready || create.isPending) return;
+            if (!ready || !signerWallet || create.isPending) return;
             create.mutate(
               {
                 name: name.trim(),
                 displayName: displayName.trim(),
-                ...(isSigner && signerWallet
-                  ? { signerWallet: { chain: signerWallet.chain, key: signerWallet.key } }
-                  : {}),
+                signerWallet: { chain: signerWallet.chain, key: signerWallet.key },
               },
               {
                 onSuccess: (organization) => {
@@ -164,44 +160,42 @@ export function CreateOrganizationDialog({
                 </FieldContent>
                 <Switch id={adminId} checked disabled />
               </Field>
-              <Field orientation="horizontal" className="py-3">
+              <Field orientation="horizontal" className="py-3" data-disabled>
                 <FieldContent>
                   <FieldLabel htmlFor={signerId}>Signer</FieldLabel>
                   <FieldDescription>
-                    Approves treasury operations with your wallet.
+                    Admins always sign: every admin holds a key in the treasury's M-of-N.
                   </FieldDescription>
                 </FieldContent>
-                <Switch id={signerId} checked={isSigner} onCheckedChange={setIsSigner} />
+                <Switch id={signerId} checked disabled />
               </Field>
             </FieldGroup>
-            {isSigner ? (
-              <div className="flex min-w-0 flex-col gap-2">
-                <Label htmlFor={walletId}>Signing wallet</Label>
-                <Select
-                  value={signerWallet ? `${signerWallet.chain}:${signerWallet.key}` : ""}
-                  onValueChange={setSelectedWalletKey}
-                >
-                  <SelectTrigger id={walletId} className="w-full min-w-0">
-                    <SelectValue placeholder="Choose a verified wallet" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {wallets.map((wallet) => (
-                        <SelectItem
-                          key={`${wallet.chain}:${wallet.key}`}
-                          value={`${wallet.chain}:${wallet.key}`}
-                        >
-                          {CHAIN_NAME[wallet.chain]} · {shortAddress(wallet.address, 8, 5)}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  A verified wallet. No transaction or fee.
-                </p>
-              </div>
-            ) : null}
+            <div className="flex min-w-0 flex-col gap-2">
+              <Label htmlFor={walletId}>Signing wallet</Label>
+              <Select
+                value={signerWallet ? `${signerWallet.chain}:${signerWallet.key}` : ""}
+                onValueChange={setSelectedWalletKey}
+              >
+                <SelectTrigger id={walletId} className="w-full min-w-0">
+                  <SelectValue placeholder="Choose a verified wallet" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {wallets.map((wallet) => (
+                      <SelectItem
+                        key={`${wallet.chain}:${wallet.key}`}
+                        value={`${wallet.chain}:${wallet.key}`}
+                      >
+                        {CHAIN_NAME[wallet.chain]} · {shortAddress(wallet.address, 8, 5)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                A verified wallet. No transaction or fee.
+              </p>
+            </div>
           </FieldSet>
 
           {create.isError ? (

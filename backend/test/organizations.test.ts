@@ -7,9 +7,10 @@ import {
   ethereumWalletSign,
   publicKeyFor,
 } from "@khoom/off-chain";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
-import { accounts, transactions } from "../src/db/schema.ts";
+import { accounts, invitations, transactions } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
 import {
   BTC_ADDRESS,
@@ -50,6 +51,7 @@ async function createOrganization(app: FastifyInstance, cookie: string, name = "
   const res = await send(app, "POST", "/api/organizations", cookie, {
     name,
     displayName: "Ada",
+    signerWallet: { chain: "ethereum", key: ethPublicKeyOf(ADMIN) },
   });
   expect(res.statusCode).toBe(200);
   return res.json() as OrganizationSummary;
@@ -111,6 +113,19 @@ describe("organizations", () => {
     },
   );
 
+  it("refuses to create an organization without a signing wallet", async () => {
+    await using harness = await testApp();
+    const { app } = harness;
+    const admin = await signInEthereum(app, ADMIN);
+    const res = await send(app, "POST", "/api/organizations", admin, {
+      name: "Acme",
+      displayName: "Ada",
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toContain("signerWallet");
+    expect((await send(app, "GET", "/api/organizations", admin)).json()).toEqual([]);
+  });
+
   it("refuses another user's signing wallet before creating the organization", async () => {
     await using harness = await testApp();
     const { app } = harness;
@@ -162,7 +177,7 @@ describe("organizations", () => {
   it("makes their creator an admin, and lists them for their members only", async () => {
     const { harness, app, admin, org } = await withOrganization();
     await using _ = harness;
-    expect(org.roles).toEqual({ isAdmin: true, isSigner: false, isEmployee: false });
+    expect(org.roles).toEqual({ isAdmin: true, isSigner: true, isEmployee: false });
 
     const mine = await send(app, "GET", "/api/organizations", admin);
     expect((mine.json() as OrganizationSummary[]).map((o) => o.id)).toEqual([org.id]);
@@ -190,6 +205,7 @@ describe("organizations", () => {
     const res = await send(harness.app, "POST", "/api/organizations", undefined, {
       name: "Acme",
       displayName: "Ada",
+      signerWallet: { chain: "ethereum", key: ethPublicKeyOf(ADMIN) },
     });
     expect(res.statusCode).toBe(401);
   });
@@ -313,31 +329,45 @@ describe("inviting", () => {
 });
 
 describe("accepting", () => {
-  it("gives an invited admin management access without making them a signer", async () => {
+  it("refuses an admin invitation that is not also a signer invitation", async () => {
     const { harness, app, admin, org } = await withOrganization();
     await using _ = harness;
-    const inv = await invited(app, admin, org.id, {
+    const res = await invite(app, admin, org.id, {
       chain: "bitcoin",
       address: BTC_ADDRESS,
       roles: { isAdmin: true, isSigner: false, isEmployee: false },
     });
-    const preview = await send(app, "GET", `/api/invitations/${inv.id}`);
-    expect(preview.json().roles.isAdmin).toBe(true);
-    expect(inv.acceptMessage).toContain("an admin");
-    const cookie = await signInBitcoin(app);
-    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {});
-    expect(res.statusCode).toBe(200);
-    expect(res.json().roles).toEqual({ isAdmin: true, isSigner: false, isEmployee: false });
-    expect(res.json().signer).toBeNull();
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe("ADMIN_MUST_SIGN");
     expect(
-      (
-        await invite(app, cookie, org.id, {
-          chain: "ethereum",
-          address: ethAddressOf(SIGNER),
-          roles: signerOnly,
-        })
-      ).statusCode,
-    ).toBe(200);
+      (await send(app, "GET", `/api/organizations/${org.id}/invitations`, admin)).json(),
+    ).toEqual([]);
+  });
+
+  it("asks a stored admin-only invitation for the signature too", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const inv = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: { isAdmin: true, isSigner: true, isEmployee: false },
+    });
+    // An invitation made before the rule: admin without the signer flag.
+    await harness.db.update(invitations).set({ isSigner: false }).where(eq(invitations.id, inv.id));
+    const cookie = await signInEthereum(app, SIGNER);
+    const accept = (payload: object) =>
+      send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, payload);
+    expect((await accept({})).json().code).toBe("PROOF_REQUIRED");
+    // The text to sign follows the stored roles, so read it again.
+    const listed = (
+      await send(app, "GET", `/api/organizations/${org.id}/invitations`, admin)
+    ).json();
+    const { acceptMessage } = listed.find((i: Invitation) => i.id === inv.id);
+    const res = await accept({
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, acceptMessage) },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles).toEqual({ isAdmin: true, isSigner: true, isEmployee: false });
   });
 
   it("requires a valid signature for an Admin and Signer invitation", async () => {
@@ -363,7 +393,7 @@ describe("accepting", () => {
     ).toBe(200);
   });
 
-  it("adds Admin to an existing signer without losing their signing key", async () => {
+  it("makes an existing signer an admin, with the same signing key", async () => {
     const { harness, app, admin, org } = await withOrganization();
     await using _ = harness;
     const cookie = await signInEthereum(app, SIGNER);
@@ -378,9 +408,11 @@ describe("accepting", () => {
     const inv = await invited(app, admin, org.id, {
       chain: "ethereum",
       address: ethAddressOf(SIGNER),
-      roles: { isAdmin: true, isSigner: false, isEmployee: false },
+      roles: { isAdmin: true, isSigner: true, isEmployee: false },
     });
-    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {});
+    const res = await send(app, "POST", `/api/invitations/${inv.id}/accept`, cookie, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, inv.acceptMessage) },
+    });
     expect(res.statusCode).toBe(200);
     expect(res.json().roles).toEqual({ isAdmin: true, isSigner: true, isEmployee: false });
     expect(res.json().signer).toEqual({ chain: "ethereum", key: ethPublicKeyOf(SIGNER) });

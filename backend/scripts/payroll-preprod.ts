@@ -180,7 +180,12 @@ async function submit() {
       () => chain.confirm(built.txHash, alice.address),
       (y) => y,
     );
-    note({ step, txHash: built.txHash, bytes: built.tx.length / 2 });
+    note({
+      step,
+      txHash: built.txHash,
+      bytes: built.tx.length / 2,
+      fee: deserializeTx(built.tx).toCore().body.fee,
+    });
     return built.txHash;
   }
 

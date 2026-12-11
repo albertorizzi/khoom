@@ -16,6 +16,7 @@
 
 import { Building2, Coins, Inbox, Plus } from "lucide-react";
 import { motion } from "motion/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SessionGate } from "@/components/auth/SessionGate";
@@ -23,6 +24,8 @@ import { PageHero } from "@/components/headers/PageHero";
 import { InvitationCard } from "@/components/invitations/InvitationCard";
 import { CreateOrganizationDialog } from "@/components/organizations/CreateOrganizationDialog";
 import { RoleChips } from "@/components/organizations/RoleChips";
+import { ClaimDialog, useClaimDialog } from "@/components/salary/ClaimDialog";
+import { ClaimRow } from "@/components/salary/ClaimRow";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -33,9 +36,13 @@ import {
 } from "@/components/ui/empty";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useMyClaims } from "@/hooks/api/use-claims-api";
 import { useMyInvitations } from "@/hooks/api/use-invitations-api";
 import { useOrganizations } from "@/hooks/api/use-organizations-api";
+import { useClock } from "@/hooks/use-clock";
 import { rememberOrganization } from "@/lib/active-org";
+import { groupClaims, paydayText } from "@/lib/claims";
+import { errorMessage } from "@/lib/errors";
 
 export default function DashboardPage() {
   // The guard is here and not in the layout: see `app/(private)/(shell)/layout.tsx`.
@@ -158,21 +165,73 @@ function Personal() {
           </SectionPanel>
         </Section>
 
-        <Section>
-          <SectionHeader
-            icon={Coins}
-            title="Your claims"
-            description="Salaries and reward drops you can claim, each from your own wallet: nobody else has to act, and nobody can claim for you."
-          />
-          <SectionPanel divided={false}>
-            <p className="px-3.5 py-6 text-center text-sm text-muted-foreground">
-              Nothing to claim yet. Payroll and rewards are next.
-            </p>
-          </SectionPanel>
-        </Section>
+        <YourClaims />
       </motion.div>
 
       <CreateOrganizationDialog open={creating} onOpenChange={setCreating} />
     </div>
+  );
+}
+
+/**
+ * What the user can claim now, in every organization, each from their own wallet. The full
+ * history of one organization is on its "My salary" page; here only what waits for them, and
+ * the next payday when nothing does.
+ */
+function YourClaims() {
+  const { data: claims, isPending, isError, error } = useMyClaims();
+  const groups = groupClaims(claims ?? []);
+  const dialog = useClaimDialog(claims);
+  const now = useClock(true, 60_000);
+  const next = groups.upcoming[0];
+
+  return (
+    <Section>
+      <SectionHeader
+        icon={Coins}
+        title="Your claims"
+        count={groups.claimable.length > 0 ? `${groups.claimable.length}` : undefined}
+        description="Salaries you can claim, each from your own wallet: nobody else has to act, and nobody can claim for you."
+      />
+      <SectionPanel divided={groups.claimable.length > 0}>
+        {isPending ? (
+          <div className="space-y-3 p-4">
+            <Skeleton className="h-8 w-full" />
+          </div>
+        ) : isError ? (
+          <p role="alert" className="px-3.5 py-6 text-center text-sm text-pretty text-destructive">
+            {errorMessage(error)}
+          </p>
+        ) : groups.claimable.length > 0 ? (
+          groups.claimable.map((claim) => (
+            <ClaimRow
+              key={claim.payrollId}
+              claim={claim}
+              now={now}
+              showOrganization
+              onClaim={dialog.start}
+            />
+          ))
+        ) : (
+          <p className="px-3.5 py-6 text-center text-sm text-pretty text-muted-foreground">
+            Nothing to claim right now.
+            {next ? (
+              <>
+                {" "}
+                Your next payday is {paydayText(next.payday)} at{" "}
+                <Link
+                  href={`/o/${next.organization.id}/salary`}
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
+                  {next.organization.name}
+                </Link>
+                .
+              </>
+            ) : null}
+          </p>
+        )}
+      </SectionPanel>
+      <ClaimDialog claim={dialog.claim} open={dialog.open} onOpenChange={dialog.onOpenChange} />
+    </Section>
   );
 }

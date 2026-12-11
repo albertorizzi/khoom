@@ -100,8 +100,10 @@ export function InvitationCard({
           <li className="flex gap-2">
             <Wallet aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
             <span className="text-pretty">
-              {ROLE_MEANING.employee} Keep a little ADA in this wallet to claim: about 0.3–0.5 ADA
-              in fees and about 5 ADA as collateral, even when your salary is a stablecoin.
+              {ROLE_MEANING.employee} Claiming takes a little ADA in the wallet you claim from:
+              about 0.5 ADA in fees and about 5 ADA as collateral (held, not spent), plus about
+              1.2–1.4 ADA that travels with a salary paid in a token. The salary always goes to this
+              address, whatever wallet pays.
             </span>
           </li>
         ) : null}

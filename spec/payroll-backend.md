@@ -75,16 +75,29 @@ the same database transaction that records it, and rebuild with
 
 ### Create
 
-1. Payouts from the payroll system → `validatePayouts`, `buildTrie`,
-   `rootOf`. For a year: `monthlySchedule`. For large periods:
-   `shard(payouts, n)`.
-2. Lock `total(payouts) + deposit` (min-ADA of one UTxO, about 2 ADA):
-   `payrollCreate`, plus `treasurySpend` or `smartAccountExecute` when the
-   treasury funds it. Members sign. Submit.
-3. When the transaction is on chain, check the created UTxO: address =
-   `payrollAddress(hash, creatorStake)`, inline datum =
-   `payrollDatum(root, terms)`, value = the expected total. Then
-   `store.append({ kind: "created", payrollId: "<txHash>#<index>", … })`.
+Khoom funds payrolls in **runs**: one `payroll_funding` proposal of a
+treasury, the same flow as a payment (proposal, approvals, final build by
+the proposer, Cardano witnesses). One run pays one asset for 1 to 12 months.
+
+1. The admin picks the asset, the first payday, the months and the
+   employees. The backend snapshots each employee's payout address and
+   monthly salary (`members`) into the intent; a later salary change never
+   touches a funded month.
+2. `preparePayrollFunding` (off-chain) builds the approved outputs, in this
+   order: one payroll output per month at
+   `payrollAddress(payrollHash, Script(treasuryHash))`, inline datum
+   `payrollDatum(root, { asset, claimAfter: payday 00:00 UTC, owner: treasury })`,
+   value = the month's payouts + the deposit (its min-ADA); then the Khoom
+   fee output (backend `payroll/fee.ts`, absent when no fee address is
+   configured); then the treasury's change. The digest covers all of them.
+3. The final transaction is `smartAccountExecute` over those outputs; the
+   approved slice starts at output 0, so month `i` is output `i`.
+4. When the run is confirmed, in the same database transaction: for each
+   month, `store.append({ kind: "created", payrollId: "<txHash>#i", … })`
+   (it checks the root against the leaves), then the `payrolls` row (open,
+   live UTxO = its id), its `payroll_leaves` and the `created` event. Nothing
+   exists before confirmation; a failed or expired run leaves nothing. A
+   settings change of the treasury voids a run not sent yet, like a payment.
 
 ### Claim (by the beneficiary)
 

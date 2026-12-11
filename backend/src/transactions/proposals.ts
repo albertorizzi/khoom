@@ -7,6 +7,7 @@ import type {
   ApprovedOutput,
   CreateTransaction,
   Participant,
+  PayrollFundingRequest,
   PreviewTransaction,
   SettingsChangeRequest,
   SpendRequest,
@@ -24,7 +25,9 @@ import {
   loadOutputs,
   minLovelace,
   PaymentError,
+  payrollScript,
   preparePayment,
+  preparePayrollFunding,
   SETTINGS_TOKEN_NAME,
   SpendRuleConfigError,
   type SpendRuleViolation,
@@ -51,7 +54,9 @@ import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
 import { members, reservedUtxos, transactions, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
+import { type FeeConfig, payrollFee } from "../payroll/fee.ts";
 import {
+  type PayrollFundingIntent,
   type ProposalIntent,
   refKeyOf,
   type SettingsChangeIntent,
@@ -540,16 +545,209 @@ async function prepareSettingsChange(
   return { intent, digest };
 }
 
-async function prepare(db: Db, chain: Chain, ctx: ProposalContext, body: PreviewTransaction) {
+/** Today's date in UTC, `YYYY-MM-DD`. */
+const todayUtc = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
+
+/**
+ * Prepares a payroll run for review (PAYROLL-PLAN §2): one payroll output per month for the
+ * chosen employees, all paid in `unit`, then the Khoom fee, then the treasury's change. The
+ * employees' payout addresses and salaries are snapshotted into the intent.
+ */
+async function preparePayrollFundingProposal(
+  db: Db,
+  chain: Chain,
+  ctx: ProposalContext,
+  request: PayrollFundingRequest,
+  fee: FeeConfig | null,
+  approverMemberIds?: readonly string[],
+) {
+  const rules = spendRulesOf(ctx.stored, chain.networkId);
+  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  if (request.firstPayday < todayUtc()) {
+    throw apiError(400, "INVALID_PAYDAY", "The first payday must be today or later.");
+  }
+  if (new Set(request.memberIds).size !== request.memberIds.length) {
+    throw apiError(400, "INVALID_EMPLOYEES", "An employee is listed twice.");
+  }
+  const rows = await db
+    .select()
+    .from(members)
+    .where(
+      and(
+        eq(members.organizationId, ctx.account.organizationId),
+        inArray(members.id, request.memberIds),
+      ),
+    );
+  const byId = new Map(rows.map((m) => [m.id, m]));
+  const names = (ids: readonly string[]) =>
+    ids.map((id) => byId.get(id)?.displayName ?? "a former member").join(", ");
+  const missing = request.memberIds.filter((id) => !byId.get(id)?.isEmployee);
+  if (missing.length > 0) {
+    throw apiError(
+      400,
+      "INVALID_EMPLOYEES",
+      "Every member of a run must be an employee of this organization.",
+    );
+  }
+  const otherAsset = rows.filter(
+    (m) => !m.payoutAddress || m.salaryUnit !== request.unit || !m.salaryQuantity,
+  );
+  if (otherAsset.length > 0) {
+    throw apiError(
+      400,
+      "NO_EMPLOYEES",
+      `${names(otherAsset.map((m) => m.id))}: no payout address or no salary in this asset. Run them separately.`,
+    );
+  }
+  const employees = request.memberIds.map((id) => {
+    const m = byId.get(id)!;
+    return {
+      key: id,
+      payoutAddress: m.payoutAddress!,
+      amount: BigInt(m.salaryQuantity!),
+    };
+  });
+  const priced = payrollFee(fee, request.unit, request.months, employees.length);
+
+  let prepared: Awaited<ReturnType<typeof preparePayrollFunding>>;
+  try {
+    prepared = await preparePayrollFunding({
+      treasury: { hash: ctx.account.scriptHash, address: ctx.account.address },
+      payrollHash: payrollScript().hash,
+      unit: request.unit,
+      firstPayday: request.firstPayday,
+      months: request.months,
+      employees,
+      fee: priced ? { address: priced.address, amount: priced.amount } : null,
+      utxos: ctx.utxos,
+      reserved: ctx.reserved,
+      networkId: chain.networkId,
+      coinsPerUtxoSize: ctx.coinsPerUtxoSize,
+    });
+  } catch (error) {
+    if (error instanceof PaymentError && Array.isArray(error.details.memberIds)) {
+      throw apiError(400, error.code, `${error.message} (${names(error.details.memberIds)})`);
+    }
+    return mapPaymentError(error);
+  }
+  const outflow = accountOutflow(ctx.account.scriptHash, prepared.inputs, prepared.outputs);
+  const [violation] = spendRuleViolations(rules, { now: BigInt(Date.now()), outflow });
+  if (violation) throw spendRuleRefusal(violation);
+  await requireRulesRegistered(chain, rules);
+
+  const outputs = storeOutputs(prepared.outputs, chain.networkId);
+  const settingsRef = {
+    txHash: ctx.settingsUtxo.input.txHash,
+    outputIndex: ctx.settingsUtxo.input.outputIndex,
+  };
+  const inputs = prepared.inputs.map(storedInput);
+  const label = request.label?.trim() || null;
+  const monthlyTotal = employees.reduce((n, e) => n + e.amount, 0n);
+  const summary = {
+    kind: "payroll_funding" as const,
+    unit: request.unit,
+    label,
+    paydays: prepared.periods.map((p) => p.payday),
+    employees: employees.map((e) => ({
+      memberId: e.key,
+      displayName: byId.get(e.key)!.displayName,
+      address: e.payoutAddress,
+      monthly: e.amount.toString(),
+    })),
+    monthlyTotal: monthlyTotal.toString(),
+    runTotal: (monthlyTotal * BigInt(request.months)).toString(),
+    depositPerPayroll: (prepared.periods[0]?.deposit ?? 0n).toString(),
+    fee:
+      priced && prepared.fee
+        ? {
+            address: priced.address,
+            amount: priced.amount.toString(),
+            usd: priced.usd,
+            usdPerMonth: priced.usdPerMonth,
+            discount: priced.discount,
+            accompanyingLovelace: prepared.fee.accompanyingLovelace.toString(),
+          }
+        : null,
+    treasuryDebit: amountsView(prepared.debit),
+    treasuryRemainder: amountsView(prepared.remainder),
+    purpose: label,
+  };
+  const periods = prepared.periods.map((p) => ({
+    claimAfter: p.claimAfter.toString(),
+    root: p.root,
+    deposit: p.deposit.toString(),
+    payouts: p.payouts.map((x) => ({
+      memberId: x.key,
+      address: x.payoutAddress,
+      amount: x.amount.toString(),
+    })),
+  }));
+  const keys = participants.map((i) => ctx.stored.signers[i]!.key);
+  const previewHash = previewHashOf({
+    kind: "payroll_funding",
+    request: summary,
+    keys,
+    settingsRef,
+    inputs,
+    outputs,
+  });
+  const intent: PayrollFundingIntent = {
+    version: 1,
+    kind: "payroll_funding",
+    purpose: label,
+    request: {
+      unit: request.unit,
+      firstPayday: request.firstPayday,
+      months: request.months,
+      memberIds: request.memberIds,
+      label,
+    },
+    periods,
+    fee: priced
+      ? {
+          address: priced.address,
+          amount: priced.amount.toString(),
+          usd: priced.usd,
+          discount: priced.discount,
+        }
+      : null,
+    settingsRef,
+    settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
+    settingsSnapshot: ctx.stored,
+    participants,
+    proposerIndex: ctx.proposerIndex,
+    inputs,
+    outputs,
+    previewHash,
+    summary,
+  };
+  return { intent, digest: prepared.digest };
+}
+
+async function prepare(
+  db: Db,
+  chain: Chain,
+  ctx: ProposalContext,
+  body: PreviewTransaction,
+  fee: FeeConfig | null,
+): Promise<{ intent: ProposalIntent; digest: string }> {
   switch (body.kind) {
     case "spend":
       return prepareSpend(db, chain, ctx, body.request, body.approverMemberIds);
     case "settings_change":
       return prepareSettingsChange(db, chain, ctx, body.request, body.approverMemberIds);
     case "payroll_funding":
+      return preparePayrollFundingProposal(
+        db,
+        chain,
+        ctx,
+        body.request,
+        fee,
+        body.approverMemberIds,
+      );
     case "reclaim":
-      // The model has them; their preparation lands with the payroll work (PAYROLL-PLAN P3, P5).
-      throw apiError(501, "NOT_IMPLEMENTED", "Payroll proposals are not available yet.");
+      // Its preparation lands with the reclaim work (PAYROLL-PLAN P5).
+      throw apiError(501, "NOT_IMPLEMENTED", "Taking a payroll back is not available yet.");
   }
 }
 
@@ -557,10 +755,10 @@ async function prepare(db: Db, chain: Chain, ctx: ProposalContext, body: Preview
 export async function previewProposal(
   db: Db,
   chain: Chain,
-  input: { accountId: string; userId: string; body: PreviewTransaction },
+  input: { accountId: string; userId: string; body: PreviewTransaction; fee?: FeeConfig | null },
 ): Promise<TransactionPreview> {
   const ctx = await proposalContext(db, chain, input.accountId, input.userId);
-  const { intent } = await prepare(db, chain, ctx, input.body);
+  const { intent } = await prepare(db, chain, ctx, input.body, input.fee ?? null);
   const names = await memberNames(
     db,
     ctx.stored.signers.map((s) => s.memberId),
@@ -594,10 +792,10 @@ function isReservationConflict(error: unknown): boolean {
 export async function createProposal(
   db: Db,
   chain: Chain,
-  input: { accountId: string; userId: string; body: CreateTransaction },
+  input: { accountId: string; userId: string; body: CreateTransaction; fee?: FeeConfig | null },
 ): Promise<string> {
   const ctx = await proposalContext(db, chain, input.accountId, input.userId);
-  const { intent, digest } = await prepare(db, chain, ctx, input.body);
+  const { intent, digest } = await prepare(db, chain, ctx, input.body, input.fee ?? null);
   if (intent.previewHash !== input.body.previewHash) {
     throw apiError(
       409,

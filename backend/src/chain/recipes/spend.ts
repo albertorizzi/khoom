@@ -1,4 +1,4 @@
-// The final transaction of a proposal (R4 phase 3), payment or settings change: the stored intent
+// The final transaction of a proposal (R4 phase 3), payment, payroll run or settings change: the stored intent
 // and the external approvals become an `Execute` (or `UpdateSettings`) transaction, built for the
 // proposer's wallet, which pays the fee and puts up the collateral. The approved inputs and
 // outputs come from the intent, never recomputed; the body is then checked against them
@@ -96,7 +96,8 @@ export async function buildProposal(
   let parts: TxPart[];
   let rules: SmartAccountScript[] = [];
   let from: number | undefined;
-  if (intent.kind === "spend") {
+  // A payroll run is a payment whose outputs are the payroll ones: the same Execute.
+  if (intent.kind !== "settings_change") {
     const known = spendRulesOf(intent.settingsSnapshot, chain.networkId);
     rules = known.map((r) => r.script);
     // `unlock_after` reads the lower bound of the validity range: it must be set, and not
@@ -137,7 +138,7 @@ export async function buildProposal(
     const body = checkFinalBody(built.unsignedCbor, {
       approvedRefs: intent.inputs.map((i) => ({ txHash: i.txHash, index: i.outputIndex })),
       settingsRef:
-        intent.kind === "spend"
+        intent.kind !== "settings_change"
           ? { txHash: intent.settingsRef.txHash, index: intent.settingsRef.outputIndex }
           : undefined,
       outputs,

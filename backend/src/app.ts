@@ -6,6 +6,7 @@ import type { Chain } from "./chain/provider.ts";
 import type { Db } from "./db/client.ts";
 import type { Env } from "./env.ts";
 import { registerErrorHandler } from "./errors.ts";
+import type { FeeConfig } from "./payroll/fee.ts";
 import { registerChain } from "./plugins/chain.ts";
 import { registerSession } from "./plugins/session.ts";
 import { accountRoutes } from "./routes/accounts.ts";
@@ -30,6 +31,8 @@ export type AppOptions = {
    * ms; 0 turns it off (tests run passes themselves). Default 15 s when there is a chain.
    */
   reconcileIntervalMs?: number;
+  /** The Khoom fee of payroll runs; null (or left out) for runs without a fee output. */
+  fee?: FeeConfig | null;
 };
 
 /**
@@ -52,6 +55,7 @@ export async function buildApp({
   db,
   chain = null,
   reconcileIntervalMs = 15_000,
+  fee = null,
 }: AppOptions) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== "test",
@@ -74,7 +78,7 @@ export async function buildApp({
   await app.register(organizationRoutes, { network: env.CARDANO_NETWORK, domain });
   await app.register(invitationRoutes, { domain });
   await app.register(accountRoutes, { network: env.CARDANO_NETWORK });
-  await app.register(transactionRoutes);
+  await app.register(transactionRoutes, { fee });
   if (chain && reconcileIntervalMs > 0) {
     let stop: (() => void) | undefined;
     app.addHook("onReady", async () => {

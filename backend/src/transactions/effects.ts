@@ -4,6 +4,7 @@ import type { TransactionKind } from "@khoom/model";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accountMembers, accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
+import { recordFunding } from "../payroll/store.ts";
 import type { SettingsChangeIntent } from "./intents.ts";
 
 type Row = typeof transactions.$inferSelect;
@@ -90,7 +91,7 @@ const settingsChange: TransactionEffects = {
         and(
           eq(transactions.accountId, row.accountId),
           ne(transactions.id, row.id),
-          inArray(transactions.kind, ["spend", "settings_change"]),
+          inArray(transactions.kind, ["spend", "settings_change", "payroll_funding", "reclaim"]),
           inArray(transactions.status, ["awaiting_approvals", "awaiting_signatures"]),
           isNull(transactions.error),
           isNull(transactions.submittedAt),
@@ -105,9 +106,18 @@ const settingsChange: TransactionEffects = {
   },
 };
 
+/**
+ * A payroll run creates its payrolls only once it is on chain: before that nothing exists to
+ * claim. A failed or expired run leaves nothing behind.
+ */
+const payrollFunding: TransactionEffects = {
+  confirmed: recordFunding,
+};
+
 const EFFECTS: Partial<Record<TransactionKind, TransactionEffects>> = {
   account_create: accountCreate,
   settings_change: settingsChange,
+  payroll_funding: payrollFunding,
 };
 
 export function effectsOf(kind: TransactionKind): TransactionEffects {

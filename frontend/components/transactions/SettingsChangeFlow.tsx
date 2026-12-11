@@ -1,14 +1,15 @@
 "use client";
 
-// Change a treasury's signers or threshold: two steps, Signers and Review (TRANSACTIONS-PLAN
-// §8). It is a proposal like a payment: the **current** signers approve it with the current
-// threshold, and it moves no funds, only the settings UTxO. The proposer need not stay in the
-// new set. Spend rules are kept as they are.
+// Change a treasury's signers, threshold or spend rules: two steps, Settings and Review
+// (TRANSACTIONS-PLAN §8). It is a proposal like a payment: the **current** signers approve it
+// with the current threshold, and it moves no funds, only the settings UTxO. The proposer need
+// not stay in the new set. The rules are sent only when they change: left out, the treasury
+// keeps the ones it has, rules Khoom cannot read included.
 //
 // Nothing changes until it confirms on chain: the Settings tab keeps showing the current
 // signers, with a banner linking to the pending change.
 
-import type { SettingsChangeSummary, TreasuryAccount } from "@khoom/model";
+import type { SettingsChangeSummary, SpendRuleView, TreasuryAccount } from "@khoom/model";
 import { ArrowRight, Loader2, Users } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
@@ -21,6 +22,7 @@ import {
   SignerName,
   WhoPaysSection,
 } from "@/components/transactions/ProposalParts";
+import { SpendRulesFields, SpendRulesList } from "@/components/treasury/SpendRulesFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -38,10 +40,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { useTreasurySigners } from "@/hooks/use-treasury-signers";
 import { errorMessage } from "@/lib/errors";
+import { draftFromRules, rulesFromDraft, sameRules } from "@/lib/spend-rules";
 import { thresholdSentence, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
-const STEPS = ["Signers", "Review"] as const;
+const STEPS = ["Settings", "Review"] as const;
 
 export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
   const organization = useActiveOrganization();
@@ -53,6 +56,7 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
   const [chosen, setChosen] = useState<string[]>(() => current.signers.map((one) => one.memberId));
   const [threshold, setThreshold] = useState(current.threshold);
   const [purpose, setPurpose] = useState("");
+  const [rulesDraft, setRulesDraft] = useState(() => draftFromRules(current.spendRules));
 
   // Members who can sign today, plus current signers the list no longer offers (they stay
   // selectable to keep, never to add).
@@ -79,7 +83,12 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
   const selected = candidates.filter((one) => chosen.includes(one.memberId));
   const max = Math.max(selected.length, 1);
   const effectiveThreshold = Math.min(threshold, max);
+  const knownRules = current.spendRules.filter((one) => one.kind !== "unknown");
+  const unknownRules = current.spendRules.filter((one) => one.kind === "unknown");
+  const rules = rulesFromDraft(rulesDraft);
+  const rulesChanged = rules.rules !== null && !sameRules(rules.rules, knownRules);
   const unchanged =
+    !rulesChanged &&
     effectiveThreshold === current.threshold &&
     selected.length === current.signers.length &&
     current.signers.every((one) => chosen.includes(one.memberId));
@@ -88,9 +97,11 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
       ? "Choose at least one signer."
       : !selected.some((one) => one.chain === "cardano")
         ? "Keep at least one Cardano signer: they sign every transaction."
-        : unchanged
-          ? "Nothing changes yet: choose other signers or another threshold."
-          : null;
+        : rules.problem
+          ? rules.problem
+          : unchanged
+            ? "Nothing changes yet: choose other signers, another threshold or other spend rules."
+            : null;
 
   const toggle = (memberId: string, on: boolean) =>
     setChosen(on ? [...chosen, memberId] : chosen.filter((one) => one !== memberId));
@@ -104,6 +115,7 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
         signerMemberIds: selected.map((one) => one.memberId),
         threshold: effectiveThreshold,
         purpose: purpose.trim() || undefined,
+        spendRules: rulesChanged ? (rules.rules ?? undefined) : undefined,
       },
     });
   };
@@ -113,7 +125,7 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
   return (
     <ProposalFrame
       eyebrow={account.name}
-      title="Change signers or threshold"
+      title="Change signers, threshold or rules"
       description="The current signers approve the change, like a payment. Funds stay where they are; the address does not change."
       closeHref={treasuryHref(path, "settings")}
       closeLabel={`Close and go back to the settings of ${account.name}`}
@@ -221,6 +233,13 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
             </SectionPanel>
           </Section>
 
+          <SpendRulesFields
+            draft={rulesDraft}
+            onChange={setRulesDraft}
+            unknown={unknownRules}
+            description="The chain checks them on every payment, whoever approves it. They do not apply to this change."
+          />
+
           {problem && !eligible.isPending ? (
             <p className="text-sm text-pretty text-muted-foreground">{problem}</p>
           ) : null}
@@ -266,6 +285,10 @@ export function SettingsDiff({ summary }: { summary: SettingsChangeSummary }) {
               {after.threshold} of {after.signers.length}
             </span>
           </Fact>
+          {/* Older proposals carry no rules: their change left them as they were. */}
+          {before.spendRules && after.spendRules ? (
+            <RulesDiff before={before.spendRules} after={after.spendRules} />
+          ) : null}
           {summary.purpose ? <Fact label="Purpose">{summary.purpose}</Fact> : null}
         </dl>
         {everyone.map((signer) => {
@@ -284,5 +307,36 @@ export function SettingsDiff({ summary }: { summary: SettingsChangeSummary }) {
         })}
       </SectionPanel>
     </Section>
+  );
+}
+
+function RulesDiff({
+  before,
+  after,
+}: {
+  before: readonly SpendRuleView[];
+  after: readonly SpendRuleView[];
+}) {
+  const same =
+    before.length === after.length &&
+    before.every((one) => after.some((next) => JSON.stringify(next) === JSON.stringify(one)));
+  if (same) {
+    return (
+      <Fact label="Spend rules, unchanged">
+        <SpendRulesList rules={after} />
+      </Fact>
+    );
+  }
+  return (
+    <>
+      <Fact label="Spend rules now">
+        <SpendRulesList rules={before} />
+      </Fact>
+      <Fact label="Spend rules after">
+        <div className="font-medium">
+          <SpendRulesList rules={after} />
+        </div>
+      </Fact>
+    </>
   );
 }

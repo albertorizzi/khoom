@@ -1,7 +1,7 @@
 "use client";
 
-// `/o/:orgId/treasury/:accountId/settings/change`: change a treasury's signers or threshold,
-// full page (Signers → Review). It becomes a proposal the current signers approve.
+// `/o/:orgId/treasury/:accountId/settings/change`: change a treasury's signers, threshold or
+// spend rules, full page (Settings → Review). It becomes a proposal the current signers approve.
 //
 // `useParams` has no value while the static shell prerenders: it streams in behind a
 // `<Suspense>` (`blocking-prerender-client-hook.md`).
@@ -23,7 +23,7 @@ export default function ChangeSettingsPage() {
 function ChangeSettings() {
   const { accountId } = useParams<{ accountId: string }>();
   return (
-    <ProposalGate accountId={accountId} title="Change signers or threshold">
+    <ProposalGate accountId={accountId} title="Change signers, threshold or rules">
       {(account) => <SettingsChangeFlow key={account.id} account={account} />}
     </ProposalGate>
   );

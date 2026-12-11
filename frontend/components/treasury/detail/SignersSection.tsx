@@ -4,9 +4,9 @@
 // person reads names, chains and status first; the keys and the indices an approval refers to
 // are one click away, for whoever checks them against the chain.
 //
-// Changing them is a proposal the current signers approve, like a payment. While one is
-// pending, a banner links to it with what would change: the chain's settings stay the
-// authority until it confirms.
+// Changing them, or the spend rules listed below them, is a proposal the current signers
+// approve, like a payment. While one is pending, a banner links to it with what would change:
+// the chain's settings stay the authority until it confirms.
 
 import type { SettingsChangeSummary, TransactionSummary, TreasuryAccount } from "@khoom/model";
 import { ArrowRight, ChevronDown, Users } from "lucide-react";
@@ -153,7 +153,7 @@ export function SignersSection({
   );
 }
 
-/** "2 of 3 → 2 of 4 · adds Dan · removes Carol." */
+/** "2 of 3 → 2 of 4 · adds Dan · removes Carol · changes the spend rules." */
 export function SettingsDiffLine({ change }: { change: SettingsChangeSummary }) {
   const { before, after } = change;
   const added = after.signers.filter(
@@ -170,7 +170,13 @@ export function SettingsDiffLine({ change }: { change: SettingsChangeSummary }) 
         {after.threshold} of {after.signers.length}
       </span>
       {added.length > 0 ? ` · adds ${names(added.map((one) => one.displayName))}` : null}
-      {removed.length > 0 ? ` · removes ${names(removed.map((one) => one.displayName))}` : null}.
+      {removed.length > 0 ? ` · removes ${names(removed.map((one) => one.displayName))}` : null}
+      {before.spendRules &&
+      after.spendRules &&
+      JSON.stringify(before.spendRules) !== JSON.stringify(after.spendRules)
+        ? " · changes the spend rules"
+        : null}
+      .
     </>
   );
 }

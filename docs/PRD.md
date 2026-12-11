@@ -312,7 +312,8 @@ payroll_removed_leaves  APPEND-ONLY: every leaf removed by a claim
 transactions            id, org_id, account_id, kind (account_create | spend | settings_change | payroll_funding |
                         reward_funding | swap | claim | reclaim), status (awaiting_signatures | submitted |
                         confirmed | failed | expired), digest, intent (jsonb: utxos + outputs),
-                        unsigned_cbor, tx_hash, proposed_by, submitted_by,
+                        unsigned_cbor, built_record (the builder's JSON: body + witnesses so far),
+                        required_signers, threshold, tx_hash, proposed_by, submitted_by,
                         created_at, submitted_at, confirmed_at, error
 transaction_signatures  transaction_id, user_id, member_id, kind (external | cardano_witness), signature, created_at
 reserved_utxos          utxo (primary key), transaction_id

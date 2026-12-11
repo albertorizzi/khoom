@@ -66,10 +66,10 @@ export function fakeChain(): FakeChain {
 }
 
 /** A wallet as the dApp has it: its CIP-30 data, and `signTx(cbor, true)` for the witness set. */
-export async function testWallet(lovelace = 50_000_000n) {
+export async function testWallet(lovelace = 50_000_000n, words: string[] = MNEMONIC_A) {
   const wallet = new MeshWallet({
     networkId: 0,
-    key: { type: "mnemonic", words: MNEMONIC_A },
+    key: { type: "mnemonic", words },
   });
   await wallet.init();
   const changeAddress = await wallet.getChangeAddress();

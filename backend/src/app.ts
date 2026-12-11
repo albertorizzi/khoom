@@ -8,10 +8,12 @@ import type { Env } from "./env.ts";
 import { registerErrorHandler } from "./errors.ts";
 import { registerChain } from "./plugins/chain.ts";
 import { registerSession } from "./plugins/session.ts";
+import { accountRoutes } from "./routes/accounts.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { invitationRoutes } from "./routes/invitations.ts";
 import { organizationRoutes } from "./routes/organizations.ts";
+import { transactionRoutes } from "./routes/transactions.ts";
 
 export type AppOptions = {
   env: Pick<Env, "CORS_ORIGINS" | "CARDANO_NETWORK">;
@@ -60,5 +62,7 @@ export async function buildApp({ env, db, chain = null }: AppOptions) {
   await app.register(authRoutes, { network: env.CARDANO_NETWORK, domain, secureCookie });
   await app.register(organizationRoutes, { network: env.CARDANO_NETWORK, domain });
   await app.register(invitationRoutes, { domain });
+  await app.register(accountRoutes, { network: env.CARDANO_NETWORK });
+  await app.register(transactionRoutes);
   return app;
 }

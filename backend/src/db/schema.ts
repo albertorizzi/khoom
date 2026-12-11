@@ -270,6 +270,16 @@ export const transactions = pgTable(
     digest: text("digest"),
     intent: jsonb("intent").notNull(),
     unsignedCbor: text("unsigned_cbor").notNull(),
+    /**
+     * The built transaction as the builder stores it (JSON of Mesh's `BuiltTx`): the body, what
+     * it spends, and the witnesses collected so far. Witnesses are added to it and it is
+     * submitted from it, never rebuilt.
+     */
+    builtRecord: text("built_record"),
+    /** Key hashes that must witness the body, fixed when it is built. */
+    requiredSigners: jsonb("required_signers").$type<string[]>().notNull().default([]),
+    /** How many members must sign before it is submitted. */
+    threshold: integer("threshold").notNull().default(1),
     txHash: text("tx_hash"),
     proposedBy: uuid("proposed_by").references(() => users.id, { onDelete: "set null" }),
     submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),

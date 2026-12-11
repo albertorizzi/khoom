@@ -1,6 +1,6 @@
 "use client";
 
-// The organization of the page, resolved once by `app/(private)/o/[orgId]/layout.tsx` and
+// The organization of the page, resolved once by `OrganizationGate` (`components/organizations/`) and
 // read by everything under it.
 //
 // It is a context and not a store because it is derived state: the URL says which
@@ -35,7 +35,7 @@ export function ActiveOrganizationProvider({
 export function useActiveOrganization(): OrganizationSummary {
   const organization = useContext(ActiveOrganizationContext);
   if (!organization) {
-    throw new Error("useActiveOrganization is only valid inside app/(private)/o/[orgId]");
+    throw new Error("useActiveOrganization is only valid under an OrganizationGate");
   }
   return organization;
 }

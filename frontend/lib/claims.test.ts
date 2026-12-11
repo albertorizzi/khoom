@@ -15,6 +15,8 @@ import {
 
 const claim = (over: Partial<MyClaim>): MyClaim => ({
   payrollId: `${"a".repeat(64)}#0`,
+  source: "salary",
+  dropId: null,
   organization: { id: "00000000-0000-4000-8000-000000000001", name: "Acme" },
   label: null,
   payday: "2027-01-01",

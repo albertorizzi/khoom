@@ -126,6 +126,7 @@ CREATE TABLE payroll_leaves (
   beneficiary_bech32 TEXT NOT NULL,
   amount        NUMERIC(30, 0) NOT NULL CHECK (amount > 0),
   member_id     UUID REFERENCES members(id),
+  payment_key   TEXT,                  -- payment key hash; a drop's leaf is claimed by it
   PRIMARY KEY (payroll_id, beneficiary)
 );
 
@@ -162,6 +163,7 @@ CREATE TABLE payroll_removed_leaves (
 CREATE INDEX payroll_events_by_payroll ON payroll_events (payroll_id, seq);
 CREATE INDEX payrolls_by_live_utxo ON payrolls (live_utxo);
 CREATE INDEX payroll_leaves_by_member ON payroll_leaves (member_id);
+CREATE INDEX payroll_leaves_by_payment_key ON payroll_leaves (payment_key);
 
 -- Enforce append-only on the history tables.
 CREATE FUNCTION forbid_change() RETURNS trigger LANGUAGE plpgsql AS $$

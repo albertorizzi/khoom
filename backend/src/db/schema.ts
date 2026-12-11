@@ -330,9 +330,8 @@ export const transactionSignatures = pgTable(
       .notNull()
       .references(() => transactions.id, { onDelete: "cascade" }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
-    memberId: uuid("member_id")
-      .notNull()
-      .references(() => members.id, { onDelete: "cascade" }),
+    /** Null for the witness of a drop's claimant, who need not be a member: `user_id` says who. */
+    memberId: uuid("member_id").references(() => members.id, { onDelete: "cascade" }),
     kind: signatureKind("kind").notNull(),
     signature: text("signature").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -467,11 +466,17 @@ export const payrollLeaves = pgTable(
     beneficiaryBech32: text("beneficiary_bech32").notNull(),
     amount: numeric("amount", { precision: 30, scale: 0 }).notNull(),
     memberId: uuid("member_id").references(() => members.id),
+    /**
+     * The payment key hash of the address, null for a script address: a drop's leaf has no
+     * member, and is claimed by a wallet of this key. Null in leaves recorded before drops.
+     */
+    paymentKey: text("payment_key"),
   },
   (t) => [
     primaryKey({ columns: [t.payrollId, t.beneficiary] }),
     check("payroll_leaves_amount_check", sql`${t.amount} > 0`),
     index("payroll_leaves_by_member").on(t.memberId),
+    index("payroll_leaves_by_payment_key").on(t.paymentKey),
   ],
 );
 

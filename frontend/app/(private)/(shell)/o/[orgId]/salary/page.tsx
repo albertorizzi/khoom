@@ -33,7 +33,10 @@ export default function SalaryPage() {
   const organization = useActiveOrganization();
   const { data, isPending, isError, error, refetch } = useMyClaims();
   const claims = useMemo(
-    () => (data ?? []).filter((claim) => claim.organization.id === organization.id),
+    () =>
+      (data ?? []).filter(
+        (claim) => claim.organization.id === organization.id && claim.source === "salary",
+      ),
     [data, organization.id],
   );
   const dialog = useClaimDialog(claims);

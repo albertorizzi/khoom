@@ -83,13 +83,14 @@ export async function transactionDetail(
 ): Promise<TransactionDetail> {
   const { me, signatures, approved, account, proposer } = await load(db, row, userId);
   const myKey = me?.signerKey?.toLowerCase() ?? null;
+  // A claimant who is no member signs with no member id: what they owe is in `build.missing`.
   const witnessed = new Set(
-    signatures.filter((s) => s.kind === "cardano_witness").map((s) => s.memberId),
+    signatures.flatMap((s) => (s.kind === "cardano_witness" && s.memberId ? [s.memberId] : [])),
   );
   // External approvals on record: the working set (`approvals`) is released once a transaction
   // ends, these stay.
   const approvedBy = new Set(
-    signatures.filter((s) => s.kind === "external").map((s) => s.memberId),
+    signatures.flatMap((s) => (s.kind === "external" && s.memberId ? [s.memberId] : [])),
   );
   const build = (row.build ?? null) as BuildInfo | null;
   const accountSettings = account ? (account.settings as StoredSettings) : null;

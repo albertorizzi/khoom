@@ -176,6 +176,10 @@ export type ClaimState = Static<typeof ClaimState>;
 
 export const MyClaim = Type.Object({
   payrollId: UtxoRef,
+  /** A salary (by membership) or a reward drop's tranche (by a wallet of the leaf's key). */
+  source: Type.Union([Type.Literal("salary"), Type.Literal("reward")]),
+  /** The drop, for a reward; `label` is its name. */
+  dropId: Type.Union([Uuid, Type.Null()]),
   organization: Type.Object({ id: Uuid, name: Type.String() }),
   label: Type.Union([Type.String(), Type.Null()]),
   payday: PayDate,

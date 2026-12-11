@@ -71,6 +71,13 @@
       "when": 1797025181460,
       "tag": "0009_reward_drops",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797025493070,
+      "tag": "0010_claims_by_wallet",
+      "breakpoints": true
     }
   ]
 }

@@ -102,13 +102,17 @@ async function recordPayrolls(
       dropId: terms.dropId,
     });
     await tx.insert(payrollLeaves).values(
-      period.payouts.map((p) => ({
-        payrollId: id,
-        beneficiary: leafKey(fromBech32(p.address)).toString("hex"),
-        beneficiaryBech32: p.address,
-        amount: p.amount,
-        memberId: p.memberId,
-      })),
+      period.payouts.map((p) => {
+        const address = fromBech32(p.address);
+        return {
+          payrollId: id,
+          beneficiary: leafKey(address).toString("hex"),
+          beneficiaryBech32: p.address,
+          amount: p.amount,
+          memberId: p.memberId,
+          paymentKey: address.payment.type === "key" ? address.payment.hash : null,
+        };
+      }),
     );
     await tx.insert(payrollEvents).values({
       payrollId: id,

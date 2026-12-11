@@ -138,6 +138,8 @@ describe("payroll model", () => {
 
     const claim: MyClaim = {
       payrollId: PAYROLL,
+      source: "salary",
+      dropId: null,
       organization: { id: ID, name: "Acme" },
       label: null,
       payday: "2027-01-27",

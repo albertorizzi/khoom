@@ -192,6 +192,11 @@ The heart of the product; every later outflow reuses it. Build it once, generica
 
 **Done when:** one transaction funds every salary, an employee claims exactly their amount on payday and only once, and a wrong proof, a wrong address or an early claim all fail.
 
+> Proposed implementation: the run as a `payroll_funding` proposal on the M4 engine, the fee
+> output, claims as the employee's own transaction with one claim in flight per payroll UTxO,
+> reclaims, the payroll tables and follower, the screens and the order of work:
+> [`PAYROLL-PLAN.md`](PAYROLL-PLAN.md).
+
 ---
 
 ## M6 — Rewards and vesting (R7)

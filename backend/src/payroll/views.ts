@@ -29,14 +29,14 @@ export const unitOf = (p: Pick<PayrollRow, "policyId" | "assetName">) =>
 const notFound = () => apiError(404, "PAYROLL_NOT_FOUND", "There is no such payroll.");
 
 /** Admins and signers of the organization read its payroll. */
-async function requireReader(db: Db, organizationId: string, userId: string) {
+export async function requireReader(db: Db, organizationId: string, userId: string) {
   const { member } = await requireMembership(db, organizationId, userId);
   if (!member.isAdmin && !member.isSigner) {
     throw apiError(403, "NOT_AN_ADMIN", "Only admins and signers see the organization's payroll.");
   }
 }
 
-async function periodsOf(
+export async function periodsOf(
   db: Db,
   rows: { payroll: PayrollRow; organizationId: string; accountId: string }[],
 ): Promise<PayrollPeriod[]> {

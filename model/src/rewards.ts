@@ -4,10 +4,14 @@
 //
 //   POST /api/accounts/:accountId/transactions/preview   { kind: reward_funding }
 //   POST /api/accounts/:accountId/transactions           { kind: reward_funding }
+//   GET  /api/organizations/:id/drops                    → RewardDrop[] (newest first)
+//   GET  /api/drops/:dropId                              → RewardDropDetail
+//   GET  /api/me/claims                                  → MyClaim[], rewards with source "reward"
+//   POST /api/payrolls/:payrollId/claims                 the same claim as a salary
 import { type Static, Type } from "typebox";
 import { AssetAmount } from "./accounts.ts";
-import { Address, AssetUnit, Lovelace, Quantity } from "./common.ts";
-import { PayDate } from "./payroll.ts";
+import { Address, AssetUnit, IsoDateTime, Lovelace, Quantity, Uuid } from "./common.ts";
+import { PayDate, PayrollPeriod } from "./payroll.ts";
 
 /** At most this many recipients through the API. */
 export const MAX_DROP_RECIPIENTS = 10_000;
@@ -94,3 +98,38 @@ export const RewardFundingSummary = Type.Object({
   purpose: Type.Union([Type.String(), Type.Null()]),
 });
 export type RewardFundingSummary = Static<typeof RewardFundingSummary>;
+
+/** One payroll UTxO of a drop: an unlock date and a shard, with its claims so far. */
+export const DropPayroll = Type.Evaluate(
+  Type.Intersect([PayrollPeriod, Type.Object({ shard: Type.Integer({ minimum: 0 }) })]),
+);
+export type DropPayroll = Static<typeof DropPayroll>;
+
+/** A funded drop, for the organization's rewards page. */
+export const RewardDrop = Type.Object({
+  id: Uuid,
+  organizationId: Uuid,
+  accountId: Uuid,
+  label: Type.String(),
+  unit: AssetUnit,
+  schedule: DropSchedule,
+  recipients: Type.Integer({ minimum: 1 }),
+  total: Quantity,
+  /** Over every unlock date: paid out so far, and still locked or claimable. */
+  claimedAmount: Quantity,
+  unclaimedAmount: Quantity,
+  /** The next unlock date to come, null once every date has passed. */
+  nextUnlock: Type.Union([PayDate, Type.Null()]),
+  fundingTransactionId: Uuid,
+  createdAt: IsoDateTime,
+});
+export type RewardDrop = Static<typeof RewardDrop>;
+
+export const RewardDropDetail = Type.Evaluate(
+  Type.Intersect([
+    RewardDrop,
+    /** By unlock date, then shard. A payroll's leaves: `GET /api/payrolls/:payrollId`. */
+    Type.Object({ payrolls: Type.Array(DropPayroll) }),
+  ]),
+);
+export type RewardDropDetail = Static<typeof RewardDropDetail>;

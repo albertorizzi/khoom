@@ -2,7 +2,13 @@
 // proposal, its refusals with the CSV's lines, the flat fee, and what its confirmation records
 // (the `reward_drops` row, one payroll per unlock date with `drop_id`, the leaves with no member).
 // Same treasury and fake chain as the payroll tests.
-import type { RewardFundingSummary, TransactionDetail, TransactionPreview } from "@khoom/model";
+import type {
+  RewardDrop,
+  RewardDropDetail,
+  RewardFundingSummary,
+  TransactionDetail,
+  TransactionPreview,
+} from "@khoom/model";
 import { fromBech32, leafKey, payrollScript, toBech32 } from "@khoom/off-chain";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -212,6 +218,30 @@ describe("a confirmed reward drop", SLOW, () => {
     const ids = (months.json() as { id: string }[]).map((m) => m.id);
     expect(ids.length).toBeGreaterThan(0);
     expect(ids.every((id) => id.startsWith(runHash))).toBe(true);
+
+    // The rewards page: the drop, then its payrolls by unlock date.
+    const list = await send(s.app, "GET", `/api/organizations/${s.org.id}/drops`, s.cookie);
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json() as RewardDrop[]).toEqual([
+      expect.objectContaining({
+        id: row!.id,
+        label: "Q1 contributors",
+        recipients: 3,
+        total: "132500000",
+        claimedAmount: "0",
+        unclaimedAmount: "132500000",
+        fundingTransactionId: detail.id,
+      }),
+    ]);
+    const one = await send(s.app, "GET", `/api/drops/${row!.id}`, s.cookie);
+    expect(one.statusCode, one.body).toBe(200);
+    const dropDetail = one.json() as RewardDropDetail;
+    expect(dropDetail.payrolls.map((p) => [p.id, p.shard, p.leafCount])).toEqual(
+      [0, 1, 2].map((i) => [`${txHash}#${i}`, 0, 3]),
+    );
+    expect(dropDetail.nextUnlock).toBe(dropDetail.payrolls[1]!.payday);
+    const missing = await send(s.app, "GET", `/api/drops/${detail.id}`, s.cookie);
+    expect(missing.json()).toMatchObject({ code: "DROP_NOT_FOUND" });
   });
 });
 

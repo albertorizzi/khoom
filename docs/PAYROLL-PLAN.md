@@ -241,8 +241,10 @@ addresses as bech32, bigints as strings, out refs as `txHash#index`. This is the
   beneficiary with `>= amount` of the asset and the tag datum, output 1 the continuing UTxO with
   the new root and the rest (absent when the trie empties), the validity bounds, other inputs only
   from the payer's offered UTxOs. Same pattern and error type as `checkFinalBody`.
-- P0 probe question: does Mesh's balancing add the min-ADA of a **token** payout output from the
-  payer's inputs (spec/payroll.md "Min-ADA and fees")? If not, compute it and set it on the output.
+- Token payouts need nothing from us: Mesh's balancing adds the payout output's min-ADA from the
+  claimant's inputs (P0: 1.36 ADA on a token payout).
+- The claim's validity is **one** part with both bounds: `payrollClaim`'s own lower-bound part is
+  replaced, not joined by a second one.
 
 ### 4.5 Reclaims
 
@@ -255,9 +257,14 @@ addresses as bech32, bigints as strings, out refs as `txHash#index`. This is the
 
 ### 4.6 Decoding a payroll spend made elsewhere
 
-`decodePayrollSpend(txCbor, payrollRef)` → `{ kind: "claimed", claimed, next, rootAfter } |
-{ kind: "reclaimed" }`, from the redeemer of the payroll input, the payout outputs and the new
-datum. Used only by the follower (§6.5). Tested against bodies built by our own builders.
+`decodePayrollSpend(txUtxos, payrollRef, terms)` → `{ kind: "claimed", claimed, next, rootAfter } |
+{ kind: "reclaimed" }`, from the transaction's **outputs**, not its CBOR or redeemer (P0: Yaci does
+not serve transaction CBOR by default). Every payout of a claim carries the tag
+`InlineDatum(payrollRef)` at its beneficiary's address; the continuing UTxO, if any, is at the
+payroll address with the new root in its datum. Tagged outputs → `claimed` (beneficiary, amount
+of the asset; `PayrollStore.append` then checks them against the trie and the root); no tagged
+output and no continuing UTxO → `reclaimed`. Input: the provider's `/txs/{hash}/utxos` answer.
+Used only by the follower (§6.5). Tested against transactions built by our own builders.
 
 ## 5. Database and model
 
@@ -415,7 +422,10 @@ for the next pass, and surface it, never write a half state.
 3. Read the payroll address on chain: the live UTxO must be there with datum root =
    `current_root`; otherwise run the follower for this payroll first (§6.5) and re-read.
 4. Rebuild the trie, `planBatch(trie, [leaf])`, `payrollClaim` with `validFromSlot` = the slot of
-   `max(claim_after, now)` and `validUntilSlot` = now + 10 min (capped like M4 on the devnet).
+   `max(claim_after, now − 1 min)` and `validUntilSlot` = now + 10 min, capped on the devnet to
+   200 slots past the tip like M4's `DEVNET_HORIZON_SLOTS` (P0: past that the ledger answers
+   `TimeTranslationPastHorizon`). The slot of `claim_after` alone is not enough: a payday before
+   the chain's start (today 00:00 UTC on a devnet started this afternoon) has no slot at all.
 5. Build with the wallet context; `checkClaimBody`; check the wallet could pay (`WALLET_TOO_POOR`).
 6. In one database transaction: insert the `claim` row (`awaiting_signatures`, missing keys) and
    reserve the live UTxO and the payer inputs. A primary-key conflict on the live UTxO →
@@ -430,10 +440,13 @@ for the next pass, and surface it, never write a half state.
   Khoom claim or reclaim on it, check the live UTxO is still at the payroll address. If it is
   gone, find the spending transaction, `decodePayrollSpend`, `PayrollStore.append`, write the
   event like an effect. This is how claims submitted with other tools are seen (PRD §10.1 rule 2).
-- Finding the spender is the provider question for the P0 probe (Blockfrost
-  `GET /txs/{hash}/utxos` lists `consumed_by_tx`; check it on Demeter and on Yaci Store). If it
-  is not available on both, or decoding fails, the payroll is reported `PAYROLL_OUT_OF_SYNC` in
-  views and claims, and the log says why. Recovery is the owner's reclaim and a new run.
+- Finding the spender (P0): `GET /addresses/{payroll address}/transactions?order=desc`, then
+  `GET /txs/{hash}/utxos` of each newer one until one has the live UTxO among its inputs. Both
+  Demeter and Yaci Store serve these. Demeter's outputs also carry `consumed_by_tx`, Yaci's do
+  not, so don't rely on it. The payroll address is shared by every period of a treasury (same
+  script, same stake), so the list mixes periods: match by input. If nothing matches, or
+  `append` refuses, the payroll is reported `PAYROLL_OUT_OF_SYNC` in views and claims, and the
+  log says why. Recovery is the owner's reclaim and a new run.
 - Rollbacks: same confirmation rule as M4. On preprod a claim's event is written on confirmation;
   a deep rollback after that is out of scope for the hackathon and noted as a known limit.
 
@@ -488,7 +501,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 
 | # | Deliverable | Depends on | Lane | Maps to | Acceptance |
 |---|---|---|---|---|---|
-| P0 | Devnet probe: a 12-output funding through `smartAccountExecute` fits size and ex-units; Mesh and token payout min-ADA in a claim; finding the spender of a UTxO on Yaci and Demeter; output indices of the payroll ids | — | OFF/BE | — | Numbers written down; each unknown answered or a fallback chosen |
+| P0 | Devnet probe: a 12-output funding through `smartAccountExecute` fits size and ex-units; Mesh and token payout min-ADA in a claim; finding the spender of a UTxO on Yaci and Demeter; output indices of the payroll ids | — | OFF/BE | — | **Done**, §8.0 |
 | P1 | Spec update, migration with triggers, model `payroll.ts`, intents | — | BE/MODEL | M0.11, M5.2 | Triggers refuse `UPDATE`/`DELETE` on PGlite; existing rows and responses unchanged |
 | P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | Payment tests untouched and green; §4 tests |
 | P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | A confirmed run creates one `payrolls` row per month whose roots match the chain |
@@ -501,6 +514,35 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 
 P2 can start beside P1; the frontend can start from the model after P1. Keep PRs small:
 foundation (P1–P2), funding (P3), claims and reclaim (P4–P5), follower (P6), dApp (P8–P9).
+
+### 8.0 P0 results (11 Dec, devnet)
+
+[`off-chain/test/payroll-probe.integration.test.ts`](../off-chain/test/payroll-probe.integration.test.ts),
+on the shared devnet: a 1-of-1 `smart_account` treasury, 20 employees, 12 months from today, a fee
+output, the treasury's change. The builders are used as they are; no backend.
+
+| Transaction | Size | Fee | Execution units (mem / steps) |
+|---|---:|---:|---:|
+| Funding, ADA, 12 × 20 (15 outputs) | 9,214 B | 0.65 ADA | 0.63 M / 0.61 G |
+| Funding, test token, 12 × 20 | 10,216 B | 0.69 ADA | 0.63 M / 0.68 G |
+| Claim, ADA, one leaf of 20 | 6,348 B | 0.47 ADA | 0.34 M / 0.13 G |
+| Claim, token, one leaf of 20 | 6,540 B | 0.48 ADA | 0.43 M / 0.16 G |
+
+Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
+
+- **One transaction funds the year**, at ~60% of the size limit and ~5% of the memory. The number
+  of employees does not change the funding's size or cost (one root per month); the number of
+  months and of treasury inputs does. Size is the limit to watch: the scripts travel in every
+  transaction. Reference scripts would cut size and fees of funding and claims alike; not needed
+  for P0 scope, noted for later.
+- **Deposits**: 1.56 ADA per ADA payroll output, 1.89 ADA per token payroll output.
+- **Ids**: the twelve payroll outputs sit at indices 0..11 of the confirmed transaction.
+- **Claims**: both validity bounds work in one part; the lower bound must be
+  `max(claim_after, now)`, the upper one capped on the devnet (§6.4). Mesh adds a token payout's
+  min-ADA from the claimant (1.36 ADA). A claimant of a token salary needs about 0.5 ADA of fee,
+  1.4 ADA that travels with the payout, and collateral.
+- **Spender lookup**: by address transactions and their inputs, on both providers (§6.5);
+  outputs, not CBOR, to decode (§4.6).
 
 ### 8.1 Verification that matters
 

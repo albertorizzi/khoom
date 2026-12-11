@@ -504,7 +504,7 @@ Record in PRD R6 in the implementation PR: payout addresses are not admin-editab
 | P0 | Devnet probe: a 12-output funding through `smartAccountExecute` fits size and ex-units; Mesh and token payout min-ADA in a claim; finding the spender of a UTxO on Yaci and Demeter; output indices of the payroll ids | — | OFF/BE | — | **Done**, §8.0 |
 | P1 | Spec update, migration with triggers, model `payroll.ts`, intents | — | BE/MODEL | M0.11, M5.2 | **Done**, §8.0 |
 | P2 | `prepareOutputs` refactor, `preparePayrollFunding`, event JSON, `checkClaimBody`, `extraScriptInputs`, claim upper bound | P0 | OFF | M5.3 | **Done**, §8.0.2 |
-| P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | A confirmed run creates one `payrolls` row per month whose roots match the chain |
+| P3 | Funding: fee, preview/create, recipe, effects, settings-change voiding | P1, P2 | BE | M5.1 (snapshot), M5.3 | **Done**, §8.0.3 |
 | P4 | Claims: `me/claims`, build, reservation, witness/discard access, effects | P3 | BE | M5.4, M5.6 | Exactly the amount, once; second concurrent claim refused with `retryAfter`; abandoned claim freed after the window |
 | P5 | Reclaim recipe and effects | P3 | BE/OFF | M5.5 | Unclaimed value back at the treasury; claims refused while pending |
 | P6 | Follower | P4 | BE | PRD §10.1 rule 2 | A claim built and submitted outside the backend is recorded, or the payroll is reported out of sync |
@@ -573,6 +573,23 @@ Limits per transaction: 16,384 B, 14 M mem, 10 G steps.
   `checkClaimBody` also refuses any other output at the payroll address, and checks the window
   slot for slot. `checkFinalBody` takes `extraScriptInputs`.
 - `decodePayrollSpend` (§4.6) is left to the follower's work (P6).
+
+### 8.0.3 P3 notes
+
+- `backend/src/payroll/fee.ts`: the §2.4 formula in USD cents (exact for the three discounts),
+  ADA at `KHOOM_FEE_ADA_USD` (default 0.45), tokens only when listed in `KHOOM_FEE_TOKENS`
+  (`unit:decimals`); any other asset runs without a fee. `KHOOM_FEE_ADDRESS` is blank in
+  `.env.example` until Khoom has a preprod fee address.
+- `payroll_funding` joined `ProposalIntent` and `PROPOSAL_KINDS`; the build recipe treats it as a
+  payment (`spend.ts`), so no separate recipe file. Refusals: `INVALID_PAYDAY`,
+  `INVALID_EMPLOYEES` (not an employee of this organization, or listed twice), `NO_EMPLOYEES`
+  (no payout address or no salary in the run's asset, naming them), plus those of §6.1.
+- Confirmation (`backend/src/payroll/store.ts`, `recordFunding`): per month, `PayrollStore`
+  checks the root against the leaves, then `payrolls`, `payroll_leaves` and the `created` event.
+  `loadPayrollStore` replays a payroll's events for P4.
+- A settings change voids pending `payroll_funding` and `reclaim` proposals too.
+- Tests: `backend/test/payroll-funding.test.ts` (fee, preview, refusals, build → witness →
+  confirm → rows, voiding). The devnet walk-through of a run is P7.
 
 ### 8.1 Verification that matters
 

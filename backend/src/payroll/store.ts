@@ -22,9 +22,10 @@ import {
   payrollLeaves,
   payrollRemovedLeaves,
   payrolls,
+  rewardDrops,
   type transactions,
 } from "../db/schema.ts";
-import type { PayrollFundingIntent } from "../transactions/intents.ts";
+import type { PayrollFundingIntent, RewardFundingIntent } from "../transactions/intents.ts";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Row = typeof transactions.$inferSelect;
@@ -38,24 +39,37 @@ export function assetOf(unit: string): { policyId: string; assetName: string } {
     : { policyId: unit.slice(0, 56), assetName: unit.slice(56) };
 }
 
+/** One payroll output of a confirmed funding, as `recordPayrolls` writes it. */
+type FundedPeriod = {
+  claimAfter: string;
+  root: string;
+  shard: number | null;
+  payouts: { address: string; amount: string; memberId: string | null }[];
+};
+
 /**
- * A confirmed run: one `payrolls` row per month, its leaves and its `created` event. Period `i`
- * is output `i` of the confirmed body, so its id is `<txHash>#i`.
+ * The payrolls a confirmed funding created: for each period its `payrolls` row, leaves and
+ * `created` event. Period `i` is output `i` of the confirmed body, so its id is `<txHash>#i`.
  */
-export async function recordFunding(tx: Tx, row: Row): Promise<void> {
-  if (!row.txHash || !row.accountId) throw new Error("a confirmed run has a hash and a treasury");
+async function recordPayrolls(
+  tx: Tx,
+  row: Row,
+  terms: { unit: string; label: string | null; dropId: string | null; periods: FundedPeriod[] },
+): Promise<void> {
+  if (!row.txHash || !row.accountId)
+    throw new Error("a confirmed funding has a hash and a treasury");
   const txHash = row.txHash;
-  const intent = row.intent as PayrollFundingIntent;
+  const intent = row.intent as { outputs: PayrollFundingIntent["outputs"] };
   const [account] = await tx.select().from(accounts).where(eq(accounts.id, row.accountId));
-  if (!account) throw new Error("the run's treasury is gone");
+  if (!account) throw new Error("the funding's treasury is gone");
   const networkId = networkIdOf(account.address);
   const owner = fromBech32(account.address);
-  const asset = assetOf(intent.request.unit);
+  const asset = assetOf(terms.unit);
 
-  for (const [index, period] of intent.periods.entries()) {
+  for (const [index, period] of terms.periods.entries()) {
     const id = `${txHash}#${index}`;
     const out = intent.outputs[index];
-    if (!out) throw new Error(`the run has no output ${index}`);
+    if (!out) throw new Error(`the funding has no output ${index}`);
     const event: PayrollEvent = {
       kind: "created",
       payrollId: id,
@@ -80,10 +94,12 @@ export async function recordFunding(tx: Tx, row: Row): Promise<void> {
       claimAfter: BigInt(period.claimAfter),
       initialRoot: period.root,
       lockedValue: out.assets,
-      label: intent.request.label,
+      label: terms.label,
+      shard: period.shard,
       status: "open",
       liveUtxo: id,
       currentRoot: period.root,
+      dropId: terms.dropId,
     });
     await tx.insert(payrollLeaves).values(
       period.payouts.map((p) => ({
@@ -103,6 +119,46 @@ export async function recordFunding(tx: Tx, row: Row): Promise<void> {
       body: serialisePayrollEvent(event, networkId),
     });
   }
+}
+
+/** A confirmed run: one payroll per month, its leaves the employees'. */
+export async function recordFunding(tx: Tx, row: Row): Promise<void> {
+  const intent = row.intent as PayrollFundingIntent;
+  await recordPayrolls(tx, row, {
+    unit: intent.request.unit,
+    label: intent.request.label,
+    dropId: null,
+    periods: intent.periods.map((p) => ({ ...p, shard: null })),
+  });
+}
+
+/** A confirmed drop: its `reward_drops` row, then one payroll per unlock date and shard. */
+export async function recordDropFunding(tx: Tx, row: Row): Promise<void> {
+  if (!row.accountId) throw new Error("a confirmed drop has a treasury");
+  const intent = row.intent as RewardFundingIntent;
+  const [drop] = await tx
+    .insert(rewardDrops)
+    .values({
+      accountId: row.accountId,
+      label: intent.request.label,
+      unit: intent.request.unit,
+      schedule: intent.request.schedule,
+      recipientCount: intent.request.recipients,
+      total: intent.request.total,
+      fundingTransactionId: row.id,
+    })
+    .returning({ id: rewardDrops.id });
+  await recordPayrolls(tx, row, {
+    unit: intent.request.unit,
+    label: intent.request.label,
+    dropId: drop!.id,
+    periods: intent.periods.map((p) => ({
+      claimAfter: p.claimAfter,
+      root: p.root,
+      shard: p.shard,
+      payouts: p.payouts.map((x) => ({ address: x.address, amount: x.amount, memberId: null })),
+    })),
+  });
 }
 
 /** The events of one payroll, in order, replayed into a store: its trie can then be rebuilt. */

@@ -3,7 +3,7 @@
 // see them; a payroll is reached through the treasury that funded it, so an id from another
 // organization answers 404 like one that does not exist.
 import type { PayrollLeaf, PayrollPeriod, PayrollPeriodDetail } from "@khoom/model";
-import { and, count, desc, eq, inArray, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, sql, sum } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import {
   accounts,
@@ -64,7 +64,10 @@ async function periodsOf(
     .select({ id: transactions.id, txHash: transactions.txHash })
     .from(transactions)
     .where(
-      and(eq(transactions.kind, "payroll_funding"), inArray(transactions.txHash, fundingHashes)),
+      and(
+        inArray(transactions.kind, ["payroll_funding", "reward_funding"]),
+        inArray(transactions.txHash, fundingHashes),
+      ),
     );
   const fundingOf = new Map(fundings.map((f) => [f.txHash, f.id]));
   const reclaims = await db
@@ -118,7 +121,8 @@ export async function organizationPayrolls(
     .select({ payroll: payrolls, organizationId: accounts.organizationId, accountId: accounts.id })
     .from(payrolls)
     .innerJoin(accounts, eq(accounts.id, payrolls.ownerAccount))
-    .where(eq(accounts.organizationId, organizationId))
+    // A drop's payrolls are on its own page, not among the months.
+    .where(and(eq(accounts.organizationId, organizationId), isNull(payrolls.dropId)))
     .orderBy(desc(payrolls.claimAfter), payrolls.id);
   return periodsOf(db, rows);
 }

@@ -10,6 +10,7 @@ import type {
   PayrollFundingRequest,
   PreviewTransaction,
   ReclaimRequest,
+  RewardFundingRequest,
   SettingsChangeRequest,
   SpendRequest,
   TransactionPreview,
@@ -27,7 +28,9 @@ import {
   loadOutputs,
   minLovelace,
   PaymentError,
+  parseRewardCsv,
   payrollScript,
+  prepareDropFunding,
   preparePayment,
   preparePayrollFunding,
   SETTINGS_TOKEN_NAME,
@@ -67,12 +70,13 @@ import {
   userWallets,
 } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { type FeeConfig, payrollFee } from "../payroll/fee.ts";
+import { displayDecimals, dropFee, type FeeConfig, payrollFee } from "../payroll/fee.ts";
 import { payrollRootOf } from "../payroll/store.ts";
 import {
   type PayrollFundingIntent,
   type ProposalIntent,
   type ReclaimIntent,
+  type RewardFundingIntent,
   refKeyOf,
   type SettingsChangeIntent,
   type SpendIntent,
@@ -340,7 +344,10 @@ const mapPaymentError = (error: unknown): never => {
         : error.code === "INSUFFICIENT_TREASURY_FUNDS"
           ? 422
           : 400;
-    throw apiError(status, error.code, error.message);
+    const lines = error.details.lines;
+    throw apiError(status, error.code, error.message, {
+      ...(Array.isArray(lines) ? { lines: lines.map(Number) } : {}),
+    });
   }
   throw error;
 };
@@ -733,6 +740,150 @@ async function preparePayrollFundingProposal(
   return { intent, digest: prepared.digest };
 }
 
+/**
+ * Prepares a reward drop for review (REWARDS-PLAN §2): the CSV parsed and checked line by line,
+ * each total split over the unlock dates, one payroll output per unlock date and shard, then the
+ * Khoom fee, then the treasury's change. The rows are kept in the intent.
+ */
+async function prepareRewardFundingProposal(
+  chain: Chain,
+  ctx: ProposalContext,
+  request: RewardFundingRequest,
+  fee: FeeConfig | null,
+  approverMemberIds?: readonly string[],
+) {
+  const rules = spendRulesOf(ctx.stored, chain.networkId);
+  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  if (request.schedule.firstUnlock < todayUtc()) {
+    throw apiError(400, "INVALID_SCHEDULE", "The first unlock must be today or later.");
+  }
+  const label = request.label.trim();
+  if (!label) throw apiError(400, "INVALID_LABEL", "Give the drop a name.");
+  const decimals = displayDecimals(fee, request.unit);
+  const priced = dropFee(fee, request.unit);
+
+  let prepared: Awaited<ReturnType<typeof prepareDropFunding>>;
+  let rows: ReturnType<typeof parseRewardCsv>;
+  try {
+    rows = parseRewardCsv(request.csv, decimals);
+    prepared = await prepareDropFunding({
+      treasury: { hash: ctx.account.scriptHash, address: ctx.account.address },
+      payrollHash: payrollScript().hash,
+      unit: request.unit,
+      rows,
+      schedule: request.schedule,
+      fee: priced ? { address: priced.address, amount: priced.amount } : null,
+      utxos: ctx.utxos,
+      reserved: ctx.reserved,
+      networkId: chain.networkId,
+      coinsPerUtxoSize: ctx.coinsPerUtxoSize,
+    });
+  } catch (error) {
+    return mapPaymentError(error);
+  }
+  const outflow = accountOutflow(ctx.account.scriptHash, prepared.inputs, prepared.outputs);
+  const [violation] = spendRuleViolations(rules, { now: BigInt(Date.now()), outflow });
+  if (violation) throw spendRuleRefusal(violation);
+  await requireRulesRegistered(chain, ctx.stored.spendRules ?? []);
+
+  const outputs = storeOutputs(prepared.outputs, chain.networkId);
+  const settingsRef = {
+    txHash: ctx.settingsUtxo.input.txHash,
+    outputIndex: ctx.settingsUtxo.input.outputIndex,
+  };
+  const inputs = prepared.inputs.map(storedInput);
+  const unlocks = new Map<string, { total: bigint; payrolls: number }>();
+  for (const d of prepared.drops) {
+    const u = unlocks.get(d.unlock) ?? { total: 0n, payrolls: 0 };
+    unlocks.set(d.unlock, { total: u.total + d.total, payrolls: u.payrolls + 1 });
+  }
+  const largest = [...rows]
+    .sort((a, b) => (a.amount === b.amount ? a.line - b.line : a.amount > b.amount ? -1 : 1))
+    .slice(0, 10)
+    .map((r) => ({ line: r.line, address: r.address, amount: r.amount.toString() }));
+  const schedule = {
+    firstUnlock: request.schedule.firstUnlock,
+    unlocks: request.schedule.unlocks,
+    everyMonths: request.schedule.everyMonths,
+  };
+  const summary = {
+    kind: "reward_funding" as const,
+    unit: request.unit,
+    decimals,
+    label,
+    schedule,
+    recipients: prepared.recipients,
+    total: prepared.total.toString(),
+    unlocks: [...unlocks].map(([date, u]) => ({
+      date,
+      total: u.total.toString(),
+      payrolls: u.payrolls,
+    })),
+    shards: prepared.shards,
+    largest,
+    depositPerPayroll: (prepared.drops[0]?.deposit ?? 0n).toString(),
+    fee:
+      priced && prepared.fee
+        ? {
+            address: priced.address,
+            amount: priced.amount.toString(),
+            usd: priced.usd,
+            accompanyingLovelace: prepared.fee.accompanyingLovelace.toString(),
+          }
+        : null,
+    treasuryDebit: amountsView(prepared.debit),
+    treasuryRemainder: amountsView(prepared.remainder),
+    purpose: label,
+  };
+  const keys = participants.map((i) => ctx.stored.signers[i]!.key);
+  const previewHash = previewHashOf({
+    kind: "reward_funding",
+    request: summary,
+    keys,
+    settingsRef,
+    inputs,
+    outputs,
+  });
+  const intent: RewardFundingIntent = {
+    version: 1,
+    kind: "reward_funding",
+    purpose: label,
+    request: {
+      unit: request.unit,
+      schedule,
+      label,
+      decimals,
+      recipients: prepared.recipients,
+      total: prepared.total.toString(),
+    },
+    periods: prepared.drops.map((d) => ({
+      claimAfter: d.claimAfter.toString(),
+      unlockIndex: d.unlockIndex,
+      shard: d.shard,
+      root: d.root,
+      deposit: d.deposit.toString(),
+      payouts: d.payouts.map((p) => ({
+        line: p.line,
+        address: p.address,
+        amount: p.amount.toString(),
+      })),
+    })),
+    fee: priced
+      ? { address: priced.address, amount: priced.amount.toString(), usd: priced.usd }
+      : null,
+    settingsRef,
+    settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
+    settingsSnapshot: ctx.stored,
+    participants,
+    proposerIndex: ctx.proposerIndex,
+    inputs,
+    outputs,
+    previewHash,
+    summary,
+  };
+  return { intent, digest: prepared.digest };
+}
+
 /** What a UTxO holds plus another, by unit. */
 function sumValues(...values: ReturnType<typeof utxoValue>[]) {
   const out: ReturnType<typeof utxoValue> = { lovelace: 0n };
@@ -932,6 +1083,8 @@ async function prepare(
       );
     case "reclaim":
       return prepareReclaimProposal(db, chain, ctx, body.request, body.approverMemberIds);
+    case "reward_funding":
+      return prepareRewardFundingProposal(chain, ctx, body.request, fee, body.approverMemberIds);
   }
 }
 

@@ -34,6 +34,7 @@ import {
   ReclaimRequest,
   ReclaimSummary,
 } from "./payroll.ts";
+import { RewardFundingRequest, RewardFundingSummary } from "./rewards.ts";
 import { TransactionKind, TransactionStatus, WalletContext } from "./transactions.ts";
 
 /**
@@ -106,6 +107,11 @@ export const PreviewTransaction = Type.Union([
     request: ReclaimRequest,
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),
+  Type.Object({
+    kind: Type.Literal("reward_funding"),
+    request: RewardFundingRequest,
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
+  }),
 ]);
 export type PreviewTransaction = Static<typeof PreviewTransaction>;
 
@@ -135,6 +141,12 @@ export const CreateTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("reclaim"),
     request: ReclaimRequest,
+    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  }),
+  Type.Object({
+    kind: Type.Literal("reward_funding"),
+    request: RewardFundingRequest,
     approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),
@@ -190,11 +202,10 @@ export const SettingsChangeSummary = Type.Object({
 });
 export type SettingsChangeSummary = Static<typeof SettingsChangeSummary>;
 
-/** Kinds without a summary of their own yet (treasury creation, claims, rewards, swaps). */
+/** Kinds without a summary of their own yet (treasury creation, claims, swaps). */
 export const OtherSummary = Type.Object({
   kind: Type.Union([
     Type.Literal("account_create"),
-    Type.Literal("reward_funding"),
     Type.Literal("swap"),
     Type.Literal("claim"),
   ]),
@@ -207,6 +218,7 @@ export const ProposalSummary = Type.Union([
   SettingsChangeSummary,
   PayrollFundingSummary,
   ReclaimSummary,
+  RewardFundingSummary,
   OtherSummary,
 ]);
 export type ProposalSummary = Static<typeof ProposalSummary>;
@@ -244,6 +256,7 @@ export const TransactionPreview = Type.Object({
     Type.Literal("settings_change"),
     Type.Literal("payroll_funding"),
     Type.Literal("reclaim"),
+    Type.Literal("reward_funding"),
   ]),
   summary: ProposalSummary,
   /** The approving group: exactly `threshold` signers, the proposer first. */

@@ -32,6 +32,9 @@ import { listTransactions, transactionDetail } from "../transactions/views.ts";
 const TransactionParams = Type.Object({ id: Uuid });
 const AccountParams = Type.Object({ accountId: Uuid });
 
+/** A drop carries its CSV: up to 10,000 lines, about 1.1 MB (Fastify's default limit is 1 MiB). */
+const PROPOSAL_BODY_LIMIT = 4 * 1024 * 1024;
+
 export const transactionRoutes: FastifyPluginAsyncTypebox<{ fee?: FeeConfig | null }> = async (
   app,
   opts,
@@ -49,6 +52,7 @@ export const transactionRoutes: FastifyPluginAsyncTypebox<{ fee?: FeeConfig | nu
   app.post(
     "/api/accounts/:accountId/transactions/preview",
     {
+      bodyLimit: PROPOSAL_BODY_LIMIT,
       schema: {
         params: AccountParams,
         body: PreviewTransaction,
@@ -67,6 +71,7 @@ export const transactionRoutes: FastifyPluginAsyncTypebox<{ fee?: FeeConfig | nu
   app.post(
     "/api/accounts/:accountId/transactions",
     {
+      bodyLimit: PROPOSAL_BODY_LIMIT,
       schema: {
         params: AccountParams,
         body: CreateTransaction,

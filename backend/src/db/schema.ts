@@ -393,6 +393,29 @@ export const reservedUtxos = pgTable(
  * their foreign keys never cascade.
  */
 
+/**
+ * A reward drop (docs/REWARDS-PLAN.md): one confirmed `reward_funding` and the payrolls it
+ * created, one per unlock date and shard. Written when the funding confirms, never changed.
+ */
+export const rewardDrops = pgTable("reward_drops", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  label: text("label").notNull(),
+  unit: text("unit").notNull(),
+  /** `{ firstUnlock, unlocks, everyMonths }`. */
+  schedule: jsonb("schedule").notNull(),
+  recipientCount: integer("recipient_count").notNull(),
+  /** Every recipient's amount together, in `unit`. */
+  total: numeric("total", { precision: 30, scale: 0 }).notNull(),
+  fundingTransactionId: uuid("funding_transaction_id")
+    .notNull()
+    .unique()
+    .references(() => transactions.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const payrolls = pgTable(
   "payrolls",
   {
@@ -423,6 +446,8 @@ export const payrolls = pgTable(
      * reclaims through Khoom stop until someone looks. Null while history and chain agree.
      */
     outOfSync: text("out_of_sync"),
+    /** The drop it belongs to; null for a payroll run's month. */
+    dropId: uuid("drop_id").references(() => rewardDrops.id),
   },
   (t) => [
     check("payrolls_status_check", sql`${t.status} IN ('open', 'emptied', 'reclaimed')`),

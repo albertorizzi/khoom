@@ -64,6 +64,13 @@
       "when": 1797013708669,
       "tag": "0008_payroll_out_of_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797025181460,
+      "tag": "0009_reward_drops",
+      "breakpoints": true
     }
   ]
 }

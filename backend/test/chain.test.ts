@@ -17,6 +17,7 @@ import {
   createChainIfConfigured,
   isNotFound,
   providerConfigOf,
+  registrationOf,
 } from "../src/chain/provider.ts";
 import { loadEnv } from "../src/env.ts";
 import { testApp } from "./helpers/app.ts";
@@ -350,5 +351,17 @@ describe("confirm and boot", () => {
       { encoding: "utf8" },
     );
     expect(out.trim()).toBe("preprod,http://root,mine");
+  });
+});
+
+describe("stake registration", () => {
+  it("reads `registered`, and never takes an undelegated credential for an unregistered one", () => {
+    // Demeter's answer for a rule's credential, registered and delegated nowhere.
+    expect(registrationOf({ active: false, active_epoch: 330, registered: true })).toBe(true);
+    expect(registrationOf({ active: false, registered: false })).toBe(false);
+    expect(registrationOf({ active: true })).toBe(true);
+    expect(registrationOf({ active: false })).toBeNull();
+    expect(registrationOf({ stake_address: "stake_test1…" })).toBeNull();
+    expect(registrationOf(null)).toBeNull();
   });
 });

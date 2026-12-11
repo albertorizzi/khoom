@@ -312,7 +312,29 @@ never rebuilt, and approvals arriving after the build are refused
 void every Cardano witness.
 
 Spend rules run as withdrawals. A rule script the backend does not know how
-to execute is refused explicitly (`UNSUPPORTED_SPEND_RULE`), never dropped.
+to execute, or a configuration its script cannot read, is refused explicitly
+(`UNSUPPORTED_SPEND_RULE`), never dropped.
+
+The backend runs the rules' own checks when it prepares a payment (preview
+and publication alike), so no approval is collected for a spend the chain
+would refuse:
+
+- `unlock_after`: refused while the current time is before the unlock time
+  (`FUNDS_LOCKED`). The final transaction's validity range starts at the
+  unlock time, which the rule reads on chain; a build before it is refused
+  the same way.
+- `spend_limit`: the net outflow of the treasury, counted as the rule does
+  (the approved inputs at the treasury's payment credential minus the outputs
+  back to it), must not exceed the lovelace cap, nor the token cap when one
+  is set (`SPEND_LIMIT_EXCEEDED`). For a token payment the lovelace that goes
+  with the token counts against the lovelace cap.
+- Every rule's stake credential must be registered on the network, since the
+  ledger refuses a withdrawal from an unregistered one
+  (`SPEND_RULE_NOT_REGISTERED`). A rule has no parameters: it is registered
+  once per network for every treasury (`just register-rules-preprod submit`),
+  and its `publish` accepts nothing but the registration, so it stays
+  registered. A provider that does not report registration (Yaci Store) is
+  not refused here.
 
 ### Settings change
 
@@ -452,6 +474,7 @@ Proposal refusals, each with a message the dApp shows as is:
 | `WALLET_MISMATCH`, `WALLET_TOO_POOR`, `PAYER_INPUT_RESERVED` | the wallet is not the proposer's Cardano key, cannot pay fee and collateral, or offers an input another proposal reserved |
 | `SETTINGS_CHANGED`, `INPUTS_SPENT`, `TRANSACTION_EXPIRED` | the proposal has expired for that reason (also its `error_code`) |
 | `UNSUPPORTED_SPEND_RULE`, `SETTINGS_TOPUP_REQUIRED` | a spend rule Khoom cannot run; a new settings datum larger than the settings output's lovelace allows |
+| `FUNDS_LOCKED`, `SPEND_LIMIT_EXCEEDED`, `SPEND_RULE_NOT_REGISTERED` | an `unlock_after` rule whose time has not come; a payment over a `spend_limit` cap; a rule whose stake credential is not registered on the network |
 
 ## States
 

@@ -29,12 +29,15 @@ export type FakeChain = Chain & {
   submitted: string[];
   /** Makes the next submit fail like an unreachable node. */
   failSubmit: { next: boolean; error?: unknown };
+  /** Reward addresses `stakeRegistered` reports as not registered; any other is registered. */
+  unregistered: Set<string>;
 };
 
 export function fakeChain(): FakeChain {
   const confirmed = new Set<string>();
   const submitted: string[] = [];
   const failSubmit: { next: boolean; error?: unknown } = { next: false };
+  const unregistered = new Set<string>();
   const statuses = new Map<string, TxStatus>();
   const utxos = new Map<string, UTxO[]>();
   const tip = { slot: unixTimeToEnclosingSlot(Date.now(), SLOT_CONFIG_NETWORK.preprod) };
@@ -78,6 +81,7 @@ export function fakeChain(): FakeChain {
     tip,
     submitted,
     failSubmit,
+    unregistered,
     confirm: async (txHash) => {
       const status = statuses.get(txHash);
       return confirmed.has(txHash) || status === "valid" || status === "included";
@@ -86,6 +90,7 @@ export function fakeChain(): FakeChain {
     txStatus: async (txHash) =>
       statuses.get(txHash) ?? (confirmed.has(txHash) ? "valid" : "absent"),
     tipSlot: async () => tip.slot,
+    stakeRegistered: async (rewardAddress) => !unregistered.has(rewardAddress),
   };
 }
 

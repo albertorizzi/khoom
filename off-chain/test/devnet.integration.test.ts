@@ -163,8 +163,8 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
     );
     builder = new TxBuilder({ network, provider });
     [alice, bob, carol, dave] = await Promise.all(["alice", "bob", "carol", "dave"].map(member));
-    // The faucet fails while another test file uses it (the GiftCard test
-    // runs in parallel on the same devnet): retry.
+    // A top-up can still be refused, or time out, on a busy devnet: retry.
+    // (Test files no longer share the faucet at once: see vitest.config.ts.)
     for (let attempt = 1; ; attempt++) {
       try {
         await provider.addressTopup(alice.address, "20000");

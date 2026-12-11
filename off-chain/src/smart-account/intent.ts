@@ -297,6 +297,13 @@ export function publishRedeemer(witnesses: Witness[], deadline: bigint): PData {
   return constr(3, [witnesses.map(witnessData), int(deadline)]);
 }
 
+/**
+ * Redeemer of the certificate that registers the account's own stake
+ * credential. `publish` accepts `RegisterCredential` without reading it, but
+ * it must still decode as an `AccountRedeemer`: `Publish` with no witnesses.
+ */
+export const registerStakeRedeemer: PData = publishRedeemer([], 0n);
+
 /** How many approvals a set of witnesses and Cardano signatures gives. */
 export function approvals(signers: Signer[], witnesses: Witness[], cardanoSigners: string[]): number {
   const cardano = signers.filter(

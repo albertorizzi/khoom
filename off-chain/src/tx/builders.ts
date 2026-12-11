@@ -18,6 +18,7 @@ import {
   executeRedeemer,
   normaliseWitnesses,
   outputsHash,
+  registerStakeRedeemer,
   spendRedeemer,
   validateSettings,
   type AccountSettings,
@@ -91,6 +92,11 @@ export function treasurySpend(
  * the settings as inline datum. `creator` (a Cardano member of the new
  * settings) signs. Call before adding other outputs, or pass `outputIndex`.
  * Funds are not needed here: send them to the account address at any time.
+ *
+ * `registerStake`: also register the stake credential Script(hash) in the
+ * same transaction (every spend withdraws 0 from it), so creating an
+ * account takes one transaction and one signature. The creator pays the
+ * stake deposit (`keyDeposit`, refundable).
  */
 export function smartAccountCreate(
   tx: MeshTxBuilder,
@@ -103,6 +109,8 @@ export function smartAccountCreate(
     /** Lovelace locked with the NFT (min-ADA), default 2 ADA. */
     lovelace?: bigint;
     outputIndex?: number;
+    /** Register the account's stake credential in this transaction too. */
+    registerStake?: boolean;
     networkId: 0 | 1;
   },
 ): MeshTxBuilder {
@@ -121,8 +129,27 @@ export function smartAccountCreate(
     .mintingScript(a.script.code)
     .mintRedeemerValue(serialiseHex(createAccountRedeemer(a.outputIndex ?? 0)), "CBOR");
   addOutput(tx, settingsOutput(a.script, a.address, a.settings, a.lovelace ?? 2_000_000n), a.networkId);
+  if (a.registerStake) registerScriptStake(tx, { script: a.script, redeemer: registerStakeRedeemer });
   tx.requiredSignerHash(a.creator);
   return tx;
+}
+
+/**
+ * Registers the stake credential Script(hash) of a script: an account
+ * (`registerStakeRedeemer`; at creation prefer `smartAccountCreate` with
+ * `registerStake`) or a spend rule (its `publish` ignores the redeemer:
+ * any Data). Conway registration certificates carry the deposit, so the
+ * script witnesses them; nobody signs. Fails on chain if the credential is
+ * already registered.
+ */
+export function registerScriptStake(
+  tx: MeshTxBuilder,
+  a: { script: { code: string; rewardAddress: string }; redeemer: PData },
+): MeshTxBuilder {
+  return tx
+    .registerStakeCertificate(a.script.rewardAddress)
+    .certificateScript(a.script.code, "V3")
+    .certificateRedeemerValue(serialiseHex(a.redeemer), "CBOR");
 }
 
 /** The output holding the settings NFT. */

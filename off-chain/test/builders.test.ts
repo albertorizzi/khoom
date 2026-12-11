@@ -18,6 +18,7 @@ import {
   createAccountRedeemer,
   executeRedeemer,
   outputsHash,
+  registerStakeRedeemer,
   spendDigest,
   type AccountSettings,
 } from "../src/smart-account/intent.js";
@@ -26,6 +27,7 @@ import {
   datumHash,
   payrollClaim,
   payrollCreate,
+  registerScriptStake,
   smartAccountCreate,
   smartAccountExecute,
   smartAccountUpdateSettings,
@@ -136,6 +138,47 @@ describe("transaction builders", () => {
     expect(b.outputs[0]!.amount).toContainEqual({ unit: script.hash + SETTINGS_TOKEN_NAME, quantity: "1" });
     expect(JSON.stringify(b.outputs[0]!.datum)).toContain(serialiseHex(accountSettingsData(SETTINGS)));
     expect(b.requiredSignatures).toEqual([ALICE]);
+    expect(b.certificates).toEqual([]);
+  });
+
+  it("smart account: create with registerStake also registers Script(h), witnessed by the account", () => {
+    const script = smartAccountScript(SEED, 0);
+    const address = smartAccountAddress(script.hash, "self");
+    const seed = utxo(SEED.txHash, SEED.index, toBech32(ALICE_ADDRESS, 0), 10_000_000n);
+    const b = body(
+      smartAccountCreate(new MeshTxBuilder(), {
+        script, seed, settings: SETTINGS, address, creator: ALICE, registerStake: true, networkId: 0,
+      }),
+    );
+    // Everything else is the plain creation.
+    expect(JSON.stringify(b.mints)).toContain(serialiseHex(createAccountRedeemer(0)));
+    expect(b.outputs).toHaveLength(1);
+    expect(b.requiredSignatures).toEqual([ALICE]);
+    expect(b.certificates).toHaveLength(1);
+    expect(b.certificates[0]).toMatchObject({
+      type: "ScriptCertificate",
+      certType: { type: "RegisterStake", stakeKeyAddress: script.rewardAddress },
+      scriptSource: { type: "Provided", script: { code: script.code, version: "V3" } },
+      redeemer: { data: { type: "CBOR", content: serialiseHex(registerStakeRedeemer) } },
+    });
+  });
+
+  it("smart account: the registration redeemer decodes as AccountRedeemer Publish, no witnesses", () => {
+    // Publish { witnesses: [], deadline: 0 } = constr 3 [[], 0]
+    expect(serialiseHex(registerStakeRedeemer)).toBe(serialiseHex(constr(3, [[], int(0)])));
+  });
+
+  it("registerScriptStake: a rule's stake registration, with the given redeemer", () => {
+    const rule = ruleScript("spend_limit", 0);
+    const b = body(registerScriptStake(new MeshTxBuilder(), { script: rule, redeemer: 0n }));
+    expect(b.certificates).toHaveLength(1);
+    expect(b.certificates[0]).toMatchObject({
+      type: "ScriptCertificate",
+      certType: { type: "RegisterStake", stakeKeyAddress: rule.rewardAddress },
+      scriptSource: { type: "Provided", script: { code: rule.code, version: "V3" } },
+      redeemer: { data: { type: "CBOR", content: serialiseHex(0n) } },
+    });
+    expect(b.requiredSignatures).toEqual([]);
   });
 
   it("smart account: create refuses invalid settings, another address or a non-member creator", () => {

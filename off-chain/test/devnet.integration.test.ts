@@ -8,7 +8,8 @@
 //   2. payroll owned by the treasury: create, batch claim by a relayer,
 //      take the rest back with the treasury's signatures;
 //   3. multichain smart account (Cardano + Bitcoin + Ethereum): create it
-//      (mint the settings NFT), register its stake credential, deposit,
+//      (mint the settings NFT and register its stake credential in one
+//      transaction), register the spend_limit rule's credential, deposit,
 //      spend 3-of-3 with real BTC/ETH signatures, refuse a missing
 //      signature, approve a DeFi datum, change the settings to 2-of-3 with
 //      a spend_limit rule, then spend within and over the limit.
@@ -46,6 +47,7 @@ import {
   payrollClaim,
   payrollCreate,
   payrollReclaim,
+  registerScriptStake,
   settingsOutput,
   smartAccountCreate,
   smartAccountExecute,
@@ -337,14 +339,11 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
     let accountBech32: string;
     let settings: AccountSettings;
 
-    /** Registers a script's stake credential; already registered is fine (the devnet keeps state). */
-    async function registerStake(s: { code: string; rewardAddress: string }, redeemer: string) {
+    /** Registers a rule's stake credential; already registered is fine (a persistent devnet keeps it). */
+    async function registerRule(rule: ReturnType<typeof ruleScript>) {
       try {
         const register = await withCollateral(
-          builder()
-            .registerStakeCertificate(s.rewardAddress)
-            .certificateScript(s.code, "V3")
-            .certificateRedeemerValue(redeemer, "CBOR"),
+          registerScriptStake(builder(), { script: rule, redeemer: 0n }),
           await collateral(alice),
         )
           .changeAddress(alice.address)
@@ -375,7 +374,10 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
       ];
       settings = { signers, threshold: 3, spendRules: [] };
 
-      // 1. Alice creates the account: a fresh UTxO of hers is the seed.
+      // 1. Alice creates the account: a fresh UTxO of hers is the seed. The
+      //    same transaction registers its stake credential Script(h): every
+      //    spend runs a withdraw-zero from it, so the spends below fail if
+      //    the registration is missing (nothing else registers it).
       const seedHash = await payFrom(alice, alice.address, 5n * ADA);
       const seed = (await utxosAt(alice.address)).find(
         (u) => u.input.txHash === seedHash && lovelaceOf([u]) === 5n * ADA,
@@ -384,7 +386,9 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
       const address = smartAccountAddress(script.hash, "self");
       accountBech32 = toBech32(address, 0);
       const create = await withCollateral(
-        smartAccountCreate(builder(), { script, seed, settings, address, creator: alice.keyHash, networkId: 0 }),
+        smartAccountCreate(builder(), {
+          script, seed, settings, address, creator: alice.keyHash, registerStake: true, networkId: 0,
+        }),
         await collateral(alice),
       )
         .changeAddress(alice.address)
@@ -392,11 +396,10 @@ describe.skipIf(!enabled)("devnet (Yaci DevKit)", { timeout: CHAIN_TIMEOUT }, ()
         .complete();
       await signAndSubmit(create, [alice]);
 
-      // 2. Register the stake credentials of the account and of the
-      //    spend_limit rule: every spend runs them as withdraw-zero.
-      await registerStake(script, serialiseHex(constr(2)));
+      // 2. Register the spend_limit rule's stake credential: once a rule is
+      //    in the settings, every spend runs it as withdraw-zero.
       limit = ruleScript("spend_limit", 0);
-      await registerStake(limit, serialiseHex(0n));
+      await registerRule(limit);
 
       // 3. Deposit: a plain payment to the account address.
       await payFrom(alice, accountBech32, 50n * ADA);

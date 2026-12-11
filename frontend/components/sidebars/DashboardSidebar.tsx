@@ -50,7 +50,7 @@ const PERSONAL: Item[] = [
 
 /** An organization's pages, filtered by what this member may see. */
 function organizationItems(organization: OrganizationSummary): Item[] {
-  const { id, roles, treasuryAddress } = organization;
+  const { id, roles, treasuryCount } = organization;
   return [
     {
       href: `/o/${id}`,
@@ -59,11 +59,11 @@ function organizationItems(organization: OrganizationSummary): Item[] {
       tooltip: "What is set up and what is missing",
     },
     { href: `/o/${id}/members`, label: "Members", icon: Users, tooltip: "People and invitations" },
-    ...(treasuryAddress || roles.isAdmin
+    ...(treasuryCount > 0 || roles.isAdmin
       ? [
           {
             href: `/o/${id}/treasury`,
-            label: treasuryAddress ? "Treasury" : "Create treasury",
+            label: treasuryCount > 0 ? "Treasury" : "Create treasury",
             icon: Landmark,
             tooltip: "The multisig smart account",
           } as Item,

@@ -16,6 +16,7 @@ import { invitationMatchKey } from "../auth/address.ts";
 import { invitations, members, organizations, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { requireMembership } from "../organizations/access.ts";
+import { treasuryCounts } from "../organizations/treasuries.ts";
 import { toInvitation, toMember, toSummary } from "../organizations/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
 
@@ -83,7 +84,7 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
           })
           .returning();
         if (!member) throw new Error("the admin was not created");
-        return toSummary(organization, member);
+        return toSummary(organization, member, 0);
       });
     },
   );
@@ -98,7 +99,13 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         .innerJoin(organizations, eq(organizations.id, members.organizationId))
         .where(eq(members.userId, sessionUserId(request)))
         .orderBy(organizations.createdAt);
-      return rows.map((r) => toSummary(r.organization, r.member));
+      const counts = await treasuryCounts(
+        db,
+        rows.map((r) => r.organization.id),
+      );
+      return rows.map((r) =>
+        toSummary(r.organization, r.member, counts.get(r.organization.id) ?? 0),
+      );
     },
   );
 
@@ -111,7 +118,8 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
         request.params.id,
         sessionUserId(request),
       );
-      return toSummary(organization, member);
+      const counts = await treasuryCounts(db, [organization.id]);
+      return toSummary(organization, member, counts.get(organization.id) ?? 0);
     },
   );
 

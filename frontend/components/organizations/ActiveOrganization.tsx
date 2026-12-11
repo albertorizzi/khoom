@@ -5,7 +5,7 @@
 //
 // It is a context and not a store because it is derived state: the URL says which
 // organization, the query cache says what it is. Nothing here is a second source of truth —
-// `roles` and `treasuryAddress` come from `GET /api/organizations/:id` and change when the
+// `roles` and `treasuryCount` come from `GET /api/organizations/:id` and change when the
 // API says they changed.
 
 import type { OrganizationSummary } from "@khoom/model";

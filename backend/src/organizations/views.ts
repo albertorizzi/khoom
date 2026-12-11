@@ -23,11 +23,15 @@ function salaryOf(row: {
     : null;
 }
 
-export function toSummary(organization: OrganizationRow, member: MemberRow): OrganizationSummary {
+export function toSummary(
+  organization: OrganizationRow,
+  member: MemberRow,
+  treasuryCount: number,
+): OrganizationSummary {
   return {
     id: organization.id,
     name: organization.name,
-    treasuryAddress: organization.treasuryAddress,
+    treasuryCount,
     createdAt: organization.createdAt.toISOString(),
     roles: { isAdmin: member.isAdmin, isSigner: member.isSigner, isEmployee: member.isEmployee },
   };

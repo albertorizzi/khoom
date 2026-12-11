@@ -9,6 +9,7 @@ import {
 } from "@khoom/off-chain";
 import type { FastifyInstance } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
+import { accounts } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
 import {
   BTC_ADDRESS,
@@ -123,6 +124,29 @@ describe("organizations", () => {
     expect(res.statusCode).toBe(403);
     expect(res.json().code).toBe("WALLET_NOT_LINKED");
     expect((await send(app, "GET", "/api/organizations", admin)).json()).toEqual([]);
+  });
+
+  it("counts only the active treasuries of an organization", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    expect(org.treasuryCount).toBe(0);
+    const row = (n: number, status: "creating" | "active" | "failed") => ({
+      organizationId: org.id,
+      name: `Treasury ${n}`,
+      parameters: {},
+      settings: {},
+      scriptHash: n.toString(16).padStart(56, "0"),
+      address: `${SCRIPT_ADDRESS}-${n}`,
+      network: "preprod",
+      status,
+    });
+    await harness.db
+      .insert(accounts)
+      .values([row(1, "active"), row(2, "active"), row(3, "creating"), row(4, "failed")]);
+    const one = await send(app, "GET", `/api/organizations/${org.id}`, admin);
+    expect((one.json() as OrganizationSummary).treasuryCount).toBe(2);
+    const list = await send(app, "GET", "/api/organizations", admin);
+    expect((list.json() as OrganizationSummary[])[0]?.treasuryCount).toBe(2);
   });
 
   it("makes their creator an admin, and lists them for their members only", async () => {

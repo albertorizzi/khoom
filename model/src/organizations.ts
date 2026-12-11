@@ -40,8 +40,8 @@ const Handle = Type.String({ minLength: 1, maxLength: 80 });
 export const Organization = Type.Object({
   id: Uuid,
   name: Type.String({ minLength: 1 }),
-  /** Address of the treasury (`smart_account`), once created. */
-  treasuryAddress: Type.Union([Address, Type.Null()]),
+  /** How many active treasuries (`smart_account`) the organization has. */
+  treasuryCount: Type.Integer({ minimum: 0 }),
   createdAt: IsoDateTime,
 });
 export type Organization = Static<typeof Organization>;

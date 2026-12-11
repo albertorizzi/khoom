@@ -26,7 +26,7 @@
 | M3 | Treasury creation (R3, R5) | M2 | `[~]` API, dApp and e2e in; three-person preprod run left |
 | M4 | Proposals and co-signing (R4) | M3 | `[x]` green on the devnet end to end and on preprod (`just smoke-preprod submit`); a browser pass of the new screens remains |
 | M5 | Payroll (R6) | M4 | `[~]` backend of runs, claims, reclaims and the chain follower in (P1–P6), devnet walk-through and measurement (P7), My salary page (P9), payroll admin page (P8); preprod run done (`just payroll-preprod`); browser walk-throughs and a token run left |
-| M6 | Rewards and vesting (R7) | M5 | `[ ]` |
+| M6 | Rewards and vesting (R7) | M5 | `[~]` backend, dApp screens, devnet e2e, preprod run and the 1,000,000-row measurement in; browser walk-through left |
 | M7 | Preprod deployment, demo, README (R9) | M4 (min.) | `[~]` shared staging up on Coolify, spend rules registered on preprod |
 | M8 | DeFi swap (R8) | M4 | `[ ]` |
 
@@ -216,12 +216,23 @@ Reuses `payroll` and M5 almost entirely; the new work is the CSV and the scale.
 
 | # | Lane | Task | Depends on | State |
 |---|---|---|---|---|
-| M6.1 | BE | CSV upload (`address,amount`), validation, totals, trie build off-chain | M5.2 | `[ ]` |
-| M6.2 | BE | Drop funding as an M4 intent (`reward_funding`): one UTxO per unlock date, `shard` for very large drops | M6.1, M5.3 | `[ ]` |
-| M6.3 | BE | Recipient claims with no invitation: lookup by connected address across drops | M5.4 | `[ ]` |
-| M6.4 | FE | Drop wizard: CSV, schedule, review, propose | M6.2 | `[ ]` |
-| M6.5 | FE | Recipient page: my rewards, unlocked vs locked, claim | M6.3 | `[ ]` |
-| M6.6 | OFF | Measurement: one transaction for a 10-row and a 1,000,000-row CSV, numbers recorded | M6.2 | `[ ]` |
+| M6.1 | BE | CSV upload (`address,amount`), validation, totals, trie build off-chain | M5.2 | `[x]` |
+| M6.2 | BE | Drop funding as an M4 intent (`reward_funding`): one UTxO per unlock date, `shard` for very large drops | M6.1, M5.3 | `[x]` |
+| M6.3 | BE | Recipient claims with no invitation: lookup by connected address across drops | M5.4 | `[x]` |
+| M6.4 | FE | Drop wizard: CSV, schedule, review, propose | M6.2 | `[~]` built (`/o/<id>/rewards/new`, drops list and detail); browser walk-through left |
+| M6.5 | FE | Recipient page: my rewards, unlocked vs locked, claim | M6.3 | `[~]` built (`/rewards`); browser walk-through left |
+| M6.6 | OFF | Measurement: one transaction for a 10-row and a 1,000,000-row CSV, numbers recorded | M6.2 | `[x]` funding 322 B / 0.174 ADA for both; claim 6.3 → 6.9 kB; REWARDS-PLAN §8.2 |
+
+> Done (11 Dec): off-chain `parseRewardCsv`, `unlockDates`, `splitVesting`, `prepareDropFunding`
+> (`off-chain/src/payroll/drop.ts`); `reward_funding` proposals with the flat fee, `reward_drops`
+> and `payrolls.drop_id` (migration 0009); claims by a wallet of the leaf's payment key, with no
+> membership (`payroll_leaves.payment_key`, migration 0010); `GET /api/organizations/:id/drops`,
+> `GET /api/drops/:dropId`; a drop in the devnet e2e and in `just payroll-preprod` (links in
+> REWARDS-PLAN §8.1). M6.6: `npm run measure:drop -w off-chain` on the devnet, numbers in
+> REWARDS-PLAN §8.2.
+>
+> Plan: drops as `reward_funding` proposals, the CSV, vesting, shards, claims by wallet without an
+> invitation, and what 1,000,000 rows means off chain: [`REWARDS-PLAN.md`](REWARDS-PLAN.md).
 
 ---
 

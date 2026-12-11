@@ -99,6 +99,29 @@ the proposer, Cardano witnesses). One run pays one asset for 1 to 12 months.
    exists before confirmation; a failed or expired run leaves nothing. A
    settings change of the treasury voids a run not sent yet, like a payment.
 
+### Create a reward drop
+
+A **drop** pays a list of addresses, not members, from a treasury: one
+`reward_funding` proposal, the same flow as a run ([REWARDS-PLAN](../docs/REWARDS-PLAN.md)).
+On chain it is the same `payroll` validator and datum.
+
+1. The admin sends the CSV text (`address,amount` in display units), the
+   asset, the schedule (`firstUnlock`, `unlocks` 1–24, `everyMonths` 1, 3,
+   6 or 12) and a label. The backend parses it (`parseRewardCsv`) and keeps
+   the rows in the intent; errors carry the CSV's line numbers. At most
+   10,000 rows.
+2. `prepareDropFunding` (off-chain) splits each total evenly over the
+   unlock dates (the remainder on the last), spreads the recipients over
+   `ceil(n / 500)` shards (the same shard at every date), and builds the
+   approved outputs: one payroll output per unlock date and shard, every
+   shard of the first date first, at most 24; then the fee output; then the
+   change. Recipients must be key addresses of the network, each once, and
+   every ADA tranche must reach an output's minimum.
+3. On confirmation, in one database transaction: the `reward_drops` row,
+   and for each output what a run records (`created` event, `payrolls` row
+   with `drop_id` and `shard`, its `payroll_leaves` with no `member_id`).
+4. Reclaim is per payroll UTxO, as for a run.
+
 ### Claim (by the beneficiary)
 
 Khoom runs no relayer (decided 10 Dec): each beneficiary claims from their
@@ -142,9 +165,12 @@ claim, a reclaim), re-read the chain, append what happened, and plan again.
 The API (`backend/src/routes/payrolls.ts`, `backend/src/payroll/claims.ts`):
 
 - `GET /api/me/claims`: every leaf of the caller, in every organization,
-  with its state (`upcoming`, `claimable`, `in_flight`, `claimed`,
+  salaries (by membership) and rewards (by the payment key of one of the
+  caller's wallets: a drop's leaves have no member), with its state (`upcoming`, `claimable`, `in_flight`, `claimed`,
   `reclaimed`) and the caller's claim transaction.
-- `POST /api/payrolls/:payrollId/claims` with the wallet context: refuses
+- `POST /api/payrolls/:payrollId/claims` with the wallet context: a drop's
+  leaf is claimable by a caller with a wallet of the leaf's payment key (the
+  validator pays the leaf's address whoever submits). Refuses
   `NOT_A_BENEFICIARY`, `ALREADY_CLAIMED`, `PAYROLL_CLOSED`,
   `NOT_YET_CLAIMABLE`, `PAYROLL_OUT_OF_SYNC` (the chain does not hold the
   recorded UTxO and root), `CLAIM_IN_FLIGHT` with `retryAfter` (the end of

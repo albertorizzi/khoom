@@ -15,6 +15,7 @@ import { useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { ReclaimSummaryView, RunSummary } from "@/components/payroll/PayrollSummaries";
+import { DropSummary } from "@/components/rewards/DropSummary";
 import { ProposalAction } from "@/components/transactions/ProposalAction";
 import { Fact, SignerName } from "@/components/transactions/ProposalParts";
 import { SettingsDiff } from "@/components/transactions/SettingsChangeFlow";
@@ -39,6 +40,7 @@ import { errorMessage } from "@/lib/errors";
 import { explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
 import { payrollHref, periodHref } from "@/lib/payroll";
+import { dropHref, rewardsHref } from "@/lib/rewards";
 import {
   approvalsLine,
   isMine,
@@ -233,14 +235,32 @@ function SummarySection({
       </>
     );
   }
+  if (summary.kind === "reward_funding") {
+    return (
+      <>
+        <DropSummary
+          summary={summary}
+          treasuryName={account.name}
+          title="Reward drop"
+          rewardsHref={rewardsHref(organization.id)}
+        />
+        <TimingSection detail={detail} />
+      </>
+    );
+  }
   if (summary.kind === "reclaim") {
     return (
       <>
         <ReclaimSummaryView
           summary={summary}
           treasuryName={account.name}
-          title="Take back unclaimed salaries"
-          payrollHref={periodHref(organization.id, summary.payrollId)}
+          title="Take back unclaimed"
+          payrollHref={
+            summary.dropId
+              ? dropHref(organization.id, summary.dropId)
+              : periodHref(organization.id, summary.payrollId)
+          }
+          people={summary.dropId ? "recipients" : "employees"}
         />
         <TimingSection detail={detail} />
       </>

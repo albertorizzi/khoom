@@ -330,9 +330,8 @@ export const transactionSignatures = pgTable(
       .notNull()
       .references(() => transactions.id, { onDelete: "cascade" }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
-    memberId: uuid("member_id")
-      .notNull()
-      .references(() => members.id, { onDelete: "cascade" }),
+    /** Null for the witness of a drop's claimant, who need not be a member: `user_id` says who. */
+    memberId: uuid("member_id").references(() => members.id, { onDelete: "cascade" }),
     kind: signatureKind("kind").notNull(),
     signature: text("signature").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -393,6 +392,29 @@ export const reservedUtxos = pgTable(
  * their foreign keys never cascade.
  */
 
+/**
+ * A reward drop (docs/REWARDS-PLAN.md): one confirmed `reward_funding` and the payrolls it
+ * created, one per unlock date and shard. Written when the funding confirms, never changed.
+ */
+export const rewardDrops = pgTable("reward_drops", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  label: text("label").notNull(),
+  unit: text("unit").notNull(),
+  /** `{ firstUnlock, unlocks, everyMonths }`. */
+  schedule: jsonb("schedule").notNull(),
+  recipientCount: integer("recipient_count").notNull(),
+  /** Every recipient's amount together, in `unit`. */
+  total: numeric("total", { precision: 30, scale: 0 }).notNull(),
+  fundingTransactionId: uuid("funding_transaction_id")
+    .notNull()
+    .unique()
+    .references(() => transactions.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const payrolls = pgTable(
   "payrolls",
   {
@@ -423,6 +445,8 @@ export const payrolls = pgTable(
      * reclaims through Khoom stop until someone looks. Null while history and chain agree.
      */
     outOfSync: text("out_of_sync"),
+    /** The drop it belongs to; null for a payroll run's month. */
+    dropId: uuid("drop_id").references(() => rewardDrops.id),
   },
   (t) => [
     check("payrolls_status_check", sql`${t.status} IN ('open', 'emptied', 'reclaimed')`),
@@ -442,11 +466,17 @@ export const payrollLeaves = pgTable(
     beneficiaryBech32: text("beneficiary_bech32").notNull(),
     amount: numeric("amount", { precision: 30, scale: 0 }).notNull(),
     memberId: uuid("member_id").references(() => members.id),
+    /**
+     * The payment key hash of the address, null for a script address: a drop's leaf has no
+     * member, and is claimed by a wallet of this key. Null in leaves recorded before drops.
+     */
+    paymentKey: text("payment_key"),
   },
   (t) => [
     primaryKey({ columns: [t.payrollId, t.beneficiary] }),
     check("payroll_leaves_amount_check", sql`${t.amount} > 0`),
     index("payroll_leaves_by_member").on(t.memberId),
+    index("payroll_leaves_by_payment_key").on(t.paymentKey),
   ],
 );
 

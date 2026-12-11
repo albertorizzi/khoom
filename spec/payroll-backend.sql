@@ -86,6 +86,20 @@ CREATE TABLE approvals (
 -- members have UUID ids there, so owner_account is a UUID. No foreign key of the
 -- history tables cascades: a cascading delete or SET NULL would hit the
 -- append-only triggers.
+-- A reward drop: one confirmed reward_funding and the payrolls it created
+-- (one per unlock date and shard). Written at confirmation, never changed.
+CREATE TABLE reward_drops (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id      UUID NOT NULL REFERENCES accounts(id),
+  label           TEXT NOT NULL,
+  unit            TEXT NOT NULL,          -- 'lovelace' or policy id + asset name
+  schedule        JSONB NOT NULL,         -- { firstUnlock, unlocks, everyMonths }
+  recipient_count INT NOT NULL,
+  total           NUMERIC(30, 0) NOT NULL,
+  funding_transaction_id UUID NOT NULL UNIQUE REFERENCES transactions(id),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE payrolls (
   id            TEXT PRIMARY KEY,      -- "<txHash>#<index>" of the first UTxO
   owner_account BIGINT REFERENCES accounts(id),
@@ -98,6 +112,7 @@ CREATE TABLE payrolls (
   locked_value  JSONB NOT NULL,        -- assets locked at creation
   label         TEXT,                  -- e.g. 'salaries 2027-03', 'rewards Q1'
   shard         INT,                   -- shard number when a period is split
+  drop_id       UUID REFERENCES reward_drops(id), -- NULL for a payroll run's month
   -- derived from the events; kept for queries
   status        TEXT NOT NULL CHECK (status IN ('open', 'emptied', 'reclaimed')),
   live_utxo     TEXT,                  -- "<txHash>#<index>", NULL when closed
@@ -111,6 +126,7 @@ CREATE TABLE payroll_leaves (
   beneficiary_bech32 TEXT NOT NULL,
   amount        NUMERIC(30, 0) NOT NULL CHECK (amount > 0),
   member_id     UUID REFERENCES members(id),
+  payment_key   TEXT,                  -- payment key hash; a drop's leaf is claimed by it
   PRIMARY KEY (payroll_id, beneficiary)
 );
 
@@ -147,6 +163,7 @@ CREATE TABLE payroll_removed_leaves (
 CREATE INDEX payroll_events_by_payroll ON payroll_events (payroll_id, seq);
 CREATE INDEX payrolls_by_live_utxo ON payrolls (live_utxo);
 CREATE INDEX payroll_leaves_by_member ON payroll_leaves (member_id);
+CREATE INDEX payroll_leaves_by_payment_key ON payroll_leaves (payment_key);
 
 -- Enforce append-only on the history tables.
 CREATE FUNCTION forbid_change() RETURNS trigger LANGUAGE plpgsql AS $$

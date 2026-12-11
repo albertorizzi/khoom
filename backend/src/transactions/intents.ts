@@ -4,6 +4,7 @@
 import type {
   PayrollFundingSummary,
   ReclaimSummary,
+  RewardFundingSummary,
   SettingsChangeSummary,
   SpendRuleSpec,
   SpendSummary,
@@ -76,6 +77,38 @@ export type PayrollFundingIntent = ProposalBase & {
   summary: PayrollFundingSummary;
 };
 
+/** One payout of a drop's payroll output: the recipient's tranche of that unlock date. */
+export type StoredDropPayout = { line: number; address: string; amount: string };
+
+/**
+ * A reward drop: one payroll output per unlock date and shard (every shard of the first date
+ * first), then the fee, then the treasury's change. Period `i` is output `i`.
+ */
+export type RewardFundingIntent = ProposalBase & {
+  kind: "reward_funding";
+  request: {
+    unit: string;
+    schedule: { firstUnlock: string; unlocks: number; everyMonths: number };
+    label: string;
+    /** How the CSV's amounts were read. */
+    decimals: number;
+    recipients: number;
+    /** In `unit`'s smallest unit. */
+    total: string;
+  };
+  periods: {
+    /** POSIX ms, the unlock date at 00:00 UTC. */
+    claimAfter: string;
+    unlockIndex: number;
+    shard: number;
+    root: string;
+    deposit: string;
+    payouts: StoredDropPayout[];
+  }[];
+  fee: { address: string; amount: string; usd: string } | null;
+  summary: RewardFundingSummary;
+};
+
 /**
  * Taking a payroll back: the treasury input of `ProposalBase` (for the account's signatures) plus
  * the payroll UTxO, an extra script input the digest does not list.
@@ -97,7 +130,8 @@ export type ProposalIntent =
   | SpendIntent
   | SettingsChangeIntent
   | PayrollFundingIntent
-  | ReclaimIntent;
+  | ReclaimIntent
+  | RewardFundingIntent;
 
 export type PayrollProposalIntent = PayrollFundingIntent | ReclaimIntent;
 
@@ -131,7 +165,13 @@ export type BuildInfo = {
   missing: { keyHash: string; roles: string[] }[];
 };
 
-export const PROPOSAL_KINDS = ["spend", "settings_change", "payroll_funding", "reclaim"] as const;
+export const PROPOSAL_KINDS = [
+  "spend",
+  "settings_change",
+  "payroll_funding",
+  "reclaim",
+  "reward_funding",
+] as const;
 
 export function isProposal(kind: string): kind is ProposalIntent["kind"] {
   return (PROPOSAL_KINDS as readonly string[]).includes(kind);

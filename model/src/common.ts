@@ -50,5 +50,7 @@ export const ApiError = Type.Object({
   message: Type.String(),
   /** When asking again may succeed, for a refusal that only lasts a while (`CLAIM_IN_FLIGHT`). */
   retryAfter: Type.Optional(IsoDateTime),
+  /** The lines of an uploaded file at fault (a drop's CSV), for the dApp to point at them. */
+  lines: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }))),
 });
 export type ApiError = Static<typeof ApiError>;

@@ -34,7 +34,8 @@
     "test": "vitest run --passWithNoTests",
     "vectors": "tsx scripts/gen-vectors.ts",
     "treasury": "tsx src/treasury-cli.ts",
-    "addresses": "tsx scripts/addresses.ts"
+    "addresses": "tsx scripts/addresses.ts",
+    "measure:drop": "node --max-old-space-size=12000 --import tsx scripts/measure-drop.ts"
   },
   "dependencies": {
     "@aiken-lang/merkle-patricia-forestry": "^1.3.1",

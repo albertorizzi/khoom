@@ -22,7 +22,7 @@ import {
   toLedgerAssets,
   valueOf as utxoValue,
 } from "@khoom/off-chain";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { build } from "../chain/builder.ts";
 import { ChainError, chainGuard } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
@@ -37,6 +37,7 @@ import {
   payrolls,
   reservedUtxos,
   transactions,
+  userWallets,
 } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
 import { freeWallet, isReservationConflict } from "../transactions/build.ts";
@@ -77,31 +78,68 @@ type PayrollRow = typeof payrolls.$inferSelect;
 const isPending = (status: string) => (PENDING_STATUSES as readonly string[]).includes(status);
 const isLive = (status: string) => isPending(status) || status === "confirmed";
 
+/** The payment key hashes of the caller's Cardano wallets. */
+async function walletKeysOf(db: DbOrTx, userId: string): Promise<string[]> {
+  const rows = await db
+    .select({ key: userWallets.key })
+    .from(userWallets)
+    .where(and(eq(userWallets.userId, userId), eq(userWallets.chain, "cardano")));
+  return rows.map((r) => r.key.toLowerCase());
+}
+
 /**
- * The payroll, and the caller's leaf in it. A caller outside the payroll's organization gets the
- * same 404 as for a payroll that does not exist; a member without a leaf, NOT_A_BENEFICIARY.
+ * The payroll, and the caller's leaf in it. A salary is the caller's through their membership;
+ * a drop's leaf has no member and is the caller's when one of their wallets has its payment key
+ * (REWARDS-PLAN §2.5). A caller outside a salary's organization gets the same 404 as for a
+ * payroll that does not exist; a caller without a leaf, NOT_A_BENEFICIARY.
  */
 async function requireLeaf(db: DbOrTx, payrollId: string, userId: string) {
   const [found] = await db
     .select({ payroll: payrolls, organizationId: accounts.organizationId, member: members })
     .from(payrolls)
     .innerJoin(accounts, eq(accounts.id, payrolls.ownerAccount))
-    .innerJoin(
+    .leftJoin(
       members,
       and(eq(members.organizationId, accounts.organizationId), eq(members.userId, userId)),
     )
     .where(eq(payrolls.id, payrollId));
-  if (!found) throw apiError(404, "PAYROLL_NOT_FOUND", "There is no such payroll.");
+  if (!found || (!found.payroll.dropId && !found.member)) {
+    throw apiError(404, "PAYROLL_NOT_FOUND", "There is no such payroll.");
+  }
+  if (found.payroll.dropId) {
+    const keys = await walletKeysOf(db, userId);
+    const leaves =
+      keys.length === 0
+        ? []
+        : await db
+            .select()
+            .from(payrollLeaves)
+            .where(
+              and(eq(payrollLeaves.payrollId, payrollId), inArray(payrollLeaves.paymentKey, keys)),
+            )
+            .orderBy(payrollLeaves.beneficiary);
+    if (leaves.length === 0) {
+      throw apiError(403, "NOT_A_BENEFICIARY", "This drop pays none of your wallets.");
+    }
+    // Two addresses of one key (different stake parts) are two leaves: the first unclaimed.
+    const removed = await db
+      .select({ beneficiary: payrollRemovedLeaves.beneficiary })
+      .from(payrollRemovedLeaves)
+      .where(eq(payrollRemovedLeaves.payrollId, payrollId));
+    const gone = new Set(removed.map((r) => r.beneficiary));
+    const leaf = leaves.find((l) => !gone.has(l.beneficiary)) ?? leaves[0]!;
+    return { payroll: found.payroll, organizationId: found.organizationId, leaf };
+  }
   const [leaf] = await db
     .select()
     .from(payrollLeaves)
     .where(
-      and(eq(payrollLeaves.payrollId, payrollId), eq(payrollLeaves.memberId, found.member.id)),
+      and(eq(payrollLeaves.payrollId, payrollId), eq(payrollLeaves.memberId, found.member!.id)),
     );
   if (!leaf) {
     throw apiError(403, "NOT_A_BENEFICIARY", "This payroll pays no salary of yours.");
   }
-  return { ...found, leaf };
+  return { payroll: found.payroll, organizationId: found.organizationId, leaf };
 }
 
 /** The pending transaction holding a UTxO, if any. */
@@ -185,7 +223,8 @@ export async function createClaim(
         eq(payrollRemovedLeaves.beneficiary, leaf.beneficiary),
       ),
     );
-  if (removed) throw apiError(409, "ALREADY_CLAIMED", "You have already claimed this salary.");
+  const what = payroll.dropId ? "reward" : "salary";
+  if (removed) throw apiError(409, "ALREADY_CLAIMED", `You have already claimed this ${what}.`);
   if (payroll.status !== "open" || !payroll.liveUtxo) {
     throw apiError(
       409,
@@ -205,7 +244,7 @@ export async function createClaim(
     throw apiError(
       409,
       "NOT_YET_CLAIMABLE",
-      `This salary can be claimed from ${paydayOf(payroll.claimAfter)}, 00:00 UTC.`,
+      `This ${what} can be claimed from ${paydayOf(payroll.claimAfter)}, 00:00 UTC.`,
     );
   }
 
@@ -412,19 +451,41 @@ export async function discardClaim(
   });
 }
 
-/** Every salary of the caller, in every organization, newest payday first. */
+/**
+ * Every salary and reward of the caller, in every organization, newest date first: salaries by
+ * membership, a drop's leaves by the payment key of one of the caller's wallets.
+ */
 export async function myClaims(db: Db, userId: string): Promise<MyClaim[]> {
-  const rows = await db
-    .select({
-      payroll: payrolls,
-      leaf: payrollLeaves,
-      organization: { id: organizations.id, name: organizations.name },
-    })
+  const columns = {
+    payroll: payrolls,
+    leaf: payrollLeaves,
+    organization: { id: organizations.id, name: organizations.name },
+  };
+  const salaries = await db
+    .select(columns)
     .from(payrollLeaves)
     .innerJoin(members, and(eq(members.id, payrollLeaves.memberId), eq(members.userId, userId)))
     .innerJoin(payrolls, eq(payrolls.id, payrollLeaves.payrollId))
-    .innerJoin(organizations, eq(organizations.id, members.organizationId))
-    .orderBy(desc(payrolls.claimAfter), payrolls.id);
+    .innerJoin(organizations, eq(organizations.id, members.organizationId));
+  const keys = await walletKeysOf(db, userId);
+  const rewards =
+    keys.length === 0
+      ? []
+      : await db
+          .select(columns)
+          .from(payrollLeaves)
+          .innerJoin(payrolls, eq(payrolls.id, payrollLeaves.payrollId))
+          .innerJoin(accounts, eq(accounts.id, payrolls.ownerAccount))
+          .innerJoin(organizations, eq(organizations.id, accounts.organizationId))
+          .where(and(inArray(payrollLeaves.paymentKey, keys), isNotNull(payrolls.dropId)));
+  const rows = [...salaries, ...rewards].sort((a, b) =>
+    a.payroll.claimAfter === b.payroll.claimAfter
+      ? a.payroll.id.localeCompare(b.payroll.id) ||
+        a.leaf.beneficiary.localeCompare(b.leaf.beneficiary)
+      : a.payroll.claimAfter > b.payroll.claimAfter
+        ? -1
+        : 1,
+  );
   if (rows.length === 0) return [];
   const ids = [...new Set(rows.map((r) => r.payroll.id))];
 
@@ -478,6 +539,8 @@ export async function myClaims(db: Db, userId: string): Promise<MyClaim[]> {
     else state = "claimable";
     return {
       payrollId: payroll.id,
+      source: payroll.dropId ? ("reward" as const) : ("salary" as const),
+      dropId: payroll.dropId,
       organization,
       label: payroll.label,
       payday: paydayOf(payroll.claimAfter),

@@ -70,17 +70,8 @@ export function payrollFee(
 ): PayrollFee | null {
   if (!config?.address) return null;
   const { discount, perMonth, total } = feeCents(months, employees);
-  let amount: bigint;
-  if (unit === "lovelace") {
-    const microUsdPerAda = scaled(config.adaUsd, 6);
-    if (microUsdPerAda === null) return null;
-    // cents → micro-USD (× 10⁴), → lovelace (× 10⁶ / micro-USD per ADA), rounded up.
-    amount = ceilDiv(total * 10_000n * 1_000_000n, microUsdPerAda);
-  } else {
-    const decimals = config.usdTokens[unit];
-    if (decimals === undefined) return null;
-    amount = ceilDiv(total * 10n ** BigInt(decimals), 100n);
-  }
+  const amount = inAsset(config, unit, total);
+  if (amount === null) return null;
   return {
     address: config.address,
     amount,
@@ -88,6 +79,40 @@ export function payrollFee(
     usdPerMonth: dollars(perMonth),
     discount,
   };
+}
+
+/** `cents` USD in `unit`'s smallest unit, rounded up; null for an asset with no USD price. */
+function inAsset(config: FeeConfig, unit: string, cents: bigint): bigint | null {
+  if (unit === "lovelace") {
+    const microUsdPerAda = scaled(config.adaUsd, 6);
+    if (microUsdPerAda === null) return null;
+    // cents → micro-USD (× 10⁴), → lovelace (× 10⁶ / micro-USD per ADA), rounded up.
+    return ceilDiv(cents * 10_000n * 1_000_000n, microUsdPerAda);
+  }
+  const decimals = config.usdTokens[unit];
+  if (decimals === undefined) return null;
+  return ceilDiv(cents * 10n ** BigInt(decimals), 100n);
+}
+
+/** The flat fee of a reward drop (REWARDS-PLAN §2.7), USD cents. */
+export const DROP_FEE_CENTS = 2_000n;
+
+/** The fee of a drop paid in `unit`, or null: no configuration, or no USD price for the asset. */
+export function dropFee(
+  config: FeeConfig | null,
+  unit: string,
+): { address: string; amount: bigint; usd: string } | null {
+  if (!config?.address) return null;
+  const amount = inAsset(config, unit, DROP_FEE_CENTS);
+  return amount === null ? null : { address: config.address, amount, usd: dollars(DROP_FEE_CENTS) };
+}
+
+/**
+ * How a drop's CSV writes amounts of `unit`: ADA with 6 decimals, a token with the decimals
+ * configured for its USD price, any other token in base units.
+ */
+export function displayDecimals(config: FeeConfig | null, unit: string): number {
+  return unit === "lovelace" ? 6 : (config?.usdTokens[unit] ?? 0);
 }
 
 /** Reads `KHOOM_FEE_TOKENS`: `unit:decimals` pairs, comma-separated. */

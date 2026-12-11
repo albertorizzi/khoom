@@ -17,7 +17,7 @@ import { approvals, transactionSignatures, transactions, userWallets } from "../
 import { apiError } from "../errors.ts";
 import { isProposal, type ProposalIntent } from "./intents.ts";
 import { approvalMessageOf } from "./proposals.ts";
-import { requireTransaction, type TransactionRow } from "./service.ts";
+import { requireMember, requireTransaction, type TransactionRow } from "./service.ts";
 
 /** The 64-byte signature of `message` by `key` on `chain`, or null when it is not theirs. */
 export function normaliseApproval(
@@ -52,7 +52,9 @@ export async function addApproval(
   input: { transactionId: string; userId: string; signature: string },
   refresh: (row: TransactionRow) => Promise<TransactionRow>,
 ): Promise<TransactionRow> {
-  const { transaction, member } = await requireTransaction(db, input.transactionId, input.userId);
+  const found = await requireTransaction(db, input.transactionId, input.userId);
+  const { transaction } = found;
+  const member = requireMember(found.member);
   // Expiry and inputs spent elsewhere are settled first: an approval of a dead proposal is refused.
   const current = await refresh(transaction);
   return db.transaction(async (tx) => {

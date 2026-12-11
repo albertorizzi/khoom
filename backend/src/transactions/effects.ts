@@ -5,8 +5,13 @@ import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accountMembers, accounts, approvals, reservedUtxos, transactions } from "../db/schema.ts";
 import { recordClaim } from "../payroll/claims.ts";
-import { appendReclaimed, networkIdOf, recordFunding } from "../payroll/store.ts";
-import type { ReclaimIntent, SettingsChangeIntent } from "./intents.ts";
+import {
+  appendReclaimed,
+  networkIdOf,
+  recordDropFunding,
+  recordFunding,
+} from "../payroll/store.ts";
+import { PROPOSAL_KINDS, type ReclaimIntent, type SettingsChangeIntent } from "./intents.ts";
 
 type Row = typeof transactions.$inferSelect;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -92,7 +97,7 @@ const settingsChange: TransactionEffects = {
         and(
           eq(transactions.accountId, row.accountId),
           ne(transactions.id, row.id),
-          inArray(transactions.kind, ["spend", "settings_change", "payroll_funding", "reclaim"]),
+          inArray(transactions.kind, [...PROPOSAL_KINDS]),
           inArray(transactions.status, ["awaiting_approvals", "awaiting_signatures"]),
           isNull(transactions.error),
           isNull(transactions.submittedAt),
@@ -113,6 +118,11 @@ const settingsChange: TransactionEffects = {
  */
 const payrollFunding: TransactionEffects = {
   confirmed: recordFunding,
+};
+
+/** A drop, like a run, exists only once its funding is on chain. */
+const rewardFunding: TransactionEffects = {
+  confirmed: recordDropFunding,
 };
 
 /**
@@ -146,6 +156,7 @@ const EFFECTS: Partial<Record<TransactionKind, TransactionEffects>> = {
   account_create: accountCreate,
   settings_change: settingsChange,
   payroll_funding: payrollFunding,
+  reward_funding: rewardFunding,
   claim,
   reclaim,
 };

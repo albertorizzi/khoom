@@ -97,6 +97,8 @@ export type PayrollFundingSummary = Static<typeof PayrollFundingSummary>;
 export const ReclaimSummary = Type.Object({
   kind: Type.Literal("reclaim"),
   payrollId: UtxoRef,
+  /** The drop the payroll belongs to; absent or null for a payroll month. */
+  dropId: Type.Optional(Type.Union([Uuid, Type.Null()])),
   label: Type.Union([Type.String(), Type.Null()]),
   payday: PayDate,
   unit: AssetUnit,
@@ -176,6 +178,10 @@ export type ClaimState = Static<typeof ClaimState>;
 
 export const MyClaim = Type.Object({
   payrollId: UtxoRef,
+  /** A salary (by membership) or a reward drop's tranche (by a wallet of the leaf's key). */
+  source: Type.Union([Type.Literal("salary"), Type.Literal("reward")]),
+  /** The drop, for a reward; `label` is its name. */
+  dropId: Type.Union([Uuid, Type.Null()]),
   organization: Type.Object({ id: Uuid, name: Type.String() }),
   label: Type.Union([Type.String(), Type.Null()]),
   payday: PayDate,

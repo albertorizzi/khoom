@@ -10,7 +10,9 @@
 // one within it, its final transaction running both rule scripts. Last, payroll: the first
 // treasury funds two months of salaries for two employees, approved by Alice and Eve; each
 // employee claims this month's salary from their own wallet, one while the other's claim holds
-// the payroll UTxO, and the backend refuses a second claim and a claim before payday.
+// the payroll UTxO, and the backend refuses a second claim and a claim before payday. Then a
+// reward drop: the same treasury pays a CSV of two addresses in two monthly unlocks, and a
+// recipient who is no member of the organization claims the first from their wallet.
 //
 // The chain is the real one the server would create from the environment, pointed at the
 // devnet. Runs only when INDEXER_URL and YACI_ADMIN_URL are set (`just test-integration` sets
@@ -24,6 +26,7 @@ import type {
   MyClaim,
   OrganizationSummary,
   PayrollFundingSummary,
+  RewardFundingSummary,
   TransactionDetail,
   TransactionPreview,
   TreasuryAccount,
@@ -42,7 +45,7 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Chain, createChain } from "../src/chain/provider.ts";
-import { members, payrolls, userWallets } from "../src/db/schema.ts";
+import { members, payrolls, rewardDrops, userWallets } from "../src/db/schema.ts";
 import { testApp } from "./helpers/app.ts";
 import { ethKey, ethPublicKeyOf, signInCardano, signInEthereum } from "./helpers/auth.ts";
 import {
@@ -702,5 +705,95 @@ describe.skipIf(!enabled)("treasury walk-through (Yaci devnet)", { timeout: CHAI
     expect(month).toMatchObject({ status: "emptied", liveUtxo: null });
     const [later] = await harness.db.select().from(payrolls).where(eq(payrolls.id, nextMonth));
     expect(later).toMatchObject({ status: "open", liveUtxo: nextMonth });
+  });
+
+  it("funds a reward drop, and a recipient who is no member claims from their wallet", async () => {
+    if (!operations) throw new Error("the treasury was not created");
+    account = operations;
+    // Dan is no member of Acme: he signs in with the wallet the CSV names. The other recipient
+    // is an address nobody here holds.
+    const dan = await freshWallet();
+    const other = await freshWallet();
+    await fundAddress(chain, operations.address, 100);
+    await fundAddress(chain, dan.address, 20);
+
+    // 1. Alice proposes the drop, approved by her and Eve: 6 and 4 ADA over two monthly unlocks.
+    const today = new Date().toISOString().slice(0, 10);
+    const request = {
+      unit: "lovelace",
+      csv: `address,amount\n${dan.address},6\n${other.address},4\n`,
+      schedule: { firstUnlock: today, unlocks: 2, everyMonths: 1 },
+      label: "Contributors",
+    };
+    const approvers = [ids.alice, ids.eve];
+    const previewRes = await send("POST", `/api/accounts/${operations.id}/transactions/preview`, {
+      kind: "reward_funding",
+      request,
+      approverMemberIds: approvers,
+    });
+    expect(previewRes.statusCode, previewRes.body).toBe(200);
+    const reviewed = previewRes.json() as TransactionPreview;
+    const summary = reviewed.summary as RewardFundingSummary;
+    expect(summary.unlocks.map((u) => u.total)).toEqual([
+      (5n * ADA).toString(),
+      (5n * ADA).toString(),
+    ]);
+    // USD 20 at 0.50 USD per ADA.
+    expect(summary.fee?.amount).toBe((40n * ADA).toString());
+    const createRes = await send("POST", `/api/accounts/${operations.id}/transactions`, {
+      kind: "reward_funding",
+      request,
+      approverMemberIds: approvers,
+      previewHash: reviewed.previewHash,
+    });
+    expect(createRes.statusCode, createRes.body).toBe(200);
+    const proposal = createRes.json() as TransactionDetail;
+
+    // 2. Eve approves, Alice prepares and signs: one transaction locks both unlocks.
+    const eveCookie = await link(ids.eve, () => signInEthereum(app, EVE_KEY), ETH_SIGNER);
+    const approved = await send(
+      "POST",
+      `/api/transactions/${proposal.id}/approvals`,
+      { signature: ethereumWalletSign(EVE_KEY, proposal.approvalMessage as string) },
+      eveCookie,
+    );
+    expect(approved.statusCode, approved.body).toBe(200);
+    const before = await treasuryLovelace();
+    const built = await prepare(proposal.id);
+    const signed = await send("POST", `/api/transactions/${proposal.id}/witnesses`, {
+      witness: await alice.signTx(built.cbor),
+    });
+    expect(signed.statusCode, signed.body).toBe(200);
+    const debit = BigInt(summary.treasuryDebit.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+    const funding = await confirmed(proposal.id, before - debit);
+    const [drop] = await harness.db.select().from(rewardDrops);
+    expect(drop).toMatchObject({ label: "Contributors", recipientCount: 2 });
+    const first = `${funding.txHash}#0`;
+    const second = `${funding.txHash}#1`;
+
+    // 3. Dan signs in: the first unlock is claimable, the second upcoming.
+    const danCookie = await signInCardano(app, dan);
+    const mine = await claimsOf(danCookie);
+    expect(mine.map((c) => [c.payrollId, c.source, c.state])).toEqual([
+      [second, "reward", "upcoming"],
+      [first, "reward", "claimable"],
+    ]);
+
+    // 4. He claims the first from his wallet: 3 ADA at his address, exactly.
+    const danBefore = lovelaceOf(await chain.utxosAt(dan.address));
+    const res = await askClaim(first, dan, danCookie);
+    expect(res.statusCode, res.body).toBe(200);
+    const claim = res.json() as TransactionDetail;
+    const [payout] = deserializeTx(builtOf(claim).cbor).body().outputs();
+    expect(payout?.address().toBech32()).toBe(dan.address);
+    expect(payout?.amount().coin()).toBe(3n * ADA);
+    await signClaim(claim, dan, danCookie);
+    const danAfter = await until(
+      "Dan's reward",
+      async () => lovelaceOf(await chain.utxosAt(dan.address)),
+      (n) => n !== danBefore,
+    );
+    expect(danAfter).toBe(danBefore + 3n * ADA - BigInt(builtOf(claim).fee));
+    expect((await claimsOf(danCookie)).find((c) => c.payrollId === first)?.state).toBe("claimed");
   });
 });

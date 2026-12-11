@@ -31,7 +31,14 @@ export type PaymentErrorCode =
   | "INVALID_MONTHS"
   | "INVALID_PAYDAY"
   | "INVALID_PAYOUT_ADDRESS"
-  | "DUPLICATE_PAYOUT_ADDRESS";
+  | "DUPLICATE_PAYOUT_ADDRESS"
+  // reward drops
+  | "INVALID_CSV"
+  | "AMOUNT_TOO_PRECISE"
+  | "DUPLICATE_RECIPIENT"
+  | "TOO_MANY_RECIPIENTS"
+  | "INVALID_SCHEDULE"
+  | "TOO_MANY_OUTPUTS";
 
 /** A payment that cannot be prepared, with the code the API answers. */
 export class PaymentError extends Error {

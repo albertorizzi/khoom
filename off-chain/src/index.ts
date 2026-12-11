@@ -22,6 +22,7 @@ export * from "./smart-account/payment.js";
 export * from "./smart-account/transaction-check.js";
 export * from "./smart-account/rules.js";
 export * from "./payroll/payroll.js";
+export * from "./payroll/drop.js";
 export * from "./payroll/funding.js";
 export * from "./payroll/decode.js";
 export * from "./backend/payroll-store.js";

@@ -23,7 +23,7 @@ export function apiError(
   statusCode: number,
   code: string,
   message: string,
-  extra: { retryAfter?: Date } = {},
+  extra: { retryAfter?: Date; lines?: number[] } = {},
 ): FastifyError {
   return Object.assign(new Error(message), {
     statusCode,
@@ -70,6 +70,8 @@ export function registerErrorHandler(app: FastifyInstance) {
       const seconds = Math.max(1, Math.ceil((retryAfter.getTime() - Date.now()) / 1000));
       reply.header("retry-after", String(seconds));
     }
+    const lines = (error as { lines?: unknown }).lines;
+    if (Array.isArray(lines) && lines.length > 0) body.lines = lines as number[];
     reply.code(statusCode).send(body);
   });
 }

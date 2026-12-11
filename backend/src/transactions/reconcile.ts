@@ -23,6 +23,7 @@ import {
   RESUBMIT_AFTER_MS,
   refreshTransaction,
   releaseHolds,
+  requireMember,
   requireTransaction,
   resend,
   type TransactionRow,
@@ -313,7 +314,7 @@ export async function discardProposal(
   const { transaction, member } = await requireTransaction(db, input.transactionId, input.userId);
   if (!isProposal(transaction.kind))
     throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such proposal.");
-  if (transaction.proposedBy !== input.userId && !member.isAdmin) {
+  if (transaction.proposedBy !== input.userId && !requireMember(member).isAdmin) {
     throw apiError(403, "NOT_AN_ADMIN", "Only its proposer or an admin can withdraw a proposal.");
   }
   return db.transaction(async (tx) => {

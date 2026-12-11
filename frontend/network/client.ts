@@ -1,6 +1,7 @@
 import { accountsApi } from "./api/accounts";
 import { authApi } from "./api/auth";
 import { claimsApi } from "./api/claims";
+import { dropsApi } from "./api/drops";
 import { healthApi } from "./api/health";
 import { invitationsApi } from "./api/invitations";
 import { organizationsApi } from "./api/organizations";
@@ -12,6 +13,7 @@ export const client = {
   accounts: accountsApi,
   auth: authApi,
   claims: claimsApi,
+  drops: dropsApi,
   health: healthApi,
   invitations: invitationsApi,
   organizations: organizationsApi,

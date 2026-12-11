@@ -22,6 +22,7 @@ import { effectsOf } from "./effects.ts";
 import type { BuildInfo } from "./intents.ts";
 
 export type TransactionRow = typeof transactions.$inferSelect;
+type MemberRow = typeof members.$inferSelect;
 /** The database, or a database transaction: the queries below run in either. */
 export type DbOrTx = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -99,23 +100,34 @@ export async function transactionView(db: DbOrTx, row: TransactionRow) {
  * gets the same 404 as for a transaction that does not exist, so ids cannot be probed. A claim
  * shows a salary: only its claimant and the organization's admins see it.
  */
-export async function requireTransaction(db: DbOrTx, transactionId: string, userId: string) {
+export async function requireTransaction(
+  db: DbOrTx,
+  transactionId: string,
+  userId: string,
+): Promise<{ transaction: TransactionRow; member: MemberRow | null }> {
   const [found] = await db
     .select({ transaction: transactions, member: members })
     .from(transactions)
-    .innerJoin(
+    .leftJoin(
       members,
       and(eq(members.organizationId, transactions.organizationId), eq(members.userId, userId)),
     )
     .where(eq(transactions.id, transactionId));
-  const hidden =
-    found?.transaction.kind === "claim" &&
-    found.transaction.proposedBy !== userId &&
-    !found.member.isAdmin;
-  if (!found || hidden) {
+  // A claim is its claimant's, who need not be a member (a drop's recipient), and the admins'.
+  const claim = found?.transaction.kind === "claim";
+  const visible = claim
+    ? found!.transaction.proposedBy === userId || !!found!.member?.isAdmin
+    : !!found?.member;
+  if (!found || !visible) {
     throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such transaction.");
   }
   return found;
+}
+
+/** The caller's membership, for what only members do (approve, sign as a signer, withdraw). */
+export function requireMember<M>(member: M | null): M {
+  if (!member) throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such transaction.");
+  return member;
 }
 
 /**
@@ -360,7 +372,7 @@ export async function addWitness(
     // A claim is signed by whatever wallet the claimant pays from; anything else by the member's
     // own signing key.
     const claim = locked.kind === "claim";
-    const key = member.signerType === "cardano" ? member.signerKey?.toLowerCase() : undefined;
+    const key = member?.signerType === "cardano" ? member.signerKey?.toLowerCase() : undefined;
     const mine = claim
       ? locked.proposedBy === input.userId
       : !!key && locked.requiredSigners.includes(key);
@@ -377,7 +389,10 @@ export async function addWitness(
       .where(
         and(
           eq(transactionSignatures.transactionId, locked.id),
-          eq(transactionSignatures.memberId, member.id),
+          // A claimant may be no member: who signed is the user.
+          claim
+            ? eq(transactionSignatures.userId, input.userId)
+            : eq(transactionSignatures.memberId, requireMember(member).id),
           eq(transactionSignatures.kind, "cardano_witness"),
         ),
       );
@@ -401,7 +416,7 @@ export async function addWitness(
     await tx.insert(transactionSignatures).values({
       transactionId: locked.id,
       userId: input.userId,
-      memberId: member.id,
+      memberId: member?.id ?? null,
       kind: "cardano_witness",
       signature: input.witness,
     });

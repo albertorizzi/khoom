@@ -1,5 +1,6 @@
-// How an employee's salaries read on screen, from `GET /api/me/claims` (docs/PAYROLL-PLAN.md
-// §7.2). Pure, so the grouping, the dates and the countdown are tested without a page.
+// How an employee's salaries and a recipient's rewards read on screen, from `GET /api/me/claims`
+// (docs/PAYROLL-PLAN.md §7.2, docs/REWARDS-PLAN.md §2.5). Pure, so the grouping, the dates and
+// the countdown are tested without a page.
 
 import type { MyClaim } from "@khoom/model";
 import { assetAmount } from "@/lib/treasury";
@@ -64,8 +65,24 @@ export const heldByColleague = (claim: Pick<MyClaim, "state" | "claimTransaction
 export const claimAmount = (claim: Pick<MyClaim, "unit" | "amount">) =>
   assetAmount({ unit: claim.unit, quantity: claim.amount });
 
-/** The name of a month of salary: the run's label when it has one. */
-export const claimTitle = (claim: Pick<MyClaim, "label">) => claim.label ?? "Salary";
+/** Whether it is a reward drop's tranche rather than a month of salary. */
+export const isReward = (claim: Pick<MyClaim, "source">) => claim.source === "reward";
+
+/** "salary" or "reward": what the claim panel and the rows call it. */
+export const claimNoun = (claim: Pick<MyClaim, "source">) =>
+  isReward(claim) ? "reward" : "salary";
+
+/** The name of a claim: the run's or the drop's label when it has one. */
+export const claimTitle = (claim: Pick<MyClaim, "label" | "source">) =>
+  claim.label ?? (isReward(claim) ? "Reward" : "Salary");
+
+/** What opens the claim: a salary's payday, a reward's unlock date. */
+export const claimDayLabel = (claim: Pick<MyClaim, "source">) =>
+  isReward(claim) ? "Unlocks" : "Payday";
+
+/** Whoever else may hold the same payroll: a colleague, or another recipient of the drop. */
+export const claimOthers = (claim: Pick<MyClaim, "source">) =>
+  isReward(claim) ? "another recipient" : "a colleague";
 
 const payday = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 

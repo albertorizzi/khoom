@@ -8,17 +8,21 @@ import {
   MyClaim,
   PayrollPeriod,
   PayrollPeriodDetail,
+  RewardDrop,
+  RewardDropDetail,
   TransactionDetail,
   UtxoRef,
   Uuid,
 } from "@khoom/model";
 import { Type } from "typebox";
 import { createClaim, myClaims } from "../payroll/claims.ts";
+import { dropDetail, organizationDrops } from "../payroll/drops.ts";
 import { organizationPayrolls, payrollDetail } from "../payroll/views.ts";
 import { sessionUserId } from "../plugins/session.ts";
 import { transactionDetail } from "../transactions/views.ts";
 
 const PayrollParams = Type.Object({ payrollId: UtxoRef });
+const DropParams = Type.Object({ dropId: Uuid });
 const OrganizationParams = Type.Object({ id: Uuid });
 
 export const payrollRoutes: FastifyPluginAsyncTypebox = async (app) => {
@@ -35,6 +39,18 @@ export const payrollRoutes: FastifyPluginAsyncTypebox = async (app) => {
     "/api/organizations/:id/payrolls",
     { schema: { params: OrganizationParams, response: { 200: Type.Array(PayrollPeriod) } } },
     async (request) => organizationPayrolls(db, request.params.id, sessionUserId(request)),
+  );
+
+  app.get(
+    "/api/organizations/:id/drops",
+    { schema: { params: OrganizationParams, response: { 200: Type.Array(RewardDrop) } } },
+    async (request) => organizationDrops(db, request.params.id, sessionUserId(request)),
+  );
+
+  app.get(
+    "/api/drops/:dropId",
+    { schema: { params: DropParams, response: { 200: RewardDropDetail } } },
+    async (request) => dropDetail(db, request.params.dropId, sessionUserId(request)),
   );
 
   app.get(

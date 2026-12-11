@@ -122,7 +122,7 @@ limits are off chain:
 For the hackathon:
 
 1. **Through the API: drops up to 10,000 rows** (§2.2), stored and claimed like payroll.
-2. **M6.6 measures 10 and 1,000,000 rows off chain** (`off-chain/test`), as the P0 probe did:
+2. **M6.6 measures 10 and 1,000,000 rows** (`npm run measure:drop -w off-chain`, on the devnet):
    trie build time, root, the funding transaction's size and fee for both, which must be the same
    within a few bytes. The **claim** does grow with the trie (its proof is longer, about log₁₆ of
    the leaves): also measure a claim against the 1,000,000-leaf trie (proof size, transaction
@@ -217,3 +217,40 @@ the measurement.
 7. Drop fee: USD 20 flat, in the drop's asset.
 8. The test stablecoin for the demo (PRD Q5, M7.4) is still to choose: it decides the token drop
    in R7.
+
+## 8. Results (11 Dec)
+
+### 8.1 Preprod
+
+`just payroll-preprod submit`, 11 Dec, after the payroll steps (PAYROLL-PLAN §8.0.7): a drop of 6
+tADA to Ben and 4 tADA to Alice, two monthly unlocks, proposed and approved by both keys of the
+2-of-2 treasury; Ben, who is no member of the organization, claims the first unlock from his own
+wallet; both unlocks are then taken back.
+
+| Transaction (preprod) | Size | Fee | Link |
+|---|---:|---:|---|
+| Drop, 2 recipients × 2 unlocks, with fee (44.44 tADA, 20 USD) | 7,157 B | 0.543697 ADA | [`8d24631e…`](https://preprod.cardanoscan.io/transaction/8d24631e0a9d94be34981fc8cb08bcef4709aa540c483a1226972dd0d1a55917) |
+| Claim of the first unlock (Ben, from his wallet) | 6,286 B | 0.466368 ADA | [`8ae767b4…`](https://preprod.cardanoscan.io/transaction/8ae767b4fb65352da4e7546e511f6690eaf0f8e22425a39c78de4a63c60f3e0c) |
+| Reclaim of the first unlock (Alice's leaf left) | 12,199 B | 0.765969 ADA | [`1401868d…`](https://preprod.cardanoscan.io/transaction/1401868d7d88905045ac94294affe785799f3604ed88f7a1d4854719a93baf9b) |
+| Reclaim of the second unlock (locked) | 12,199 B | 0.765331 ADA | [`8c39cf84…`](https://preprod.cardanoscan.io/transaction/8c39cf84dfb3a15d4e8ef497390c296fbe5b825c136b85b67a0034667012f5fc) |
+
+A drop costs on chain what a payroll run of the same shape costs: same validator, same outputs.
+
+### 8.2 Scale (devnet)
+
+`npm run measure:drop -w off-chain` on the shared devnet: for each size it builds the trie of
+generated `address → amount` leaves, locks one payroll UTxO with that root, and claims the first
+leaf with its proof. One transaction funds the drop whatever its size; the claim grows with the
+proof.
+
+| Rows | Trie build | Peak RSS | Funding: bytes / fee | Proof steps | Claim: bytes / fee | Claim: mem / steps |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | under 1 s | 258 MB | 322 B / 0.174213 ADA | 1 | 6,348 B / 0.467917 ADA | 333,938 / 128,865,766 |
+| 1,000,000 | 758 s | 1,317 MB | 322 B / 0.174213 ADA | 5 | 6,904 B / 0.515634 ADA | 630,431 / 214,096,914 |
+
+- The funding transaction is byte for byte the same size: it carries the root, not the rows.
+- The claim against a million leaves costs 556 B and 0.048 ADA more, and about 4% of the memory
+  and 2% of the steps a transaction may use.
+- The trie build is the limit: 12.6 minutes here on a 16 GB laptop under memory pressure (6 minutes
+  and 2.8 GB of peak memory in an earlier run on an idle machine), all in memory. That is why the
+  API stops at 10,000 rows (§2.6).

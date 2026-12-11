@@ -223,6 +223,9 @@ Reuses `payroll` and M5 almost entirely; the new work is the CSV and the scale.
 | M6.5 | FE | Recipient page: my rewards, unlocked vs locked, claim | M6.3 | `[ ]` |
 | M6.6 | OFF | Measurement: one transaction for a 10-row and a 1,000,000-row CSV, numbers recorded | M6.2 | `[ ]` |
 
+> Plan: drops as `reward_funding` proposals, the CSV, vesting, shards, claims by wallet without an
+> invitation, and what 1,000,000 rows means off chain: [`REWARDS-PLAN.md`](REWARDS-PLAN.md).
+
 ---
 
 ## M7 — Preprod deployment, demo, README (R9)

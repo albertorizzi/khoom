@@ -1,0 +1,100 @@
+// The rules the treasury screens restate before the API enforces them: who may sign, who may
+// create, what a threshold means in words, and how an asset reads. Pure, so they are tested
+// without a page.
+
+import type { Chain, Invitation, Member } from "@khoom/model";
+import { formatAmount } from "@/lib/format";
+
+/** A member who can be put in a treasury's signer list: a signer with a proved key. */
+export type EligibleSigner = {
+  memberId: string;
+  displayName: string;
+  chain: Chain;
+  key: string;
+  /** The person using the dApp: preselected, and fixed, since they sign the creation. */
+  isMe: boolean;
+};
+
+/** Signers with a key, the user first, then Cardano keys, then by name. */
+export function eligibleSigners(
+  members: readonly Member[],
+  myUserId: string | undefined,
+): EligibleSigner[] {
+  return members
+    .filter((member) => member.roles.isSigner && member.signer !== null)
+    .map((member) => ({
+      memberId: member.id,
+      displayName: member.displayName,
+      chain: member.signer?.chain ?? "cardano",
+      key: member.signer?.key ?? "",
+      isMe: myUserId !== undefined && member.userId === myUserId,
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.isMe) - Number(a.isMe) ||
+        Number(b.chain === "cardano") - Number(a.chain === "cardano") ||
+        a.displayName.localeCompare(b.displayName),
+    );
+}
+
+/** Invitations that will make a signer once accepted: the likeliest reason a list looks short. */
+export const pendingSignerInvitations = (invitations: readonly Invitation[]) =>
+  invitations.filter((one) => one.status === "pending" && one.roles.isSigner);
+
+export type CreateBlocker = "not-admin" | "no-signer" | "no-cardano-signer" | "creator-not-cardano";
+
+/** Why "Create treasury" cannot be pressed yet, or null when it can. */
+export function createBlocker({
+  isAdmin,
+  signers,
+}: {
+  isAdmin: boolean;
+  signers: readonly EligibleSigner[];
+}): CreateBlocker | null {
+  if (!isAdmin) return "not-admin";
+  if (signers.length === 0) return "no-signer";
+  if (!signers.some((one) => one.chain === "cardano")) return "no-cardano-signer";
+  if (!signers.some((one) => one.isMe && one.chain === "cardano")) return "creator-not-cardano";
+  return null;
+}
+
+export const CREATE_BLOCKER_SENTENCE: Record<CreateBlocker, string> = {
+  "not-admin": "Only an admin can create a treasury. You can see every treasury you are part of.",
+  "no-signer":
+    "Nobody has accepted as a signer yet. A treasury is made of its signers, so it waits for the first one.",
+  "no-cardano-signer":
+    "No signer has a Cardano wallet yet. At least one is needed: they sign the transaction body, so a person sees the whole transaction.",
+  "creator-not-cardano":
+    "You sign the creation from a Cardano wallet, and your own signing key is not a Cardano one. Ask an admin who signs with Cardano to create it.",
+};
+
+/** More than half: the usual choice for a team that should survive one absence. */
+export const majority = (signers: number) => Math.floor(signers / 2) + 1;
+
+/** "2 of the 3 signers must approve every outflow." */
+export function thresholdSentence(threshold: number, signers: number): string {
+  if (signers <= 1) return "The only signer approves every outflow alone.";
+  if (threshold >= signers) return `All ${signers} signers must approve every outflow.`;
+  return `${threshold} of the ${signers} signers must approve every outflow.`;
+}
+
+/** Lovelace as ADA, with the digits a cost needs. */
+export const ada = (lovelace: string, fractionDigits = 2) =>
+  formatAmount({ amount: lovelace, decimals: 6, symbol: "ADA" }, fractionDigits);
+
+/**
+ * An asset as a person reads it. ADA by name; a native token by its name when the hex decodes
+ * to printable text, otherwise by its policy, shortened. Quantities of tokens are shown raw:
+ * their decimals are registered off-chain, and a wrong guess is worse than none.
+ */
+export function assetLabel(unit: string): string {
+  if (unit === "lovelace") return "ADA";
+  const nameHex = unit.slice(56);
+  const name = nameHex.match(/../g)?.map((byte) => Number.parseInt(byte, 16)) ?? [];
+  const printable = name.length > 0 && name.every((code) => code >= 0x20 && code < 0x7f);
+  return printable ? String.fromCharCode(...name) : `${unit.slice(0, 8)}…${unit.slice(52, 56)}`;
+}
+
+export function assetAmount({ unit, quantity }: { unit: string; quantity: string }): string {
+  return unit === "lovelace" ? ada(quantity) : `${quantity} ${assetLabel(unit)}`;
+}

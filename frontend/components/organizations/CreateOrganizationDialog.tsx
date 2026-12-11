@@ -164,7 +164,7 @@ export function CreateOrganizationDialog({
                 <FieldContent>
                   <FieldLabel htmlFor={signerId}>Signer</FieldLabel>
                   <FieldDescription>
-                    Admins always sign: every admin holds a key in the treasury's M-of-N.
+                    Admins always sign: every admin holds a key in the treasury&apos;s M-of-N.
                   </FieldDescription>
                 </FieldContent>
                 <Switch id={signerId} checked disabled />

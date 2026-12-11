@@ -38,7 +38,7 @@ import { useOrganizations } from "@/hooks/api/use-organizations-api";
 import { rememberOrganization } from "@/lib/active-org";
 
 export default function DashboardPage() {
-  // The guard is here and not in the layout: see `app/(private)/layout.tsx`.
+  // The guard is here and not in the layout: see `app/(private)/(shell)/layout.tsx`.
   return (
     <SessionGate needs="in" redirectTo="/login">
       <Personal />

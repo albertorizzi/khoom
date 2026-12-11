@@ -37,9 +37,14 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
   so a client component that calls one outside a boundary **fails the build** on every dynamic
   route (`node_modules/next/dist/docs/messages/blocking-prerender-client-hook.md`). Put the hook
   in the smallest component you can and wrap it, with a fallback of the same shape:
-  `app/(private)/layout.tsx` does it for the sidebar, `app/(private)/o/[orgId]/layout.tsx` for
-  the organization it resolves, `app/(public)/invite/[id]/page.tsx` for the invitation. Prefer
-  this to `export const instant = false`, which makes the whole route blocking.
+  `app/(private)/(shell)/layout.tsx` does it for the sidebar, `OrganizationGate`
+  (`components/organizations/`) for the organization it resolves,
+  `app/(public)/invite/[id]/page.tsx` for the invitation. Prefer this to
+  `export const instant = false`, which makes the whole route blocking.
+- **Two frames for signed-in pages.** `app/(private)/(shell)/` holds the pages with the sidebar
+  and the header; `app/(private)/(focus)/` holds full-page flows with neither, such as the
+  treasury wizard. Both resolve an organization through `OrganizationGate`; a URL lives in one
+  group only.
 - **Set no state from an effect.** `react-hooks/set-state-in-effect` is an error here, not a
   warning: reset a form in the handler that closes it, and navigate from a mutation's
   `onSuccess`, not from an effect watching the session.

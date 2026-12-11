@@ -4,7 +4,7 @@
 // for, and the actions that belong to the page as a whole.
 //
 // It owns the distance between itself and the floating header bar, and nothing else does:
-// the shell in `app/(private)/layout.tsx` pads the content without a top gap, so a page
+// the shell in `app/(private)/(shell)/layout.tsx` pads the content without a top gap, so a page
 // that forgets the hero sits right under the bar instead of inheriting a stray space.
 
 import { motion } from "motion/react";

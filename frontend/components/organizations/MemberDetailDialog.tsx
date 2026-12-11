@@ -147,8 +147,7 @@ function Detail({ member }: { member: Member }) {
         />
       ) : member.roles.isAdmin ? (
         <p className="text-xs text-muted-foreground">
-          No signing key: this member is an Admin only. To approve treasury operations too, invite
-          their wallet as a Signer and accept the invitation.
+          This admin has no signing key yet. Invite their wallet again as Admin to add it.
         </p>
       ) : null}
 

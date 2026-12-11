@@ -17,11 +17,18 @@
 // invitation are the ones this user has already proved on that chain (`session.wallets`), not
 // the address written on the invitation: a Cardano invitation matches any address of the same
 // payment key hash, so the invited address and the proved one can legitimately differ, and
-// the backend verifies against the proved one (PRD Q14).
+// the backend verifies against the proved one (PRD Q14). A treasury transaction narrows it the
+// same way: the session's Cardano addresses whose key hash is a required signer of the body.
+//
+// **Transactions.** The same check guards the two Cardano calls a build needs: reading the
+// wallet's side of the request (`walletContext`, see `lib/wallet-context.ts`) and signing the
+// body the backend returned (`signTx`, always partial).
 
-import type { Chain } from "@khoom/model";
+import type { Chain, WalletContext } from "@khoom/model";
 import { useCallback } from "react";
+import { collectWalletContext } from "@/lib/wallet-context";
 import {
+  type ConnectedWallet,
   type SignedProof,
   sameWalletAddress,
   useConnectedWallet,
@@ -59,6 +66,10 @@ export function useSigningWallet({
   address: string | null;
   /** Signs the text the API handed over. Throws `WalletError` when nothing may sign yet. */
   sign: (message: string) => Promise<SignedProof>;
+  /** Cardano: the change address, UTxOs and collateral a build request carries. */
+  walletContext: () => Promise<WalletContext>;
+  /** Cardano: a partial signature of the body, as a witness set (CBOR hex). */
+  signTx: (cbor: string) => Promise<string>;
 } {
   const wallet = useConnectedWallet();
   const looking = useWalletLoading();
@@ -75,27 +86,38 @@ export function useSigningWallet({
         ? "wrong-account"
         : "ready";
 
-  const sign = useCallback(
-    async (message: string) => {
-      const current = wallet;
-      // Re-checked at the moment of signing, not only at render: the user may have switched
-      // account in the extension between seeing the button and pressing it.
-      if (!current || current.entry.chain !== walletChain) {
-        throw new WalletError("unsupported", "Connect the wallet that has to sign.");
+  // Re-checked at the moment of use, not only at render: the user may have switched account
+  // in the extension between seeing the button and pressing it.
+  const current = useCallback((): ConnectedWallet => {
+    if (!wallet || wallet.entry.chain !== walletChain) {
+      throw new WalletError("unsupported", "Connect the wallet that has to sign.");
+    }
+    if (
+      accept.length > 0 &&
+      !accept.some((one) => sameWalletAddress(walletChain, one, wallet.address))
+    ) {
+      throw new WalletError(
+        "no-address",
+        "That wallet is on another account than the one this needs.",
+      );
+    }
+    return wallet;
+  }, [wallet, walletChain, accept]);
+
+  const sign = useCallback(async (message: string) => current().signMessage(message), [current]);
+
+  const walletContext = useCallback(async () => collectWalletContext(current()), [current]);
+
+  const signTx = useCallback(
+    async (cbor: string) => {
+      const connected = current();
+      if (!connected.signTx) {
+        throw new WalletError("unsupported", "This wallet cannot sign a Cardano transaction.");
       }
-      if (
-        accept.length > 0 &&
-        !accept.some((one) => sameWalletAddress(walletChain, one, current.address))
-      ) {
-        throw new WalletError(
-          "no-address",
-          "That wallet is on another account than the one this needs.",
-        );
-      }
-      return current.signMessage(message);
+      return connected.signTx(cbor);
     },
-    [wallet, walletChain, accept],
+    [current],
   );
 
-  return { state, walletChain, address: wallet?.address ?? null, sign };
+  return { state, walletChain, address: wallet?.address ?? null, sign, walletContext, signTx };
 }

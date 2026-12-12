@@ -12,10 +12,11 @@ import type {
 import { fromBech32, leafKey, payrollScript, toBech32 } from "@khoom/off-chain";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { resolveAssetInfo } from "../src/chain/assets.ts";
 import { payrollLeaves, payrolls, rewardDrops } from "../src/db/schema.ts";
-import { displayDecimals, dropFee } from "../src/payroll/fee.ts";
+import { dropFee } from "../src/payroll/fee.ts";
 import { MNEMONIC_A } from "./helpers/auth.ts";
-import { testWallet } from "./helpers/chain.ts";
+import { fakeChain, testWallet } from "./helpers/chain.ts";
 import {
   ADA,
   FEE_ADDRESS,
@@ -62,7 +63,7 @@ async function propose(s: Setup, request = drop()) {
 }
 
 describe("the drop fee", () => {
-  it("is USD 20 in the drop's asset, and reads amounts with the asset's decimals", () => {
+  it("is USD 20 in the drop's asset, and reads amounts with the asset's decimals", async () => {
     const config = { address: FEE_ADDRESS, adaUsd: "0.50", usdTokens: { [TOKEN]: 6 } };
     expect(dropFee(config, "lovelace")).toEqual({
       address: FEE_ADDRESS,
@@ -71,9 +72,12 @@ describe("the drop fee", () => {
     });
     expect(dropFee(config, TOKEN)?.amount).toBe(20_000_000n);
     expect(dropFee(null, "lovelace")).toBeNull();
-    expect(displayDecimals(config, "lovelace")).toBe(6);
-    expect(displayDecimals(config, TOKEN)).toBe(6);
-    expect(displayDecimals(config, "ab".repeat(28))).toBe(0);
+    const chain = fakeChain();
+    const decimals = async (unit: string) =>
+      (await resolveAssetInfo(chain, config.usdTokens, unit)).decimals;
+    expect(await decimals("lovelace")).toBe(6);
+    expect(await decimals(TOKEN)).toBe(6);
+    expect(await decimals("ab".repeat(28))).toBe(0);
   });
 });
 

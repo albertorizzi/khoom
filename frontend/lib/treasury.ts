@@ -10,7 +10,7 @@ import type {
   Member,
   TreasuryAccount,
 } from "@khoom/model";
-import { amountToDecimalString, formatAmount } from "@/lib/format";
+import { formatAmount } from "@/lib/format";
 
 /** A member who can be put in a treasury's signer list: a signer with a proved key. */
 export type EligibleSigner = {
@@ -119,9 +119,8 @@ function withoutCip67Label(nameHex: string): string {
 
 /**
  * An asset as a person reads it. ADA by name; a native token by its name when the hex decodes
- * to printable text, after any CIP-67 label, otherwise by its policy, shortened. Quantities of
- * tokens are shown raw: their decimals are registered off-chain, and a wrong guess is worse than
- * none.
+ * to printable text, after any CIP-67 label, otherwise by its policy, shortened. Amounts are
+ * formatted by `lib/assets.ts`, with the decimals the API reads for the token.
  */
 export function assetLabel(unit: string): string {
   if (unit === "lovelace") return "ADA";
@@ -143,12 +142,6 @@ export function fundAssets<T extends { unit: string }>(
   return assets.filter(
     (one) => one.unit === "lovelace" || !one.unit.toLowerCase().startsWith(policy),
   );
-}
-
-export function assetAmount({ unit, quantity }: { unit: string; quantity: string }): string {
-  return unit === "lovelace"
-    ? `${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(amountToDecimalString({ amount: quantity, decimals: 6 }))} ADA`
-    : `${quantity} ${assetLabel(unit)}`;
 }
 
 /**

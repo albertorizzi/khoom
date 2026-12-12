@@ -10,6 +10,7 @@ import type { FeeConfig } from "./payroll/fee.ts";
 import { registerChain } from "./plugins/chain.ts";
 import { registerSession } from "./plugins/session.ts";
 import { accountRoutes } from "./routes/accounts.ts";
+import { assetRoutes } from "./routes/assets.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { invitationRoutes } from "./routes/invitations.ts";
@@ -81,6 +82,7 @@ export async function buildApp({
   await app.register(accountRoutes, { network: env.CARDANO_NETWORK });
   await app.register(transactionRoutes, { fee });
   await app.register(payrollRoutes);
+  await app.register(assetRoutes, { fee });
   if (chain && reconcileIntervalMs > 0) {
     let stop: (() => void) | undefined;
     app.addHook("onReady", async () => {

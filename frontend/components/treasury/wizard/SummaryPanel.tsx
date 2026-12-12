@@ -7,8 +7,9 @@ import type { ReactNode } from "react";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { shortAddress } from "@/lib/format";
-import { ruleSentence } from "@/lib/spend-rules";
+import { ruleSentence, ruleUnits } from "@/lib/spend-rules";
 import { ada, estimatedCreationDebit, thresholdSentence } from "@/lib/treasury";
 import { toWalletChain } from "@/network/api/chains";
 
@@ -51,6 +52,7 @@ export function SummaryPanel({
   address?: string;
   loading?: boolean;
 }) {
+  const format = useAssetFormat(ruleUnits(spendRules ?? []));
   return (
     <Section>
       <SectionHeader icon={ClipboardList} title="Summary" />
@@ -105,7 +107,9 @@ export function SummaryPanel({
           ) : (
             <ul className="space-y-1">
               {spendRules.map((rule) => (
-                <li key={"script" in rule ? rule.script : rule.kind}>{ruleSentence(rule)}</li>
+                <li key={"script" in rule ? rule.script : rule.kind}>
+                  {ruleSentence(rule, format)}
+                </li>
               ))}
             </ul>
           )}

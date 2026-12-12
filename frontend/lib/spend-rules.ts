@@ -7,8 +7,8 @@
 // one token). Both are checked on chain; the API refuses a payment that would break one.
 
 import type { SpendRuleSpec, SpendRuleView } from "@khoom/model";
-import { adaToLovelace, baseUnits, lovelaceToAdaInput } from "@/lib/transactions";
-import { assetLabel } from "@/lib/treasury";
+import type { AssetFormat } from "@/lib/assets";
+import { adaToLovelace, lovelaceToAdaInput } from "@/lib/transactions";
 
 /** The form's state: each rule switched on or off, with the text typed for it. */
 export type RulesDraft = {
@@ -38,7 +38,7 @@ export function isoToLocal(iso: string): string {
 }
 
 /** The draft of rules a treasury has now; rules Khoom cannot read are left out of it. */
-export function draftFromRules(rules: readonly SpendRuleView[]): RulesDraft {
+export function draftFromRules(rules: readonly SpendRuleView[], format: AssetFormat): RulesDraft {
   const draft: RulesDraft = {
     unlock: { ...EMPTY_RULES.unlock },
     limit: { ...EMPTY_RULES.limit },
@@ -51,7 +51,7 @@ export function draftFromRules(rules: readonly SpendRuleView[]): RulesDraft {
         ada: lovelaceToAdaInput(rule.lovelace),
         token: rule.unit !== null,
         unit: rule.unit ?? "",
-        quantity: rule.quantity ?? "",
+        quantity: rule.unit && rule.quantity ? format.toInput(rule.unit, rule.quantity) : "",
       };
     }
   }
@@ -66,7 +66,7 @@ export type RulesResult =
  * The rules a draft asks for, or what is wrong with it. A cap of 0 ADA is allowed only with a
  * token cap: on its own it would lock the treasury, since every output carries some ADA.
  */
-export function rulesFromDraft(draft: RulesDraft): RulesResult {
+export function rulesFromDraft(draft: RulesDraft, format: AssetFormat): RulesResult {
   const rules: SpendRuleSpec[] = [];
   const fail = (problem: string): RulesResult => ({ rules: null, problem });
 
@@ -84,8 +84,8 @@ export function rulesFromDraft(draft: RulesDraft): RulesResult {
       if (!UNIT.test(unit)) {
         return fail("The token is its policy ID followed by its asset name, in hex.");
       }
-      const quantity = baseUnits(draft.limit.quantity);
-      if (!quantity) return fail("Enter the most of the token one transaction may send.");
+      const quantity = format.parse(unit, draft.limit.quantity);
+      if (!quantity) return fail(format.inputRule(unit));
       rules.push({ kind: "spend_limit", lovelace, unit, quantity });
     } else {
       rules.push({ kind: "spend_limit", lovelace });
@@ -121,13 +121,15 @@ export function sameRules(
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** A rule as a person reads it: "Funds move only from 31 Dec 2026, 00:00." */
-export function ruleSentence(rule: SpendRuleView | SpendRuleSpec): string {
+export function ruleSentence(rule: SpendRuleView | SpendRuleSpec, format: AssetFormat): string {
   if (rule.kind === "unlock_after") {
     return `Funds move only from ${dateTime.format(new Date(rule.unlockAt))}.`;
   }
   if (rule.kind === "spend_limit") {
     const token =
-      rule.unit && rule.quantity ? ` and ${rule.quantity} ${assetLabel(rule.unit)}` : "";
+      rule.unit && rule.quantity
+        ? ` and ${format.amount({ unit: rule.unit, quantity: rule.quantity })}`
+        : "";
     return `At most ${lovelaceToAdaInput(rule.lovelace)} ADA${token} leave in one transaction.`;
   }
   return `A rule Khoom cannot read (script ${rule.script.slice(0, 8)}…). Payments from this treasury are refused while it is in place.`;
@@ -139,3 +141,13 @@ export const RULE_NAME: Record<SpendRuleView["kind"], string> = {
   spend_limit: "Limit per transaction",
   unknown: "Other rule",
 };
+
+/** The token a draft caps, once it reads as one: the asset its amount is typed in. */
+export function draftUnit(draft: RulesDraft): string | null {
+  const unit = draft.limit.unit.trim().toLowerCase();
+  return draft.limit.on && draft.limit.token && UNIT.test(unit) ? unit : null;
+}
+
+/** The tokens rules cap: what reading them needs the decimals of. */
+export const ruleUnits = (rules: readonly (SpendRuleView | SpendRuleSpec)[]) =>
+  rules.flatMap((rule) => (rule.kind === "spend_limit" && rule.unit ? [rule.unit] : []));

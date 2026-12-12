@@ -12,8 +12,9 @@ import type {
   TransactionSummary,
   TreasuryAccount,
 } from "@khoom/model";
+import type { AssetFormat } from "@/lib/assets";
 import { isTerminal } from "@/lib/transactions";
-import { assetAmount, proposeBlocker } from "@/lib/treasury";
+import { proposeBlocker } from "@/lib/treasury";
 
 // ------------------------------------------------------------------ employees
 
@@ -217,8 +218,10 @@ export const claimedLine = (period: Pick<PayrollPeriod, "claimedCount" | "leafCo
 export const periodTitle = (period: Pick<PayrollPeriod, "label">) => period.label ?? "Payroll";
 
 /** What is still in it, as a person reads it. */
-export const unclaimedText = (period: Pick<PayrollPeriod, "unit" | "unclaimedAmount">) =>
-  assetAmount({ unit: period.unit, quantity: period.unclaimedAmount });
+export const unclaimedText = (
+  period: Pick<PayrollPeriod, "unit" | "unclaimedAmount">,
+  format: AssetFormat,
+) => format.amount({ unit: period.unit, quantity: period.unclaimedAmount });
 
 /** Payroll funding proposals still under way: the runs shown as "Funding pending". */
 export const pendingRuns = (transactions: readonly TransactionSummary[]) =>

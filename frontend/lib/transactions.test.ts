@@ -6,18 +6,17 @@ import type {
   UserWallet,
 } from "@khoom/model";
 import { describe, expect, it } from "vitest";
+import { BASE_UNITS } from "@/lib/assets";
 import { ApiRequestError } from "@/network/errors";
 import {
   adaToLovelace,
   addressesFor,
   awaitsOutcome,
-  baseUnits,
   isMine,
   isSending,
   lovelaceToAdaInput,
   missingPayerKeys,
   names,
-  parseAmount,
   readPaymentAssets,
   stateLabel,
   transactionHeadline,
@@ -91,17 +90,6 @@ describe("adaToLovelace", () => {
     expect(lovelaceToAdaInput("12500000")).toBe("12.5");
     expect(lovelaceToAdaInput("1")).toBe("0.000001");
     expect(lovelaceToAdaInput("120000000")).toBe("120");
-  });
-});
-
-describe("baseUnits", () => {
-  it("takes whole positive numbers only", () => {
-    expect(baseUnits("42")).toBe("42");
-    expect(baseUnits("007")).toBe("7");
-    expect(baseUnits("1.5")).toBeNull();
-    expect(baseUnits("0")).toBeNull();
-    expect(parseAmount("lovelace", "1")).toBe("1000000");
-    expect(parseAmount(`${"ab".repeat(28)}74`, "1")).toBe("1");
   });
 });
 
@@ -241,14 +229,18 @@ describe("payroll proposals", () => {
   };
 
   it("names a run by its label, with its months and employees", () => {
-    expect(transactionTitle({ summary: run })).toBe("Payroll run: Salaries 2027");
-    expect(transactionHeadline({ summary: run })).toMatch(/3\.00 ADA · 3 months, 1 employee$/);
-    expect(transactionTitle({ summary: { ...run, label: null } })).toBe("Payroll run");
+    expect(transactionTitle({ summary: run }, BASE_UNITS)).toBe("Payroll run: Salaries 2027");
+    expect(transactionHeadline({ summary: run }, BASE_UNITS)).toMatch(
+      /3\.00 ADA · 3 months, 1 employee$/,
+    );
+    expect(transactionTitle({ summary: { ...run, label: null } }, BASE_UNITS)).toBe("Payroll run");
   });
 
   it("names a reclaim by what is left", () => {
-    expect(transactionTitle({ summary: reclaim })).toMatch(/^Take back payroll of /);
-    expect(transactionHeadline({ summary: reclaim })).toMatch(/^2\.00 ADA unclaimed, payday /);
+    expect(transactionTitle({ summary: reclaim }, BASE_UNITS)).toMatch(/^Take back payroll of /);
+    expect(transactionHeadline({ summary: reclaim }, BASE_UNITS)).toMatch(
+      /^2\.00 ADA unclaimed, payday /,
+    );
   });
 });
 
@@ -272,14 +264,14 @@ describe("reward drop proposals", () => {
   };
 
   it("names a drop by its label, with its recipients and unlocks", () => {
-    expect(transactionTitle({ summary: drop })).toBe("Reward drop: Q1 contributors");
-    expect(transactionHeadline({ summary: { ...drop, unlocks: [] } })).toMatch(
+    expect(transactionTitle({ summary: drop }, BASE_UNITS)).toBe("Reward drop: Q1 contributors");
+    expect(transactionHeadline({ summary: { ...drop, unlocks: [] } }, BASE_UNITS)).toMatch(
       /^5\.00 ADA · 1200 recipients, 0 unlocks$/,
     );
     const one = { date: "2027-01-01", total: "5000000", payrolls: 3 };
-    expect(transactionHeadline({ summary: { ...drop, recipients: 1, unlocks: [one] } })).toMatch(
-      /· 1 recipient, 1 unlock$/,
-    );
+    expect(
+      transactionHeadline({ summary: { ...drop, recipients: 1, unlocks: [one] } }, BASE_UNITS),
+    ).toMatch(/· 1 recipient, 1 unlock$/);
   });
 });
 

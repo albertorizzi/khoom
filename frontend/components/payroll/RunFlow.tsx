@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAccountBalance, useAccounts } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useMembers } from "@/hooks/api/use-organizations-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
@@ -58,7 +59,7 @@ import {
   timesMonths,
   todayUtc,
 } from "@/lib/payroll";
-import { assetAmount, assetLabel } from "@/lib/treasury";
+import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
 const STEPS = ["Run", "Review"] as const;
@@ -171,6 +172,14 @@ function RunFlow({
   const monthly = monthlyTotal(ticked, unit);
   const total = Number.isInteger(months) && months > 0 ? timesMonths(monthly, months) : "0";
   const available = balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity;
+  const assetAmount = useAssetFormat([
+    ...units,
+    unit,
+    ...(balance.data?.availableAssets.map((one) => one.unit) ?? []),
+    ...(flow.reviewed?.preview.summary.kind === "payroll_funding"
+      ? flow.reviewed.preview.summary.treasuryDebit.map((one) => one.unit)
+      : []),
+  ]).amount;
 
   const paydayError = !isPayDate(firstPayday)
     ? "Pick a date."

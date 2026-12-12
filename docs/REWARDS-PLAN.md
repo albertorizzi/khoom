@@ -156,8 +156,9 @@ reclaim is already 12.2 kB on preprod.
   shards, the 10 largest amounts, fee, debit), `RewardDrop`, `RewardDropDetail` (unlock dates
   with claimed / unclaimed, top recipients). `MyClaim` gains `source` and `dropLabel`.
   `ApiError` gains `lines`: the CSV's lines at fault.
-- Decimals of the CSV: 6 for ADA; a token's from `KHOOM_FEE_TOKENS` when it is priced there;
-  otherwise base units (the dApp shows token quantities raw for the same reason).
+- Decimals of the CSV: 6 for ADA; a token's own, as `GET /api/assets/:unit` reads them (its
+  CIP-68 reference datum, else the CIP-26 token registry, else `KHOOM_FEE_TOKENS`); otherwise
+  base units. The dApp shows and takes amounts with the same decimals.
 - Intents: `reward_funding` in `PROPOSAL_KINDS`, with its summary, effects (`recordFunding`
   generalised: one `payrolls` row per output, `drop_id` set, the `reward_drops` row) and voiding
   on a settings change.

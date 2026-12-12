@@ -26,9 +26,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useUpdateMember } from "@/hooks/api/use-organizations-api";
+import type { AssetFormat } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
-import { lovelaceToAdaInput, parseAmount } from "@/lib/transactions";
 import { assetLabel } from "@/lib/treasury";
 
 export function EditSalaryDialog({
@@ -44,16 +45,28 @@ export function EditSalaryDialog({
   units: readonly string[];
   onClose: () => void;
 }) {
+  // The form opens with the salary typed back in its asset's own unit: it waits for the
+  // decimals of every asset it offers.
+  const format = useAssetFormat(member ? [...units, member.salary?.unit] : []);
+  const ready = ["lovelace", ...units, member?.salary?.unit ?? "lovelace"].every(
+    (unit) => format.decimals(unit) !== undefined,
+  );
   return (
     <Dialog open={member !== null} onOpenChange={(open) => (open ? null : onClose())}>
       <DialogContent>
-        {member ? (
+        {member && ready ? (
           <SalaryForm
             key={member.id}
             organizationId={organizationId}
             member={member}
             units={units}
+            format={format}
             onDone={onClose}
+          />
+        ) : member ? (
+          <Loader2
+            aria-label="Loading"
+            className="mx-auto size-5 animate-spin text-muted-foreground"
           />
         ) : null}
       </DialogContent>
@@ -65,31 +78,25 @@ function SalaryForm({
   organizationId,
   member,
   units,
+  format,
   onDone,
 }: {
   organizationId: string;
   member: Member;
   units: readonly string[];
+  format: AssetFormat;
   onDone: () => void;
 }) {
   const update = useUpdateMember(organizationId);
   const [unit, setUnit] = useState(member.salary?.unit ?? "lovelace");
   const [amount, setAmount] = useState(() =>
-    member.salary
-      ? member.salary.unit === "lovelace"
-        ? lovelaceToAdaInput(member.salary.quantity)
-        : member.salary.quantity
-      : "",
+    member.salary ? format.toInput(member.salary.unit, member.salary.quantity) : "",
   );
   const [touched, setTouched] = useState(false);
   const options = [...new Set(["lovelace", ...units, unit])];
-  const quantity = parseAmount(unit, amount);
-  const amountError =
-    quantity === null
-      ? unit === "lovelace"
-        ? "Enter an amount in ADA greater than zero, with at most six decimals."
-        : "Enter a whole number of the token's smallest unit, greater than zero."
-      : null;
+  const quantity = format.parse(unit, amount);
+  const amountError = quantity === null ? format.inputRule(unit) : null;
+  const wholeUnits = format.decimals(unit) === 0;
   const unchanged = member.salary?.unit === unit && member.salary.quantity === quantity;
 
   const save = (event: FormEvent) => {
@@ -140,14 +147,16 @@ function SalaryForm({
         </Field>
         <Field data-invalid={touched && amountError ? true : undefined}>
           <FieldLabel htmlFor="salary-amount">
-            {unit === "lovelace" ? "Per month, in ADA" : "Per month, smallest unit"}
+            {wholeUnits
+              ? `Per month, in base units of ${assetLabel(unit)}`
+              : `Per month, in ${assetLabel(unit)}`}
           </FieldLabel>
           <Input
             id="salary-amount"
             value={amount}
             autoFocus
             autoComplete="off"
-            inputMode={unit === "lovelace" ? "decimal" : "numeric"}
+            inputMode={wholeUnits ? "numeric" : "decimal"}
             placeholder={unit === "lovelace" ? "2500" : "0"}
             className="tabular-nums"
             aria-invalid={touched && amountError ? true : undefined}
@@ -159,7 +168,9 @@ function SalaryForm({
             <FieldDescription>
               {unit === "lovelace"
                 ? "Stored to the last lovelace, never as a floating-point number."
-                : "A token's decimals are not known here, so the amount is in its base unit."}
+                : wholeUnits
+                  ? `${assetLabel(unit)} declares no decimals, so the amount is in its base unit.`
+                  : `Stored in ${assetLabel(unit)}'s smallest unit, never as a floating-point number.`}
             </FieldDescription>
           )}
         </Field>

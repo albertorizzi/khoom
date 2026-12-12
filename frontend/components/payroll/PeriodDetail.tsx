@@ -27,6 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAccount } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { usePayroll } from "@/hooks/api/use-payrolls-api";
 import { useClock } from "@/hooks/use-clock";
 import { errorMessage } from "@/lib/errors";
@@ -42,7 +43,7 @@ import {
   periodTitle,
   reclaimHref,
 } from "@/lib/payroll";
-import { assetAmount, assetLabel, transactionHref, treasuryHref } from "@/lib/treasury";
+import { assetLabel, transactionHref, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -90,6 +91,7 @@ function Loaded({
 }) {
   const organization = useActiveOrganization();
   const now = useClock(true, 60_000);
+  const assetAmount = useAssetFormat([period.unit]).amount;
   const state = periodState(period, now);
   const path = { organizationId: organization.id, accountId: period.accountId };
 

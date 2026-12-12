@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { Fact } from "@/components/transactions/ProposalParts";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { shortAddress } from "@/lib/format";
 import {
   depositsTotal,
@@ -20,9 +21,10 @@ import {
   paydayText,
   timesMonths,
 } from "@/lib/payroll";
-import { ada, assetAmount } from "@/lib/treasury";
+import { ada } from "@/lib/treasury";
 
 function Amounts({ list }: { list: readonly { unit: string; quantity: string }[] }) {
+  const assetAmount = useAssetFormat(list.map((one) => one.unit)).amount;
   if (list.length === 0) return <span className="text-muted-foreground">Nothing</span>;
   return list.map((one) => (
     <span key={one.unit} className="block font-medium tabular-nums">
@@ -58,6 +60,7 @@ export function RunSummary({
 }) {
   const months = summary.paydays.length;
   const { fee, unit } = summary;
+  const assetAmount = useAssetFormat([unit]).amount;
   const discount = fee ? discountLine(fee, months) : null;
 
   return (
@@ -218,6 +221,7 @@ export function ReclaimSummaryView({
   people?: "employees" | "recipients";
 }) {
   const when = people === "employees" ? "this month" : "it";
+  const assetAmount = useAssetFormat([summary.unit]).amount;
   return (
     <Section>
       <SectionHeader

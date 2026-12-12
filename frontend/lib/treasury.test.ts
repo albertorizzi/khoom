@@ -1,7 +1,6 @@
 import type { Member } from "@khoom/model";
 import { describe, expect, it } from "vitest";
 import {
-  assetAmount,
   assetLabel,
   createBlocker,
   creationHref,
@@ -97,7 +96,6 @@ describe("assets", () => {
 
   it("keeps four bytes that only look like a label when the checksum is wrong", () => {
     expect(assetLabel(`${"ab".repeat(28)}0014df004b686f6f6d`)).toBe("abababab…abab");
-    expect(assetAmount({ unit: "lovelace", quantity: "12500000" })).toMatch(/12[.,]50 ADA/);
   });
 });
 

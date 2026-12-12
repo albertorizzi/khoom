@@ -7,11 +7,13 @@
 import type { TransactionSummary } from "@khoom/model";
 import { Badge } from "@/components/ui/badge";
 import { SectionRow } from "@/components/ui/section";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import {
   approvalsLine,
   KIND_LABEL,
   MY_ACTION_LABEL,
   stateLabel,
+  summaryUnits,
   transactionHeadline,
 } from "@/lib/transactions";
 import { cn } from "@/lib/utils";
@@ -26,6 +28,7 @@ export function TransactionRow({
   href: string;
 }) {
   const { summary, myAction, phase } = transaction;
+  const format = useAssetFormat(summaryUnits(summary));
   const pending = !["confirmed", "failed", "expired"].includes(transaction.status);
   const byline = [
     summary.purpose,
@@ -45,7 +48,7 @@ export function TransactionRow({
           <span className="mr-1.5 text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase sm:hidden">
             {KIND_LABEL[transaction.kind]}
           </span>
-          {transactionHeadline(transaction)}
+          {transactionHeadline(transaction, format)}
         </span>
         <span className="block truncate text-xs text-muted-foreground">{byline}</span>
       </span>

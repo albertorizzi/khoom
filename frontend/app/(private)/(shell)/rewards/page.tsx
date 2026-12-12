@@ -25,12 +25,12 @@ import {
 } from "@/components/ui/empty";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useMyClaims } from "@/hooks/api/use-claims-api";
 import { useClock } from "@/hooks/use-clock";
 import { paydayText } from "@/lib/claims";
 import { errorMessage } from "@/lib/errors";
 import { myDrops, rewardClaims } from "@/lib/rewards";
-import { assetAmount } from "@/lib/treasury";
 
 export default function MyRewardsPage() {
   // The guard is here and not in the layout: see `app/(private)/(shell)/layout.tsx`.
@@ -127,6 +127,7 @@ function MyRewards() {
 /** Each drop that pays the user: claimed, claimable and locked, and the next unlock. */
 function DropsOverview({ claims }: { claims: readonly MyClaim[] }) {
   const drops = myDrops(claims);
+  const assetAmount = useAssetFormat(drops.map((drop) => drop.unit)).amount;
   return (
     <Section>
       <SectionHeader

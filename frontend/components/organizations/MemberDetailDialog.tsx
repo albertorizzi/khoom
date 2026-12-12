@@ -27,7 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
-import { formatAmount } from "@/lib/format";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
 
 /** A value worth checking character by character, with the one action it needs. */
@@ -98,6 +98,7 @@ export function MemberDetailDialog({
 }
 
 function Detail({ member }: { member: Member }) {
+  const format = useAssetFormat([member.salary?.unit]);
   const joined = new Date(member.createdAt).toLocaleDateString(undefined, {
     day: "numeric",
     month: "long",
@@ -164,9 +165,7 @@ function Detail({ member }: { member: Member }) {
         <div className="flex items-baseline justify-between gap-2 rounded-2xl border border-border/60 bg-muted/40 px-3.5 py-2.5">
           <span className="text-xs font-medium text-muted-foreground">Salary</span>
           <span className="text-sm font-medium tabular-nums">
-            {member.salary.unit === "lovelace"
-              ? formatAmount({ amount: member.salary.quantity, decimals: 6, symbol: "ADA" })
-              : member.salary.quantity}
+            {format.amount(member.salary)}
             <span className="font-normal text-muted-foreground"> / month</span>
           </span>
         </div>

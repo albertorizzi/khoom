@@ -9,10 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { errorMessage } from "@/lib/errors";
 import { explorerAddress, explorerTransaction } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
-import { ada, assetAmount, fundAssets, transactionHref } from "@/lib/treasury";
+import { ada, fundAssets, transactionHref } from "@/lib/treasury";
 
 /**
  * "Technical details" under the assets, collapsed by default: the funds are any UTxOs at the
@@ -87,6 +88,7 @@ function UtxoRow({ utxo, account }: { utxo: AccountUtxo; account: TreasuryAccoun
   const tokens = fundAssets(utxo.assets, account.scriptHash).filter(
     (one) => one.unit !== "lovelace",
   );
+  const assetAmount = useAssetFormat(tokens.map((one) => one.unit)).amount;
   const outRef = `${utxo.txHash}#${utxo.outputIndex}`;
 
   return (

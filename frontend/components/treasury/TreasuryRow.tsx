@@ -10,8 +10,9 @@ import { ActionCount } from "@/components/transactions/ActionInbox";
 import { SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { shortAddress } from "@/lib/format";
-import { ada, assetAmount, creationHref, fundAssets } from "@/lib/treasury";
+import { ada, creationHref, fundAssets } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { StatusBadge, ThresholdBadge, TreasuryMembershipBadge } from "./TreasuryBadges";
 
@@ -62,6 +63,7 @@ export function TreasuryRow({ account }: { account: TreasuryAccount }) {
 /** ADA first and large; how many other assets, in a word. */
 function Balance({ accountId, scriptHash }: { accountId: string; scriptHash: string }) {
   const { data, isPending, isError } = useAccountBalance(accountId);
+  const assetAmount = useAssetFormat(data?.assets.map((one) => one.unit) ?? []).amount;
 
   if (isPending) return <Skeleton className="h-4 w-20" />;
   if (isError || !data) return <span className="text-xs text-muted-foreground">—</span>;

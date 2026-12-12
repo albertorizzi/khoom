@@ -10,6 +10,7 @@ import { ExternalLink, HandCoins } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SectionRow } from "@/components/ui/section";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import {
   claimAmount,
   claimDayLabel,
@@ -42,6 +43,7 @@ export function ClaimRow({
   onClaim: (claim: MyClaim) => void;
 }) {
   const group = claimGroup(claim);
+  const format = useAssetFormat([claim.unit]);
   const resuming = ownClaimUnderWay(claim);
   const colleague = heldByColleague(claim);
   const muted = group === "upcoming" || group === "reclaimed";
@@ -100,7 +102,7 @@ export function ClaimRow({
           group === "reclaimed" && "text-muted-foreground line-through",
         )}
       >
-        {claimAmount(claim)}
+        {claimAmount(claim, format)}
       </span>
 
       {group === "claimable" ? (

@@ -211,3 +211,23 @@ export const UpdateAccount = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 80 }),
 });
 export type UpdateAccount = Static<typeof UpdateAccount>;
+
+/**
+ * How a token's amounts are written: `decimals` places after the point, so `50000000` with 6
+ * reads 50. `source` says who vouches for it: ADA itself, the token's CIP-68 reference datum
+ * (on chain), the CIP-26 token registry (off chain), or nobody, and then `decimals` is 0 and
+ * amounts are base units.
+ */
+export const AssetInfo = Type.Object({
+  unit: AssetUnit,
+  decimals: Type.Integer({ minimum: 0, maximum: 19 }),
+  /** The ticker the token declares, if any ("tUSDM"). */
+  ticker: Type.Union([Type.String(), Type.Null()]),
+  source: Type.Union([
+    Type.Literal("ada"),
+    Type.Literal("cip68"),
+    Type.Literal("registry"),
+    Type.Literal("none"),
+  ]),
+});
+export type AssetInfo = Static<typeof AssetInfo>;

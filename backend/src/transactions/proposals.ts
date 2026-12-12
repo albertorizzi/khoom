@@ -57,6 +57,7 @@ import {
   toSettingsView,
 } from "../accounts/settings.ts";
 import { type AccountRow, requireAccount } from "../accounts/views.ts";
+import { resolveAssetInfo } from "../chain/assets.ts";
 import { chainGuard } from "../chain/errors.ts";
 import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
@@ -70,7 +71,7 @@ import {
   userWallets,
 } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { displayDecimals, dropFee, type FeeConfig, payrollFee } from "../payroll/fee.ts";
+import { dropFee, type FeeConfig, payrollFee } from "../payroll/fee.ts";
 import { payrollRootOf } from "../payroll/store.ts";
 import {
   type PayrollFundingIntent,
@@ -770,7 +771,9 @@ async function prepareRewardFundingProposal(
   }
   const label = request.label.trim();
   if (!label) throw apiError(400, "INVALID_LABEL", "Give the drop a name.");
-  const decimals = displayDecimals(fee, request.unit);
+  const { decimals } = await chainGuard(() =>
+    resolveAssetInfo(chain, fee?.usdTokens ?? {}, request.unit),
+  );
   const priced = dropFee(fee, request.unit);
 
   let prepared: Awaited<ReturnType<typeof prepareDropFunding>>;

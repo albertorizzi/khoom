@@ -37,20 +37,22 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import {
   useMembers,
   useOrganizationInvitations,
   useRevokeInvitation,
 } from "@/hooks/api/use-organizations-api";
-import { formatAmount, shortAddress } from "@/lib/format";
+import type { AssetFormat } from "@/lib/assets";
+import { shortAddress } from "@/lib/format";
 import { toWalletChain } from "@/network/api/chains";
 
-/** A salary as a person reads it. ADA for now; the unit decides the decimals (PRD Q5). */
-function salaryText(salary: { unit: string; quantity: string } | null): string | null {
-  if (!salary) return null;
-  return salary.unit === "lovelace"
-    ? formatAmount({ amount: salary.quantity, decimals: 6, symbol: "ADA" })
-    : salary.quantity;
+/** A salary as a person reads it, in its asset's own unit. */
+function salaryText(
+  salary: { unit: string; quantity: string } | null,
+  format: AssetFormat,
+): string | null {
+  return salary ? format.amount(salary) : null;
 }
 
 /** How long ago, in the one unit that matters at this scale. */
@@ -210,7 +212,8 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen: () => void }) {
     : member.payoutAddress
       ? { chain: "cardano" as const, value: member.payoutAddress, what: "paid at" }
       : null;
-  const salary = salaryText(member.salary);
+  const format = useAssetFormat([member.salary?.unit]);
+  const salary = salaryText(member.salary, format);
 
   return (
     // The whole row opens the member; the name is a button so a keyboard reaches it too.
@@ -273,7 +276,8 @@ function PendingRow({
 }) {
   const revoke = useRevokeInvitation(organizationId);
   const [copied, setCopied] = useState(false);
-  const salary = salaryText(invitation.salary);
+  const format = useAssetFormat([invitation.salary?.unit]);
+  const salary = salaryText(invitation.salary, format);
 
   return (
     <SectionRow>

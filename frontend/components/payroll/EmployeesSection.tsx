@@ -29,10 +29,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
 import { employeesOf, salaryAssets } from "@/lib/payroll";
-import { assetAmount } from "@/lib/treasury";
 
 export function EmployeesSection({
   organizationId,
@@ -47,6 +47,7 @@ export function EmployeesSection({
 }) {
   const [editing, setEditing] = useState<Member | null>(null);
   const employees = employeesOf(members ?? []);
+  const assetAmount = useAssetFormat(employees.map((one) => one.salary?.unit)).amount;
   const membersHref = `/o/${organizationId}/members`;
 
   return (

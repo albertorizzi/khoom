@@ -16,8 +16,8 @@ import type {
   UserWallet,
 } from "@khoom/model";
 import { type AssetAmount, spendAssets } from "@khoom/model";
+import { ADA_DECIMALS, type AssetFormat, fromBaseUnits, toBaseUnits } from "@/lib/assets";
 import { shortAddress } from "@/lib/format";
-import { assetAmount } from "@/lib/treasury";
 import { CHAIN_NAME } from "@/network/api/chains";
 import { ApiRequestError } from "@/network/errors";
 
@@ -52,42 +52,11 @@ export const witnessWasKept = (error: unknown) =>
 
 // ------------------------------------------------------------------ amounts
 
-const ADA_DECIMALS = 6;
-
-/**
- * An ADA amount as a person types it, in lovelace: `"12.5"` → `"12500000"`. Exact, with no
- * float on the way: digits are moved, not multiplied. Null when it is not a positive amount
- * with at most six decimals.
- */
-export function adaToLovelace(input: string): string | null {
-  const text = input.trim().replace(",", ".");
-  const match = /^(\d*)(?:\.(\d*))?$/.exec(text);
-  if (!match || text === "" || text === ".") return null;
-  const [, whole = "", fraction = ""] = match;
-  if (fraction.length > ADA_DECIMALS) return null;
-  const lovelace = BigInt(`${whole || "0"}${fraction.padEnd(ADA_DECIMALS, "0")}`);
-  return lovelace > 0n ? lovelace.toString() : null;
-}
-
-/** A token amount in its smallest unit: a positive whole number, nothing else. */
-export function baseUnits(input: string): string | null {
-  const text = input.trim();
-  if (!/^\d+$/.test(text)) return null;
-  const value = BigInt(text);
-  return value > 0n ? value.toString() : null;
-}
-
-/** What a typed amount is in the asset's smallest unit, or null. */
-export const parseAmount = (unit: string, input: string) =>
-  unit === "lovelace" ? adaToLovelace(input) : baseUnits(input);
+/** An ADA amount as a person types it, in lovelace: `"12.5"` → `"12500000"`; null if invalid. */
+export const adaToLovelace = (input: string) => toBaseUnits(input, ADA_DECIMALS);
 
 /** Lovelace back to the text an ADA field shows: `"12500000"` → `"12.5"`. */
-export function lovelaceToAdaInput(lovelace: string): string {
-  const padded = lovelace.replace(/^0+(?=\d)/, "").padStart(ADA_DECIMALS + 1, "0");
-  const whole = padded.slice(0, -ADA_DECIMALS);
-  const fraction = padded.slice(-ADA_DECIMALS).replace(/0+$/, "");
-  return fraction ? `${whole}.${fraction}` : whole;
-}
+export const lovelaceToAdaInput = (lovelace: string) => fromBaseUnits(lovelace, ADA_DECIMALS);
 
 // ------------------------------------------------------------------ who is who
 
@@ -169,11 +138,30 @@ const payday = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZon
 const paydayText = (day: string) => payday.format(new Date(`${day}T00:00:00Z`));
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
+/** The assets a transaction's summary names: what `useAssetFormat` needs to read it. */
+export function summaryUnits(summary: TransactionSummary["summary"]): string[] {
+  switch (summary.kind) {
+    case "spend":
+      return spendAssets(summary).map((one) => one.unit);
+    case "payroll_funding":
+    case "reward_funding":
+    case "reclaim":
+      return [
+        summary.unit,
+        ...("returned" in summary ? summary.returned.map((one) => one.unit) : []),
+      ];
+    default:
+      return [];
+  }
+}
+
 /** What the transaction does, in one line: "120.00 ADA → addr_test1…4k8". */
 export function transactionHeadline(
   transaction: Pick<TransactionSummary, "summary"> & Partial<Pick<TransactionSummary, "status">>,
+  format: AssetFormat,
 ): string {
   const { summary } = transaction;
+  const assetAmount = format.amount;
   switch (summary.kind) {
     case "spend":
       return `${spendAssets(summary).map(assetAmount).join(" + ")} → ${shortAddress(summary.recipient, 12, 4)}`;
@@ -195,8 +183,12 @@ export function transactionHeadline(
 }
 
 /** The page title of a proposal: its purpose when it has one. */
-export function transactionTitle(transaction: Pick<TransactionSummary, "summary">): string {
+export function transactionTitle(
+  transaction: Pick<TransactionSummary, "summary">,
+  format: AssetFormat,
+): string {
   const { summary } = transaction;
+  const assetAmount = format.amount;
   if (summary.purpose) return summary.purpose;
   switch (summary.kind) {
     case "spend":

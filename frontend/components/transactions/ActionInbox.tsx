@@ -14,10 +14,11 @@ import {
 } from "@/components/ui/empty";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useTransactionActions } from "@/hooks/api/use-transactions-api";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
-import { MY_ACTION_LABEL, transactionHeadline } from "@/lib/transactions";
+import { MY_ACTION_LABEL, summaryUnits, transactionHeadline } from "@/lib/transactions";
 import { transactionHref } from "@/lib/treasury";
 import { CHAIN_NAME } from "@/network/api/chains";
 
@@ -50,6 +51,7 @@ export function ActionCount({ accountId }: { accountId: string }) {
 
 function ActionRow({ item }: { item: TransactionAction }) {
   const tx = item.transaction;
+  const format = useAssetFormat(summaryUnits(tx.summary));
   const href = tx.accountId
     ? transactionHref({ organizationId: tx.organizationId, accountId: tx.accountId }, tx.id)
     : item.claimSource === "reward"
@@ -64,7 +66,7 @@ function ActionRow({ item }: { item: TransactionAction }) {
             {tx.myAction ? MY_ACTION_LABEL[tx.myAction] : "Action needed"}
           </Badge>
         </span>
-        <span className="truncate text-sm font-medium">{transactionHeadline(tx)}</span>
+        <span className="truncate text-sm font-medium">{transactionHeadline(tx, format)}</span>
         <span className="text-xs text-muted-foreground">
           {item.organizationName}
           {item.treasuryName ? ` · ${item.treasuryName}` : ""}

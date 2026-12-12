@@ -3,7 +3,7 @@
 // the countdown are tested without a page.
 
 import type { MyClaim } from "@khoom/model";
-import { assetAmount } from "@/lib/treasury";
+import type { AssetFormat } from "@/lib/assets";
 
 /** The four groups of the salary page, in the order they are shown. */
 export const CLAIM_GROUPS = ["claimable", "upcoming", "claimed", "reclaimed"] as const;
@@ -61,9 +61,9 @@ export const ownClaimUnderWay = (claim: Pick<MyClaim, "state" | "claimTransactio
 export const heldByColleague = (claim: Pick<MyClaim, "state" | "claimTransactionId">) =>
   claim.state === "in_flight" && claim.claimTransactionId === null;
 
-/** The salary as a person reads it: `2,500.00 ADA`, or a token's raw quantity and name. */
-export const claimAmount = (claim: Pick<MyClaim, "unit" | "amount">) =>
-  assetAmount({ unit: claim.unit, quantity: claim.amount });
+/** The salary as a person reads it: `2,500.00 ADA`, `50.00 tUSDM`. */
+export const claimAmount = (claim: Pick<MyClaim, "unit" | "amount">, format: AssetFormat) =>
+  format.amount({ unit: claim.unit, quantity: claim.amount });
 
 /** Whether it is a reward drop's tranche rather than a month of salary. */
 export const isReward = (claim: Pick<MyClaim, "source">) => claim.source === "reward";

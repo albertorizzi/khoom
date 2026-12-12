@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAccountBalance, useAccounts } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { errorMessage } from "@/lib/errors";
@@ -54,7 +55,7 @@ import {
   UNLOCK_INTERVALS,
   UNLOCK_PICKS,
 } from "@/lib/rewards";
-import { assetAmount, assetLabel } from "@/lib/treasury";
+import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
 const STEPS = ["Drop", "Review"] as const;
@@ -160,6 +161,14 @@ function DropFlow({
   const units = dropAssets(balance.data?.availableAssets);
   const unit = units.includes(chosenUnit) ? chosenUnit : "lovelace";
   const available = balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity;
+  const format = useAssetFormat([
+    ...units,
+    ...(flow.reviewed?.preview.summary.kind === "reward_funding"
+      ? flow.reviewed.preview.summary.treasuryDebit.map((one) => one.unit)
+      : []),
+  ]);
+  const assetAmount = format.amount;
+  const unitDecimals = format.decimals(unit);
 
   const unlocks =
     mode === "once" ? 1 : /^\d+$/.test(unlocksInput) ? Number(unlocksInput) : Number.NaN;
@@ -320,7 +329,9 @@ function DropFlow({
                     <FieldDescription>
                       {unit === "lovelace"
                         ? "Amounts in ADA, up to 6 decimals: 125.5 is 125.5 ADA."
-                        : `Amounts of ${assetLabel(unit)} in the token's own unit when Khoom knows its decimals, otherwise in whole units as counted on chain. The review says how it read them.`}{" "}
+                        : unitDecimals
+                          ? `Amounts in ${assetLabel(unit)}, up to ${unitDecimals} decimals: 125.5 is 125.5 ${assetLabel(unit)}.`
+                          : `Amounts of ${assetLabel(unit)} in whole base units: the token declares no decimals. The review says how it read them.`}{" "}
                       Each address once, with its whole amount; up to 10,000 lines.
                     </FieldDescription>
                   )}

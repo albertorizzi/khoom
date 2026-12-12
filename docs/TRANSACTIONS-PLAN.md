@@ -542,8 +542,10 @@ Show the source treasury, then:
 1. **Recipient:** full Cardano address, pasted into a field. Validation is backend-owned;
    reject script recipients with an explanation that this form sends ordinary payments.
 2. **Asset and amount:** select from available assets, show available amount inline. ADA uses
-   decimal entry converted exactly to lovelace. Tokens without verified decimals use explicit
-   base-unit entry; never guess decimals or render a raw quantity as a known currency amount.
+   decimal entry converted exactly to lovelace. A token uses decimal entry with the decimals the
+   API reads for it (`GET /api/assets/:unit`: its CIP-68 reference datum, else the CIP-26 token
+   registry, else `KHOOM_FEE_TOKENS`); a token with none of them uses explicit base-unit entry.
+   Never guess decimals.
 3. **Purpose:** optional short text, e.g. "December hosting". This is an off-chain description;
    do not promise it appears in the recipient's wallet or on-chain.
 

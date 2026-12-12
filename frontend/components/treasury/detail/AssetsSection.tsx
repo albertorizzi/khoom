@@ -20,8 +20,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { errorMessage } from "@/lib/errors";
-import { ada, assetAmount, assetLabel, fundAssets } from "@/lib/treasury";
+import { ada, assetLabel, fundAssets } from "@/lib/treasury";
 
 type Row = { unit: string; available: string; reserved: string; total: string };
 
@@ -59,6 +60,7 @@ export function AssetsSection({ account }: { account: TreasuryAccount }) {
   const data = balance.data;
   const list = data ? rows(data, account.scriptHash) : undefined;
   const lockedWithSettings = data ? quantityOf(data.settingsAssets, "lovelace") : "0";
+  const assetAmount = useAssetFormat(list?.map((row) => row.unit) ?? []).amount;
 
   return (
     <Section className="min-w-0">

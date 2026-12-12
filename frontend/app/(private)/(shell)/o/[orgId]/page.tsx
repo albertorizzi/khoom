@@ -4,6 +4,7 @@ import type { Member, OrganizationSummary } from "@khoom/model";
 import { Check, Landmark, type LucideIcon, Receipt, Users } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
+import { OrganizationCalendar } from "@/components/calendar/OrganizationCalendar";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { EmployeeOverview } from "@/components/organizations/EmployeeOverview";
@@ -105,6 +106,8 @@ export default function OrganizationPage() {
       ) : (
         <EmployeeOverview organizationId={organization.id} />
       )}
+
+      <OrganizationCalendar organization={organization} />
 
       {organization.roles.isAdmin && treasuryCount === 0 ? (
         <motion.div

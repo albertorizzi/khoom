@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SessionGate } from "@/components/auth/SessionGate";
+import { YourCalendar } from "@/components/calendar/YourCalendar";
 import { PageHero } from "@/components/headers/PageHero";
 import { InvitationCard } from "@/components/invitations/InvitationCard";
 import { CreateOrganizationDialog } from "@/components/organizations/CreateOrganizationDialog";
@@ -167,6 +168,8 @@ function Personal() {
         </Section>
 
         <YourClaims />
+
+        <YourCalendar />
       </motion.div>
 
       <CreateOrganizationDialog open={creating} onOpenChange={setCreating} />

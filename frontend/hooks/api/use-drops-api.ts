@@ -55,3 +55,16 @@ export function usePendingDrops(accountIds: readonly string[]) {
 
   return drops;
 }
+
+/**
+ * Several drops with their payrolls, for the calendar: what each unlock date pays. The same
+ * queries as each drop's page, so they share the cache.
+ */
+export function useDropDetails(dropIds: readonly string[]) {
+  return useQueries({
+    queries: dropIds.map((dropId) => ({
+      ...queries.drops.detail(dropId),
+      meta: { silent: true },
+    })),
+  });
+}

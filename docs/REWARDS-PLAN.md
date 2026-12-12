@@ -133,7 +133,8 @@ For the hackathon:
 
 ### 2.7 The fee
 
-PRD §11: a flat fee per drop, hypothesis USD 20, in the drop's asset, priced like payroll
+PRD §11: a flat fee per drop, hypothesis USD 20, in the asset the proposer picks (ADA or a
+listed stablecoin; by default the drop's asset when listed, else ADA), priced like payroll
 (`adaUsd`, `usdTokens`). No discount: USD 20 per drop.
 
 ### 2.8 Reclaim
@@ -215,7 +216,7 @@ the measurement.
 4. A cliff is a later first unlock.
 5. 500 recipients a shard.
 6. A drop's leaves are seen by the organization's admins and signers; the public page stays P1.
-7. Drop fee: USD 20 flat, in the drop's asset.
+7. Drop fee: USD 20 flat, in the asset the proposer picks (ADA or a listed stablecoin).
 8. The test stablecoin for the demo (PRD Q5, M7.4) is still to choose: it decides the token drop
    in R7.
 

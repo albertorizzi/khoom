@@ -43,8 +43,8 @@ export type PreparePayrollFundingArgs = {
   months: number;
   /** Each paid `amount` every month. */
   employees: readonly FundingEmployee[];
-  /** In the run's asset; null for no fee output. */
-  fee: { address: string; amount: bigint } | null;
+  /** Null for no fee output. In `unit` (`lovelace` or a token), the run's asset when absent. */
+  fee: FeeRequest | null;
   utxos: readonly UTxO[];
   reserved: ReadonlySet<string>;
   networkId: 0 | 1;
@@ -71,8 +71,14 @@ export type PreparedPayrollFunding = PreparedOutputs & {
   payrollAddress: string;
   periods: FundingPeriod[];
   /** The fee output's content, null without a fee. */
-  fee: { address: string; amount: bigint; accompanyingLovelace: bigint } | null;
+  fee: LockedFee | null;
 };
+
+/** The Khoom fee to pay: `amount` of `unit` to `address`. `unit` defaults to the run's asset. */
+export type FeeRequest = { address: string; amount: bigint; unit?: string };
+
+/** The fee output: its asset, and the lovelace that travels with a token fee (0 for ADA). */
+export type LockedFee = { address: string; unit: string; amount: bigint; accompanyingLovelace: bigint };
 
 const PAYDAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -226,8 +232,9 @@ export type LockedPeriod = {
 /**
  * The payroll outputs of `periods`, one each and in their order (the MPF root of its payouts in
  * the datum, with its claim date and the owner), then the fee output when there is one: the
- * approved outputs of a run or a drop, before the treasury's change. Throws `AMOUNT_TOO_SMALL`
- * for an ADA fee below an output's minimum.
+ * approved outputs of a run or a drop, before the treasury's change. The fee is paid in its own
+ * `unit`, which may differ from the payrolls' asset. Throws `AMOUNT_TOO_SMALL` for an ADA fee
+ * below an output's minimum.
  */
 export async function lockPeriods(a: {
   /** The payroll address: the payroll script, the treasury's stake credential. */
@@ -236,13 +243,13 @@ export async function lockPeriods(a: {
   owner: Address;
   unit: string;
   periods: readonly { claimAfter: bigint; payouts: readonly Payout[] }[];
-  fee: { address: string; amount: bigint } | null;
+  fee: FeeRequest | null;
   networkId: 0 | 1;
   coinsPerUtxoSize: number;
 }): Promise<{
   requested: TxOutput[];
   periods: LockedPeriod[];
-  fee: { address: string; amount: bigint; accompanyingLovelace: bigint } | null;
+  fee: LockedFee | null;
 }> {
   const { networkId, coinsPerUtxoSize } = a;
   const isAda = a.unit === "lovelace";
@@ -271,24 +278,27 @@ export async function lockPeriods(a: {
     periods.push({ root, total, deposit, value });
   }
 
-  let fee: { address: string; amount: bigint; accompanyingLovelace: bigint } | null = null;
+  let fee: LockedFee | null = null;
   if (a.fee) {
     const feeAddress = recipientAddress(a.fee.address, networkId);
+    const unit = a.fee.unit ?? a.unit;
+    const feeIsAda = unit === "lovelace";
     const amount = a.fee.amount;
+    if (amount <= 0n) throw new PaymentError("AMOUNT_TOO_SMALL", "The fee must be positive.");
     const out = (lovelace: bigint): TxOutput => ({
       address: feeAddress,
-      assets: toLedgerAssets(isAda ? { lovelace } : { lovelace, [a.unit]: amount }),
+      assets: toLedgerAssets(feeIsAda ? { lovelace } : { lovelace, [unit]: amount }),
       datum: { type: "none" },
       referenceScript: null,
     });
-    const min = minLovelace(out(isAda ? amount : 0n), networkId, coinsPerUtxoSize);
-    if (isAda && amount < min) {
+    const min = minLovelace(out(feeIsAda ? amount : 0n), networkId, coinsPerUtxoSize);
+    if (feeIsAda && amount < min) {
       throw new PaymentError("AMOUNT_TOO_SMALL", "The fee is below the ADA a Cardano output must hold.", {
         minimum: min.toString(),
       });
     }
-    requested.push(out(isAda ? amount : min));
-    fee = { address: a.fee.address, amount, accompanyingLovelace: isAda ? 0n : min };
+    requested.push(out(feeIsAda ? amount : min));
+    fee = { address: a.fee.address, unit, amount, accompanyingLovelace: feeIsAda ? 0n : min };
   }
   return { requested, periods, fee };
 }

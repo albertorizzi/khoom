@@ -69,6 +69,8 @@ export type PayrollFundingIntent = ProposalBase & {
     months: number;
     memberIds: string[];
     label: string | null;
+    /** The asset the fee is paid in; absent on runs proposed before the choice: `unit`. */
+    feeUnit?: string;
   };
   periods: {
     /** POSIX ms, payday at 00:00 UTC. */
@@ -80,7 +82,8 @@ export type PayrollFundingIntent = ProposalBase & {
     payouts: StoredPayout[];
   }[];
   /** Null when no fee address is configured. */
-  fee: { address: string; amount: string; usd: string; discount: number } | null;
+  /** `unit` absent on runs proposed before the choice: the run's asset. */
+  fee: { address: string; unit?: string; amount: string; usd: string; discount: number } | null;
   summary: PayrollFundingSummary;
 };
 
@@ -102,6 +105,8 @@ export type RewardFundingIntent = ProposalBase & {
     recipients: number;
     /** In `unit`'s smallest unit. */
     total: string;
+    /** The asset the fee is paid in; absent on drops proposed before the choice: `unit`. */
+    feeUnit?: string;
   };
   periods: {
     /** POSIX ms, the unlock date at 00:00 UTC. */
@@ -112,7 +117,8 @@ export type RewardFundingIntent = ProposalBase & {
     deposit: string;
     payouts: StoredDropPayout[];
   }[];
-  fee: { address: string; amount: string; usd: string } | null;
+  /** `unit` absent on drops proposed before the choice: the drop's asset. */
+  fee: { address: string; unit?: string; amount: string; usd: string } | null;
   summary: RewardFundingSummary;
 };
 

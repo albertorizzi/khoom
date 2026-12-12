@@ -39,13 +39,17 @@ export const RewardFundingRequest = Type.Object({
   schedule: DropSchedule,
   /** Off-chain name of the drop, e.g. "Q1 contributors". */
   label: Type.String({ minLength: 1, maxLength: 120 }),
+  /** The asset the Khoom fee is paid in, one of `FeeUnits`; by default the drop's asset when priced, else ADA. */
+  feeUnit: Type.Optional(AssetUnit),
 });
 export type RewardFundingRequest = Static<typeof RewardFundingRequest>;
 
-/** The Khoom fee of a drop (PRD §11): flat, in the drop's asset. */
+/** The Khoom fee of a drop (PRD §11): flat, in ADA or a priced token. */
 export const RewardFee = Type.Object({
   address: Address,
-  /** In the drop's asset, smallest unit. */
+  /** The asset it is paid in. Absent on drops proposed before the choice existed: the drop's asset. */
+  unit: Type.Optional(AssetUnit),
+  /** In `unit`, smallest unit. */
   amount: Quantity,
   /** "20.00". */
   usd: Type.String({ pattern: "^[0-9]+\\.[0-9]{2}$" }),

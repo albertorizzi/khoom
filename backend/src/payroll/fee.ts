@@ -4,8 +4,9 @@
 //   usd = months × (BASE + PER_EMPLOYEE × employees) × (1 − discount)
 //   discount = 35% for 12 months, 20% for 6–11, 0 otherwise
 //
-// Paid in the run's asset: ADA at a fixed USD rate from the environment, a token only when its
-// decimals are configured (1 unit = 1 USD at those decimals). No price oracle.
+// Paid in ADA at a fixed USD rate from the environment, or in a token whose decimals are
+// configured (1 unit = 1 USD at those decimals). No price oracle. The proposer picks the asset
+// (`feeUnits`); by default the run's own asset when it is priced, else ADA (`chooseFeeUnit`).
 
 /** USD cents. */
 export const FEE_BASE_CENTS = 200n;
@@ -22,7 +23,9 @@ export type FeeConfig = {
 
 export type PayrollFee = {
   address: string;
-  /** In the run's asset, smallest unit. */
+  /** The asset the fee is paid in: `lovelace` or a priced token. */
+  unit: string;
+  /** In `unit`, smallest unit. */
   amount: bigint;
   /** "38.40". */
   usd: string;
@@ -59,6 +62,35 @@ function scaled(decimal: string, scale: number): bigint | null {
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 /**
+ * The assets a fee can be paid in, ADA first: none without a fee address, ADA when its USD rate
+ * reads, and every token of `KHOOM_FEE_TOKENS`.
+ */
+export function feeUnits(config: FeeConfig | null): string[] {
+  if (!config?.address) return [];
+  return [
+    ...(scaled(config.adaUsd, 6) === null ? [] : ["lovelace"]),
+    ...Object.keys(config.usdTokens),
+  ];
+}
+
+/**
+ * The asset the fee of a run or a drop in `assetUnit` is paid in: `requested` when it is one of
+ * `feeUnits`, else, with nothing requested, the run's own asset when priced, else ADA. Null when
+ * `requested` has no USD price; `assetUnit` when there is no fee at all (no fee output follows).
+ */
+export function chooseFeeUnit(
+  config: FeeConfig | null,
+  assetUnit: string,
+  requested?: string,
+): string | null {
+  const units = feeUnits(config);
+  if (units.length === 0) return assetUnit;
+  if (requested !== undefined) return units.includes(requested) ? requested : null;
+  if (units.includes(assetUnit)) return assetUnit;
+  return units.includes("lovelace") ? "lovelace" : assetUnit;
+}
+
+/**
  * The fee of a run of `months` for `employees` paid in `unit`, or null: no configuration, or an
  * asset with no USD price configured (the run then carries no fee output).
  */
@@ -74,6 +106,7 @@ export function payrollFee(
   if (amount === null) return null;
   return {
     address: config.address,
+    unit,
     amount,
     usd: dollars(total),
     usdPerMonth: dollars(perMonth),
@@ -101,10 +134,12 @@ export const DROP_FEE_CENTS = 2_000n;
 export function dropFee(
   config: FeeConfig | null,
   unit: string,
-): { address: string; amount: bigint; usd: string } | null {
+): { address: string; unit: string; amount: bigint; usd: string } | null {
   if (!config?.address) return null;
   const amount = inAsset(config, unit, DROP_FEE_CENTS);
-  return amount === null ? null : { address: config.address, amount, usd: dollars(DROP_FEE_CENTS) };
+  return amount === null
+    ? null
+    : { address: config.address, unit, amount, usd: dollars(DROP_FEE_CENTS) };
 }
 
 /** Reads `KHOOM_FEE_TOKENS`: `unit:decimals` pairs, comma-separated. */

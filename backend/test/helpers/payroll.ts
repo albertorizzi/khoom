@@ -152,6 +152,7 @@ export const run = (
     months: number;
     memberIds: string[];
     label: string;
+    feeUnit: string;
   }> = {},
 ) => ({
   unit: "lovelace",

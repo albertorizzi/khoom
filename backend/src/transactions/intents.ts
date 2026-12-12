@@ -8,6 +8,7 @@ import type {
   SettingsChangeSummary,
   SpendRuleSpec,
   SpendSummary,
+  SwapSummary,
 } from "@khoom/model";
 import type { StoredOutput } from "@khoom/off-chain";
 import type { StoredSettings } from "../accounts/settings.ts";
@@ -132,12 +133,23 @@ export type ReclaimIntent = ProposalBase & {
   summary: ReclaimSummary;
 };
 
+/**
+ * A Minswap V2 swap (spec/swap.md): the order output first, then the treasury's change. The
+ * request is kept as made; the quote the order was priced at is in the summary.
+ */
+export type SwapIntent = ProposalBase & {
+  kind: "swap";
+  request: { unitIn: string; unitOut: string; amountIn: string; slippageBps: number };
+  summary: SwapSummary;
+};
+
 export type ProposalIntent =
   | SpendIntent
   | SettingsChangeIntent
   | PayrollFundingIntent
   | ReclaimIntent
-  | RewardFundingIntent;
+  | RewardFundingIntent
+  | SwapIntent;
 
 export type PayrollProposalIntent = PayrollFundingIntent | ReclaimIntent;
 
@@ -177,6 +189,7 @@ export const PROPOSAL_KINDS = [
   "payroll_funding",
   "reclaim",
   "reward_funding",
+  "swap",
 ] as const;
 
 export function isProposal(kind: string): kind is ProposalIntent["kind"] {

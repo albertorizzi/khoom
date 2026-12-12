@@ -27,3 +27,4 @@ export * from "./payroll/funding.js";
 export * from "./payroll/decode.js";
 export * from "./backend/payroll-store.js";
 export * from "./tx/builders.js";
+export * from "./swap/minswap.js";

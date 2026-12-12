@@ -40,7 +40,11 @@ export type Chain = {
    */
   confirm(txHash: string, address?: string): Promise<boolean>;
   /** The UTxOs at an address, through the same provider. */
-  utxosAt(address: string): Promise<Awaited<ReturnType<ChainProvider["fetchAddressUTxOs"]>>>;
+  /** The UTxOs at `address`; with `asset`, only those holding that unit. */
+  utxosAt(
+    address: string,
+    asset?: string,
+  ): Promise<Awaited<ReturnType<ChainProvider["fetchAddressUTxOs"]>>>;
   /**
    * What the chain says of a transaction, from the transaction itself (not from an output that
    * may already be spent): `absent` while no block holds it, `valid` once included with its
@@ -156,7 +160,7 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
         );
       }
     },
-    utxosAt: (address) => provider.fetchAddressUTxOs(address),
+    utxosAt: (address, asset) => provider.fetchAddressUTxOs(address, asset),
     async txStatus(txHash) {
       try {
         // The raw answer, not `fetchTxInfo`: Blockfrost (Demeter) names the block `block` and

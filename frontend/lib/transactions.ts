@@ -18,6 +18,7 @@ import type {
 import { type AssetAmount, spendAssets } from "@khoom/model";
 import { ADA_DECIMALS, type AssetFormat, fromBaseUnits, toBaseUnits } from "@/lib/assets";
 import { shortAddress } from "@/lib/format";
+import { assetLabel } from "@/lib/treasury";
 import { CHAIN_NAME } from "@/network/api/chains";
 import { ApiRequestError } from "@/network/errors";
 
@@ -150,6 +151,8 @@ export function summaryUnits(summary: TransactionSummary["summary"]): string[] {
         summary.unit,
         ...("returned" in summary ? summary.returned.map((one) => one.unit) : []),
       ];
+    case "swap":
+      return [summary.unitIn, summary.unitOut];
     default:
       return [];
   }
@@ -177,6 +180,8 @@ export function transactionHeadline(
       return `${assetAmount({ unit: summary.unit, quantity: summary.total })} · ${plural(summary.recipients, "recipient")}, ${plural(summary.unlocks.length, "unlock")}`;
     case "reclaim":
       return `${assetAmount({ unit: summary.unit, quantity: summary.unclaimed })} unclaimed, payday ${paydayText(summary.payday)}`;
+    case "swap":
+      return `${assetAmount({ unit: summary.unitIn, quantity: summary.amountIn })} → at least ${assetAmount({ unit: summary.unitOut, quantity: summary.minimumReceive })}`;
     default:
       return KIND_LABEL[summary.kind];
   }
@@ -203,6 +208,8 @@ export function transactionTitle(
       return `Reward drop: ${summary.label}`;
     case "reclaim":
       return `Take back ${summary.label ?? "payroll"} of ${paydayText(summary.payday)}`;
+    case "swap":
+      return `Swap ${assetAmount({ unit: summary.unitIn, quantity: summary.amountIn })} for ${assetLabel(summary.unitOut)}`;
     default:
       return KIND_LABEL[summary.kind];
   }

@@ -5,7 +5,14 @@
 // (`components/treasury/detail/TreasuryTabs.tsx`). A treasury still being created, or one that
 // failed, keeps its notice above the tabs.
 
-import { ArrowDownToLine, ArrowLeft, ExternalLink, Loader2, Plus } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowLeftRight,
+  ExternalLink,
+  Loader2,
+  Plus,
+} from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -29,6 +36,7 @@ import { useAccount } from "@/hooks/api/use-accounts-api";
 import { errorMessage } from "@/lib/errors";
 import { explorerAddress } from "@/lib/explorer";
 import { shortAddress } from "@/lib/format";
+import { newSwapHref, swapTokens } from "@/lib/swap";
 import { creationHref, newPaymentHref } from "@/lib/treasury";
 
 export default function TreasuryDetailPage() {
@@ -132,6 +140,12 @@ function Detail() {
               <Plus data-icon="inline-start" aria-hidden="true" />
               New payment
             </ProposeButton>
+            {swapTokens().length > 0 ? (
+              <ProposeButton account={account} variant="outline" href={newSwapHref(path)}>
+                <ArrowLeftRight data-icon="inline-start" aria-hidden="true" />
+                Swap
+              </ProposeButton>
+            ) : null}
           </span>
         }
       />

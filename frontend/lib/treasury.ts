@@ -201,7 +201,7 @@ export const parseTreasuryTab = (value: string | null): TreasuryTab =>
     ? (value as TreasuryTab)
     : "transactions";
 
-type TreasuryPath = { organizationId: string; accountId: string };
+export type TreasuryPath = { organizationId: string; accountId: string };
 
 export const treasuryHref = ({ organizationId, accountId }: TreasuryPath, tab?: TreasuryTab) =>
   `/o/${organizationId}/treasury/${accountId}${tab ? `?tab=${tab}` : ""}`;

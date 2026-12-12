@@ -82,6 +82,20 @@ export const SettingsChangeRequest = Type.Object({
 export type SettingsChangeRequest = Static<typeof SettingsChangeRequest>;
 
 /**
+ * A swap between ADA and one token on Minswap DEX V2 (spec/swap.md), preprod only. `unitIn` is
+ * what the treasury pays, `unitOut` what it buys: one of them is `lovelace`. `amountIn` is in
+ * `unitIn`'s smallest unit; `slippageBps` from 1 (0.01%) to 1,000 (10%).
+ */
+export const SwapRequest = Type.Object({
+  unitIn: AssetUnit,
+  unitOut: AssetUnit,
+  amountIn: Quantity,
+  slippageBps: Type.Integer({ minimum: 1, maximum: 1000 }),
+  purpose: Type.Optional(Type.String({ maxLength: 120 })),
+});
+export type SwapRequest = Static<typeof SwapRequest>;
+
+/**
  * A proposal to review. `approverMemberIds`: exactly M current signers of the treasury, the
  * proposer among them in selected mode. Open payments omit the group and fill it
  * through verified participation before preparation.
@@ -111,6 +125,10 @@ export const PreviewTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("reward_funding"),
     request: RewardFundingRequest,
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
+  }),  Type.Object({
+    kind: Type.Literal("swap"),
+    request: SwapRequest,
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),
 ]);
@@ -149,6 +167,11 @@ export const CreateTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("reward_funding"),
     request: RewardFundingRequest,
+    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  }),  Type.Object({
+    kind: Type.Literal("swap"),
+    request: SwapRequest,
     approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),
@@ -211,13 +234,38 @@ export const SettingsChangeSummary = Type.Object({
 });
 export type SettingsChangeSummary = Static<typeof SettingsChangeSummary>;
 
-/** Kinds without a summary of their own yet (treasury creation, claims, swaps). */
+/** A Minswap V2 swap as the signers approve it: the quote it was priced at, and the order. */
+export const SwapSummary = Type.Object({
+  kind: Type.Literal("swap"),
+  dex: Type.Literal("minswap_v2"),
+  /** The pool UTxO the quote was read from. */
+  pool: Type.Object({ txHash: TxHash, outputIndex: Type.Integer({ minimum: 0 }) }),
+  unitIn: AssetUnit,
+  unitOut: AssetUnit,
+  amountIn: Quantity,
+  /** What the pool would pay at review time. */
+  expectedOut: Quantity,
+  /** The least the order accepts; below it Minswap's batcher refunds the order. */
+  minimumReceive: Quantity,
+  slippageBps: Type.Integer({ minimum: 1 }),
+  /** The pool's trading fee for this direction, in basis points. */
+  poolFeeBps: Type.Integer({ minimum: 0 }),
+  priceImpactBps: Type.Integer({ minimum: 0 }),
+  /** Kept by Minswap's batcher. */
+  batcherFee: Lovelace,
+  /** Travels with the order and comes back with the result. */
+  deposit: Lovelace,
+  /** The order address the treasury pays. */
+  orderAddress: Address,
+  treasuryDebit: Type.Array(AssetAmount),
+  treasuryRemainder: Type.Array(AssetAmount),
+  purpose: Type.Union([Type.String(), Type.Null()]),
+});
+export type SwapSummary = Static<typeof SwapSummary>;
+
+/** Kinds without a summary of their own yet (treasury creation, claims). */
 export const OtherSummary = Type.Object({
-  kind: Type.Union([
-    Type.Literal("account_create"),
-    Type.Literal("swap"),
-    Type.Literal("claim"),
-  ]),
+  kind: Type.Union([Type.Literal("account_create"), Type.Literal("claim")]),
   purpose: Type.Union([Type.String(), Type.Null()]),
 });
 export type OtherSummary = Static<typeof OtherSummary>;
@@ -228,6 +276,7 @@ export const ProposalSummary = Type.Union([
   PayrollFundingSummary,
   ReclaimSummary,
   RewardFundingSummary,
+  SwapSummary,
   OtherSummary,
 ]);
 export type ProposalSummary = Static<typeof ProposalSummary>;
@@ -269,6 +318,7 @@ export const TransactionPreview = Type.Object({
     Type.Literal("payroll_funding"),
     Type.Literal("reclaim"),
     Type.Literal("reward_funding"),
+    Type.Literal("swap"),
   ]),
   summary: ProposalSummary,
   /** The approving group: exactly `threshold` signers, the proposer first. */

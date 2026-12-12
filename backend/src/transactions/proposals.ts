@@ -13,6 +13,7 @@ import type {
   RewardFundingRequest,
   SettingsChangeRequest,
   SpendRequest,
+  SwapRequest,
   TransactionPreview,
 } from "@khoom/model";
 import {
@@ -20,27 +21,33 @@ import {
   amountsView,
   bytesToHex,
   digestText,
+  findAdaPool,
   formatAda,
   fromBech32,
   hexToBytes,
   type KnownSpendRule,
   knownSpendRule,
   loadOutputs,
+  lpAssetName,
   minLovelace,
+  minswapV2,
   PaymentError,
   parseRewardCsv,
   payrollScript,
   prepareDropFunding,
   preparePayment,
   preparePayrollFunding,
+  prepareSwap,
   SETTINGS_TOKEN_NAME,
   SpendRuleConfigError,
   type SpendRuleViolation,
+  SwapError,
   settingsOutput,
   spendDigest,
   spendRuleViolations,
   storeOutputs,
   type TxOutput,
+  toBech32,
   toLedgerAssets,
   valueOf as utxoValue,
 } from "@khoom/off-chain";
@@ -59,7 +66,7 @@ import {
 import { type AccountRow, requireAccount } from "../accounts/views.ts";
 import { resolveAssetInfo } from "../chain/assets.ts";
 import { chainGuard } from "../chain/errors.ts";
-import type { Chain } from "../chain/provider.ts";
+import { type Chain, isNotFound } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
 import {
   members,
@@ -82,6 +89,7 @@ import {
   type SettingsChangeIntent,
   type SpendIntent,
   type StoredInput,
+  type SwapIntent,
 } from "./intents.ts";
 import { reconcileTransaction } from "./reconcile.ts";
 import { PENDING_STATUSES } from "./views.ts";
@@ -1075,6 +1083,134 @@ async function prepareReclaimProposal(
   return { intent, digest };
 }
 
+const mapSwapError = (error: unknown): never => {
+  if (error instanceof SwapError) {
+    const status = error.code === "NO_POOL" || error.code === "SWAP_TOO_SMALL" ? 422 : 400;
+    throw apiError(status, error.code, error.message);
+  }
+  return mapPaymentError(error);
+};
+
+/**
+ * Prepares a Minswap V2 swap for review (spec/swap.md): reads the pair's pool from the chain,
+ * prices the order with the pool's formula, and pays the order from the treasury like any
+ * approved output, the change back to the treasury.
+ */
+async function prepareSwapProposal(
+  chain: Chain,
+  ctx: ProposalContext,
+  request: SwapRequest,
+  approverMemberIds?: readonly string[],
+) {
+  const rules = spendRulesOf(ctx.stored, chain.networkId);
+  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const { unitIn, unitOut } = request;
+  if (unitIn === unitOut || (unitIn !== "lovelace" && unitOut !== "lovelace")) {
+    throw apiError(400, "INVALID_SWAP", "A swap is between ADA and one token.");
+  }
+  const token = unitIn === "lovelace" ? unitOut : unitIn;
+  let config: ReturnType<typeof minswapV2>;
+  try {
+    config = minswapV2(chain.networkId);
+  } catch (error) {
+    return mapSwapError(error);
+  }
+  // A pair has one pool, holding the pair's LP token: one indexer query finds it.
+  const lp = config.lpPolicyId + lpAssetName("lovelace", token);
+  const poolUtxos = await chainGuard(async () => {
+    try {
+      return await chain.utxosAt(config.poolAddress, lp);
+    } catch (error) {
+      if (isNotFound(error)) return [];
+      throw error;
+    }
+  });
+  const pool = findAdaPool(poolUtxos, token, config);
+  if (!pool) {
+    throw apiError(422, "NO_POOL", "Minswap has no pool for this token against ADA.");
+  }
+
+  let prepared: ReturnType<typeof prepareSwap>;
+  try {
+    prepared = prepareSwap({
+      accountHash: ctx.account.scriptHash,
+      accountAddress: ctx.account.address,
+      networkId: chain.networkId,
+      utxos: ctx.utxos,
+      reserved: ctx.reserved,
+      coinsPerUtxoSize: ctx.coinsPerUtxoSize,
+      pool,
+      unitIn,
+      amountIn: BigInt(request.amountIn),
+      slippageBps: request.slippageBps,
+    });
+  } catch (error) {
+    return mapSwapError(error);
+  }
+  const outflow = accountOutflow(ctx.account.scriptHash, prepared.inputs, prepared.outputs);
+  const [violation] = spendRuleViolations(rules, { now: BigInt(Date.now()), outflow });
+  if (violation) throw spendRuleRefusal(violation);
+  await requireRulesRegistered(chain, ctx.stored.spendRules ?? []);
+
+  const outputs = storeOutputs(prepared.outputs, chain.networkId);
+  const settingsRef = {
+    txHash: ctx.settingsUtxo.input.txHash,
+    outputIndex: ctx.settingsUtxo.input.outputIndex,
+  };
+  const inputs = prepared.inputs.map(storedInput);
+  const purpose = request.purpose?.trim() || null;
+  const { quote } = prepared;
+  const summary = {
+    kind: "swap" as const,
+    dex: "minswap_v2" as const,
+    pool: pool.ref,
+    unitIn,
+    unitOut,
+    amountIn: quote.amountIn.toString(),
+    expectedOut: quote.expectedOut.toString(),
+    minimumReceive: quote.minimumReceive.toString(),
+    slippageBps: quote.slippageBps,
+    poolFeeBps: Number(quote.feeNumerator),
+    priceImpactBps: quote.priceImpactBps,
+    batcherFee: quote.batcherFee.toString(),
+    deposit: quote.deposit.toString(),
+    orderAddress: toBech32(prepared.order.address, chain.networkId),
+    treasuryDebit: amountsView(prepared.debit),
+    treasuryRemainder: amountsView(prepared.remainder),
+    purpose,
+  };
+  const keys = participants.map((i) => ctx.stored.signers[i]!.key);
+  const previewHash = previewHashOf({
+    kind: "swap",
+    request: summary,
+    keys,
+    settingsRef,
+    inputs,
+    outputs,
+  });
+  const intent: SwapIntent = {
+    version: 1,
+    kind: "swap",
+    purpose,
+    request: {
+      unitIn,
+      unitOut,
+      amountIn: quote.amountIn.toString(),
+      slippageBps: quote.slippageBps,
+    },
+    settingsRef,
+    settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",
+    settingsSnapshot: ctx.stored,
+    participants,
+    proposerIndex: ctx.proposerIndex,
+    inputs,
+    outputs,
+    previewHash,
+    summary,
+  };
+  return { intent, digest: prepared.digest };
+}
+
 async function prepare(
   db: Db,
   chain: Chain,
@@ -1100,6 +1236,8 @@ async function prepare(
       return prepareReclaimProposal(db, chain, ctx, body.request, body.approverMemberIds);
     case "reward_funding":
       return prepareRewardFundingProposal(chain, ctx, body.request, fee, body.approverMemberIds);
+    case "swap":
+      return prepareSwapProposal(chain, ctx, body.request, body.approverMemberIds);
   }
 }
 

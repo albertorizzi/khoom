@@ -39,7 +39,7 @@ The same audit's survey of Cardano teams found that **67%** use native multisig 
 | G4 | Rewarding any number of recipients, from ten to millions, costs **one transaction** | A reward drop from a CSV is one UTxO per unlock date; recipients claim their part themselves |
 | G5 | Everything works in ADA and in stablecoins | Payroll and rewards are demonstrated with a stablecoin test token as well as ADA |
 | G6 | Treasury funds can be used in DeFi without leaving the multisig | One swap on Minswap (preprod) is approved by the signers and paid from the treasury |
-| G7 | Khoom shows a credible way to earn money | Fee per payroll run, collected on-chain in the funding transaction (§11) |
+| G7 | Khoom shows a credible way to earn money | Fees taken when money moves (payroll funding, reward drops, swaps), each collected on-chain in the transaction itself; setup is free (§11) |
 
 ## 3. Non-goals
 
@@ -367,15 +367,18 @@ invitations             org_id, chain, key, roles, salary fields, status, accept
 
 ## 11. Business model
 
-**Who pays:** the organization. **When:** each time it funds payroll.
+**Who pays:** the organization. **When:** only when money moves. Setting up is free (decided 12 Dec).
 
-- A fee per payroll month, paid to a Khoom address as an extra output of the funding transaction, in ADA or a listed stablecoin (on preprod: tUSDM, USDCx), as the proposer picks. By default it is the payroll currency when listed, else ADA, which every treasury holds (decided 12 Dec).
-- **Prepaying lowers the fee:** funding 3, 6 or 12 months in one transaction costs less per month. Teams that prepay lock in their payroll and never miss a payday.
-- Price hypothesis, to validate: **USD 2 per month + USD 0.20 per employee**, with −20% for 6 months prepaid and −35% for 12. A 20-person team pays USD 6 a month, or about USD 47 a year if prepaid: less than one failed manual payment costs in time.
-- Reward drops: a flat fee per drop, whatever its size (hypothesis: USD 20).
-- Later: a share of the yield on prepaid payroll (P2) and fees on DeFi routing.
+- **No subscription.** A transaction on Cardano cannot pull a recurring payment from a treasury: every outflow needs the signers' approval, so a monthly charge would be one more proposal to approve every month. Billing a card off-chain would work but adds a payment provider for little gain. Khoom charges inside the transactions the team already approves.
+- **Free setup.** Creating a treasury, inviting members and changing settings cost nothing but the network fee. Nothing stands between a team and its first payroll. In the pitch: *free setup, you pay only when money moves*.
+- **Payroll:** a fee per payroll month, paid to a Khoom address as an extra output of the funding transaction, in ADA or a listed stablecoin (on preprod: tUSDM, USDCx), as the proposer picks. By default it is the payroll currency when listed, else ADA, which every treasury holds (decided 12 Dec). Live.
+  - **Prepaying lowers the fee:** funding 3, 6 or 12 months in one transaction costs less per month. Teams that prepay lock in their payroll and never miss a payday.
+  - Price: **USD 2 per month + USD 0.20 per employee**, with −20% for 6 months prepaid and −35% for 12 (agreed 12 Dec). A 20-person team pays USD 6 a month, or about USD 47 a year if prepaid: less than one failed manual payment costs in time.
+- **Reward drops:** a flat fee per drop, whatever its size: **USD 20**, in the same assets and the same way as the payroll fee (agreed 12 Dec). Live.
+- **Swaps:** a share of each swap paid from the treasury, as an extra output of the swap transaction, shown on the review before anyone signs. Tiered by size, hypothesis to validate: **0.30%** up to USD 50,000, **0.20%** up to USD 1M, **0.10%** above. For comparison, Safe{Wallet}'s native swaps charge 0.70% to 0.10% on the same kind of treasury. Not built yet (PROGRESS M8.5).
+- Later: routing swaps through an aggregator's partner programme (DexHunter, the Minswap aggregator), which shares its fee with the integrator: better prices for the team and revenue for Khoom at no extra cost; and a share of the yield on prepaid payroll (P2).
 
-The fee output is added by our transaction builder; it is not enforced on-chain. Enforcing it in `payroll` is possible but would make Khoom's contracts unusable without Khoom, which goes against the spirit of reusable contracts.
+Every fee output is added by our transaction builder; none is enforced on-chain. Enforcing it in `payroll` is possible but would make Khoom's contracts unusable without Khoom, which goes against the spirit of reusable contracts.
 
 ## 12. Success metrics
 
@@ -397,7 +400,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q3 | ~~Smart wallet `admin`: one key (the creator) or a script credential?~~ **Moot (10 Dec):** `smart_account` has no admin; its only parameter is a seed UTxO (Q11). | Engineering (Lorenzo) | Closed |
 | Q4 | ~~Merkle Patricia Forestry vs a plain Merkle tree?~~ **Decided (10 Dec):** MPF, in `payroll` (Q12). | Engineering (Raul) | Closed |
 | Q5 | ~~Which stablecoin on preprod for the demo?~~ **Decided (12 Dec): tUSDM**, Mehen's USDM test token on preprod (`11c93226…0214` + `0014df10` `tUSDM`), a CIP-68 token declaring 6 decimals. Of the preprod tokens named tUSDM it is the one with a Minswap V2 pool against ADA (R8); another, `e675b46e…f4c9`, has none. Its ticker names it as a test token; salaries can be set in it from the dApp. | Engineering | Closed |
-| Q6 | Pricing numbers in §11 | Team | No |
+| Q6 | Pricing numbers in §11 | Team | **Decided (12 Dec)** for payroll and drops, no subscription, free setup; the swap tiers are still a hypothesis |
 | Q7 | Eligibility: has any team member already won a prize in a Cardano-based hackathon? | Team | **Yes** |
 | Q8 | ~~Can a treasury spend add our own outputs (payroll UTxOs with datum, Minswap order), and where does a swap's output land?~~ **Answered (10 Dec):** `smart_account` approves any outputs, datums included, and every UTxO at its address is part of the treasury, so a swap's output needs no further step (Q11). | Engineering (Lorenzo) | Closed |
 | Q9 | Hardware wallets (Ledger via Eternl/Lace) have limited CIP-8 `signData` support. Fallback for signers who can't sign a message: accept by signing a zero-value transaction? | Engineering | No |

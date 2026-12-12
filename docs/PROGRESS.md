@@ -265,6 +265,7 @@ Last by priority, first to be cut. It needs nothing but M4.
 | M8.2 | OFF | Minswap order as an approved output with its datum; expected output and slippage computed | M8.1 | `[x]` `off-chain/src/swap/minswap.ts`: pool datum read, quote with the pool fee, `SwapExactIn` order datum checked byte for byte against a real preprod order |
 | M8.3 | BE | `swap` intent on top of M4; the order's result lands at the treasury address | M8.2, M4.2 | `[x]` `swap` proposal kind; success and refund pay the treasury address, cancel needs a treasury spend (canceller `OAMSpendScript`). No cancel flow yet |
 | M8.4 | FE | Swap proposal screen: pair, amount, expected output, slippage | M8.3 | `[x]` `/o/:org/treasury/:account/swap`, "Swap" next to "New payment"; buy or sell tUSDM, slippage 0.5/1/3 %. A swap submitted on preprod is still to be done |
+| M8.5 | OFF/BE/FE | Khoom swap fee (PRD §11): tiered share of the swap as an extra output of the swap transaction, shown on the review | M8.3 | `[ ]` If it misses the freeze, the pitch presents it as the next step |
 
 ---
 

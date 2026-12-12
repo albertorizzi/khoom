@@ -19,7 +19,7 @@ import { accounts, approvals, members, transactionSignatures, transactions } fro
 import {
   type BuildInfo,
   groupIsFull,
-  isOpenPayment,
+  isOpenProposal,
   isProposal,
   type ProposalIntent,
 } from "./intents.ts";
@@ -168,7 +168,7 @@ export async function transactionDetail(
       ));
     const signed = (memberId: string) =>
       witnessed.has(memberId) || row.status === "submitted" || row.status === "confirmed";
-    const open = isOpenPayment(intent);
+    const open = isOpenProposal(intent);
     const full = groupIsFull(intent);
     const indices = open && !full ? stored.signers.map((_, i) => i) : intent.participants;
     participants = indices.map((index) => {
@@ -272,12 +272,12 @@ export async function transactionDetail(
 
   const intent = isProposal(row.kind) ? (row.intent as ProposalIntent) : null;
   return {
-    approvalMode: intent && isOpenPayment(intent) ? "open" : "selected",
+    approvalMode: intent && isOpenProposal(intent) ? "open" : "selected",
     participation: intent
       ? { collected: intent.participants.length, required: intent.settingsSnapshot.threshold }
       : undefined,
     participationMessage:
-      intent && isOpenPayment(intent) && phase === "collecting_participants" && account
+      intent && isOpenProposal(intent) && phase === "collecting_participants" && account
         ? participationMessageOf(row, account.network)
         : null,
     id: row.id,

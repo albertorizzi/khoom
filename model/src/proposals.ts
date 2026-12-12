@@ -125,8 +125,8 @@ export type SwapQuote = Static<typeof SwapQuote>;
 
 /**
  * A proposal to review. `approverMemberIds`: exactly M current signers of the treasury, the
- * proposer among them in selected mode. Open payments omit the group and fill it
- * through verified participation before preparation.
+ * proposer among them in selected mode. Open proposals (payments, swaps, payroll runs, reward
+ * drops) omit the group and fill it through verified participation before preparation.
  */
 export const PreviewTransaction = Type.Union([
   Type.Object({
@@ -143,6 +143,7 @@ export const PreviewTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("payroll_funding"),
     request: PayrollFundingRequest,
+    approvalMode: Type.Optional(ApprovalMode),
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),
   Type.Object({
@@ -153,10 +154,12 @@ export const PreviewTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("reward_funding"),
     request: RewardFundingRequest,
+    approvalMode: Type.Optional(ApprovalMode),
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),  Type.Object({
     kind: Type.Literal("swap"),
     request: SwapRequest,
+    approvalMode: Type.Optional(ApprovalMode),
     approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
   }),
 ]);
@@ -183,7 +186,8 @@ export const CreateTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("payroll_funding"),
     request: PayrollFundingRequest,
-    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    approvalMode: Type.Optional(ApprovalMode),
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),
   Type.Object({
@@ -195,12 +199,14 @@ export const CreateTransaction = Type.Union([
   Type.Object({
     kind: Type.Literal("reward_funding"),
     request: RewardFundingRequest,
-    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    approvalMode: Type.Optional(ApprovalMode),
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),  Type.Object({
     kind: Type.Literal("swap"),
     request: SwapRequest,
-    approverMemberIds: Type.Array(Uuid, { minItems: 1 }),
+    approvalMode: Type.Optional(ApprovalMode),
+    approverMemberIds: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
     previewHash: Type.String({ pattern: "^[0-9a-f]{64}$" }),
   }),
 ]);

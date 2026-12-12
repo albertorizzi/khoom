@@ -4,6 +4,7 @@
 // on the fake chain of `helpers/chain.ts`; the builder is the real one.
 import type { PayrollFundingSummary, TransactionDetail, TransactionPreview } from "@khoom/model";
 import {
+  ethereumWalletSign,
   fromBech32,
   leafKey,
   PayrollStore,
@@ -19,6 +20,7 @@ import { MNEMONIC_A } from "./helpers/auth.ts";
 import { testWallet } from "./helpers/chain.ts";
 import {
   ADA,
+  EVE_KEY,
   FEE_ADDRESS,
   preview,
   propose,
@@ -144,6 +146,65 @@ describe("previewing a payroll run", SLOW, () => {
     await using _ = s.harness;
     const res = await preview(s, run(s, { memberIds: ["6f1c2a52-6d0b-4c64-9a3e-1b2c3d4e5f60"] }));
     expect(res.json()).toMatchObject({ code: "INVALID_EMPLOYEES" });
+  });
+});
+
+describe("an open payroll run", SLOW, () => {
+  it("starts with the proposer, and the first approval fills the group", async () => {
+    const s = await setup({ withEve: true });
+    await using _ = s.harness;
+    const eve = s.eve!;
+    const transactionsOf = `/api/accounts/${s.account.id}/transactions`;
+    const body = { kind: "payroll_funding", approvalMode: "open", request: run(s) };
+
+    const chosen = await send(s.app, "POST", `${transactionsOf}/preview`, s.cookie, {
+      ...body,
+      approverMemberIds: [eve.memberId],
+    });
+    expect(chosen.statusCode).toBe(400);
+    expect(chosen.json().code).toBe("INVALID_APPROVERS");
+
+    const reviewed = await send(s.app, "POST", `${transactionsOf}/preview`, s.cookie, body);
+    expect(reviewed.statusCode, reviewed.body).toBe(200);
+    const p = reviewed.json() as TransactionPreview;
+    expect(p.approvalMode).toBe("open");
+    expect(p.participants).toHaveLength(1);
+    expect(p.participants[0]!.isProposer).toBe(true);
+    expect(p.eligibleApprovers.map((one) => one.memberId)).toContain(eve.memberId);
+
+    // The mode is part of what was reviewed.
+    const selected = await send(s.app, "POST", transactionsOf, s.cookie, {
+      ...body,
+      approvalMode: "selected",
+      approverMemberIds: [p.participants[0]!.memberId, eve.memberId],
+      previewHash: p.previewHash,
+    });
+    expect(selected.json().code).toBe("PREVIEW_STALE");
+
+    const created = await send(s.app, "POST", transactionsOf, s.cookie, {
+      ...body,
+      previewHash: p.previewHash,
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const detail = created.json() as TransactionDetail;
+    expect(detail.approvalMode).toBe("open");
+    expect(detail.phase).toBe("collecting_participants");
+    expect(detail.participation).toEqual({ collected: 1, required: 2 });
+
+    const approved = await send(
+      s.app,
+      "POST",
+      `/api/transactions/${detail.id}/approvals`,
+      eve.cookie,
+      {
+        signature: ethereumWalletSign(EVE_KEY, detail.approvalMessage!),
+      },
+    );
+    expect(approved.statusCode, approved.body).toBe(200);
+    const after = approved.json() as TransactionDetail;
+    expect(after.participation).toEqual({ collected: 2, required: 2 });
+    expect(after.participants.map((one) => one.memberId)).toContain(eve.memberId);
+    expect(after.phase).toBe("ready_to_build");
   });
 });
 

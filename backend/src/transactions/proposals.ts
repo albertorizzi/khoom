@@ -4,6 +4,7 @@
 // inputs reserved in one database transaction. Nothing here signs or spends a fee.
 import { createHash } from "node:crypto";
 import type {
+  ApprovalMode,
   ApprovedOutput,
   CreateTransaction,
   Participant,
@@ -239,6 +240,23 @@ export function resolveParticipants(
 }
 
 /**
+ * The group a proposal starts with. Open: the proposer alone, the first M−1 verified participants
+ * fill the rest (spec/treasury.md, "The approving group"). Selected: exactly M, chosen or default.
+ */
+function startingGroup(
+  ctx: ProposalContext,
+  approverMemberIds: readonly string[] | undefined,
+  approvalMode: ApprovalMode,
+): number[] {
+  if (approvalMode === "open" && approverMemberIds !== undefined) {
+    throw apiError(400, "INVALID_APPROVERS", "Open proposals do not choose approvers in advance.");
+  }
+  return approvalMode === "open"
+    ? [ctx.proposerIndex]
+    : resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+}
+
+/**
  * The treasury's spend rules, decoded. Refuses a rule this backend cannot run, and a
  * configuration its script cannot read (no spend could pass it), rather than dropping either.
  */
@@ -365,16 +383,10 @@ async function prepareSpend(
   ctx: ProposalContext,
   request: SpendRequest,
   approverMemberIds?: readonly string[],
-  approvalMode: "open" | "selected" = "selected",
+  approvalMode: ApprovalMode = "selected",
 ) {
   const rules = spendRulesOf(ctx.stored, chain.networkId);
-  if (approvalMode === "open" && approverMemberIds !== undefined) {
-    throw apiError(400, "INVALID_APPROVERS", "Open payments do not choose approvers in advance.");
-  }
-  const participants =
-    approvalMode === "open"
-      ? [ctx.proposerIndex]
-      : resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const participants = startingGroup(ctx, approverMemberIds, approvalMode);
   const assets =
     "assets" in request ? request.assets : [{ unit: request.unit, quantity: request.quantity }];
   let prepared: ReturnType<typeof preparePayment>;
@@ -607,9 +619,10 @@ async function preparePayrollFundingProposal(
   request: PayrollFundingRequest,
   fee: FeeConfig | null,
   approverMemberIds?: readonly string[],
+  approvalMode: ApprovalMode = "selected",
 ) {
   const rules = spendRulesOf(ctx.stored, chain.networkId);
-  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const participants = startingGroup(ctx, approverMemberIds, approvalMode);
   if (request.firstPayday < todayUtc()) {
     throw apiError(400, "INVALID_PAYDAY", "The first payday must be today or later.");
   }
@@ -736,12 +749,15 @@ async function preparePayrollFundingProposal(
     kind: "payroll_funding",
     request: summary,
     keys,
+    approvalMode,
+    eligibleKeys: ctx.stored.signers.map((one) => one.key),
     settingsRef,
     inputs,
     outputs,
   });
   const intent: PayrollFundingIntent = {
     version: 1,
+    approvalMode,
     kind: "payroll_funding",
     purpose: label,
     request: {
@@ -786,9 +802,10 @@ async function prepareRewardFundingProposal(
   request: RewardFundingRequest,
   fee: FeeConfig | null,
   approverMemberIds?: readonly string[],
+  approvalMode: ApprovalMode = "selected",
 ) {
   const rules = spendRulesOf(ctx.stored, chain.networkId);
-  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const participants = startingGroup(ctx, approverMemberIds, approvalMode);
   if (request.schedule.firstUnlock < todayUtc()) {
     throw apiError(400, "INVALID_SCHEDULE", "The first unlock must be today or later.");
   }
@@ -879,12 +896,15 @@ async function prepareRewardFundingProposal(
     kind: "reward_funding",
     request: summary,
     keys,
+    approvalMode,
+    eligibleKeys: ctx.stored.signers.map((one) => one.key),
     settingsRef,
     inputs,
     outputs,
   });
   const intent: RewardFundingIntent = {
     version: 1,
+    approvalMode,
     kind: "reward_funding",
     purpose: label,
     request: {
@@ -1119,9 +1139,10 @@ async function prepareSwapProposal(
   ctx: ProposalContext,
   request: SwapRequest,
   approverMemberIds?: readonly string[],
+  approvalMode: ApprovalMode = "selected",
 ) {
   const rules = spendRulesOf(ctx.stored, chain.networkId);
-  const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
+  const participants = startingGroup(ctx, approverMemberIds, approvalMode);
   const { unitIn, unitOut } = request;
   const { pool } = await findSwapPool(chain, unitIn, unitOut);
 
@@ -1179,12 +1200,15 @@ async function prepareSwapProposal(
     kind: "swap",
     request: summary,
     keys,
+    approvalMode,
+    eligibleKeys: ctx.stored.signers.map((one) => one.key),
     settingsRef,
     inputs,
     outputs,
   });
   const intent: SwapIntent = {
     version: 1,
+    approvalMode,
     kind: "swap",
     purpose,
     request: {
@@ -1226,13 +1250,27 @@ async function prepare(
         body.request,
         fee,
         body.approverMemberIds,
+        body.approvalMode,
       );
     case "reclaim":
       return prepareReclaimProposal(db, chain, ctx, body.request, body.approverMemberIds);
     case "reward_funding":
-      return prepareRewardFundingProposal(chain, ctx, body.request, fee, body.approverMemberIds);
+      return prepareRewardFundingProposal(
+        chain,
+        ctx,
+        body.request,
+        fee,
+        body.approverMemberIds,
+        body.approvalMode,
+      );
     case "swap":
-      return prepareSwapProposal(chain, ctx, body.request, body.approverMemberIds);
+      return prepareSwapProposal(
+        chain,
+        ctx,
+        body.request,
+        body.approverMemberIds,
+        body.approvalMode,
+      );
   }
 }
 
@@ -1250,7 +1288,7 @@ export async function previewProposal(
   );
   return {
     kind: intent.kind,
-    approvalMode: intent.kind === "spend" ? intent.approvalMode : "selected",
+    approvalMode: intent.approvalMode ?? "selected",
     summary: intent.summary,
     participants: initialParticipants(ctx.stored, intent.participants, ctx.proposerIndex, names),
     eligibleApprovers: toSettingsView(ctx.stored, names).signers,

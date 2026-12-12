@@ -18,7 +18,7 @@ import {
 import { Loader2, Send } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { AppLoading } from "@/components/loading/AppLoading";
-import { PaymentApprovers } from "@/components/transactions/PaymentApprovers";
+import { ApproverChoice } from "@/components/transactions/ApproverChoice";
 import {
   type PaymentAssetRow,
   PaymentAssets,
@@ -273,7 +273,8 @@ function PaymentForm({
             </SectionPanel>
           </Section>
 
-          <PaymentApprovers
+          <ApproverChoice
+            what="payment"
             signers={account.settings.signers}
             threshold={account.settings.threshold}
             proposerMemberId={proposerMemberId}

@@ -26,6 +26,8 @@ type ProposalBase = {
   settingsSnapshot: StoredSettings;
   /** Signer indices of the approving group, ascending; the proposer among them. */
   participants: number[];
+  /** Open: the group fills from verified participants. Absent on older intents: selected. */
+  approvalMode?: "open" | "selected";
   proposerIndex: number;
   /** Account UTxOs spent, with their full value. */
   inputs: StoredInput[];
@@ -36,7 +38,6 @@ type ProposalBase = {
 
 export type SpendIntent = ProposalBase & {
   kind: "spend";
-  approvalMode?: "open" | "selected";
   request: {
     recipient: string;
     unit?: string;
@@ -204,8 +205,7 @@ export function isProposal(kind: string): kind is ProposalIntent["kind"] {
 
 export const refKeyOf = (r: StoredRef) => `${r.txHash}#${r.outputIndex}`;
 
-export const isOpenPayment = (intent: ProposalIntent): intent is SpendIntent =>
-  intent.kind === "spend" && intent.approvalMode === "open";
+export const isOpenProposal = (intent: ProposalIntent) => intent.approvalMode === "open";
 
 export const groupIsFull = (intent: ProposalIntent) =>
-  !isOpenPayment(intent) || intent.participants.length === intent.settingsSnapshot.threshold;
+  !isOpenProposal(intent) || intent.participants.length === intent.settingsSnapshot.threshold;

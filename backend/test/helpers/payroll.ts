@@ -1,6 +1,7 @@
 // A treasury with employees and a payroll run, on the fake chain of `chain.ts`, shared by the
 // payroll tests: Acme, whose admin Alice is the only signer of a 1-of-1 treasury, three employees
-// paid 100 ADA a month, one paid in a token, one with no payout address.
+// paid 100 ADA a month, one paid in a token, one with no payout address. With `withEve`, Eve
+// signs too with an Ethereum key, and the treasury is a 2-of-2.
 import type { OrganizationSummary, TransactionDetail, TransactionPreview } from "@khoom/model";
 import {
   accountSettingsData,
@@ -21,6 +22,7 @@ import {
   toAccountSettings,
 } from "../../src/accounts/settings.ts";
 import { accountFor } from "../../src/chain/recipes/account-create.ts";
+import type { Db } from "../../src/db/client.ts";
 import {
   accountMembers,
   accounts,
@@ -30,7 +32,14 @@ import {
   userWallets,
 } from "../../src/db/schema.ts";
 import { testApp } from "./app.ts";
-import { type CardanoTestWallet, MNEMONIC_A, signInCardano } from "./auth.ts";
+import {
+  type CardanoTestWallet,
+  ethKey,
+  ethPublicKeyOf,
+  MNEMONIC_A,
+  signInCardano,
+  signInEthereum,
+} from "./auth.ts";
 import { fakeChain, testWallet } from "./chain.ts";
 
 export const ADA = 1_000_000n;
@@ -56,7 +65,10 @@ export const send = (
  * Acme: Alice (admin, Cardano signer, the treasury's only signer), three employees paid 100 ADA
  * a month, one paid in a token, one with no payout address. The treasury holds `funds`.
  */
-export async function setup({ funds = [2_000n * ADA], fee = true } = {}) {
+/** Eve's Ethereum key, a signer of the treasury when `setup({ withEve: true })`. */
+export const EVE_KEY = ethKey("55");
+
+export async function setup({ funds = [2_000n * ADA], fee = true, withEve = false } = {}) {
   const alice = await cardanoTestWallet(MNEMONIC_A);
   const chain = fakeChain();
   const harness = await testApp({
@@ -98,12 +110,16 @@ export async function setup({ funds = [2_000n * ADA], fee = true } = {}) {
     ])
     .returning();
   const ids = Object.fromEntries(staff.map((m) => [m.displayName, m.id])) as Record<string, string>;
+  const eve = withEve ? await addEve(app, db, org.id) : null;
 
   const seed = { txHash: "5e".repeat(32), outputIndex: 1 };
   const made = accountFor(seed, 0);
   const stored: StoredSettings = {
-    signers: orderSigners([{ memberId: aliceMember.id, chain: "cardano", key: alice.keyHash }]),
-    threshold: 1,
+    signers: orderSigners([
+      { memberId: aliceMember.id, chain: "cardano", key: alice.keyHash },
+      ...(eve ? [{ memberId: eve.memberId, chain: "ethereum" as const, key: eve.key }] : []),
+    ]),
+    threshold: eve ? 2 : 1,
     spendRules: [],
   };
   const [account] = await db
@@ -120,9 +136,13 @@ export async function setup({ funds = [2_000n * ADA], fee = true } = {}) {
     })
     .returning();
   if (!account) throw new Error("no account");
-  await db
-    .insert(accountMembers)
-    .values({ accountId: account.id, memberId: aliceMember.id, signerIndex: 0 });
+  await db.insert(accountMembers).values(
+    stored.signers.map((one, signerIndex) => ({
+      accountId: account.id,
+      memberId: one.memberId,
+      signerIndex,
+    })),
+  );
   const settingsUtxo: UTxO = {
     input: { txHash: "cd".repeat(32), outputIndex: 0 },
     output: {
@@ -139,7 +159,41 @@ export async function setup({ funds = [2_000n * ADA], fee = true } = {}) {
     output: { address: made.bech32, amount: [{ unit: "lovelace", quantity: q.toString() }] },
   }));
   chain.utxos.set(made.bech32, [settingsUtxo, ...fundUtxos]);
-  return { harness, app, db, chain, alice, cookie, org, ids, account, settingsUtxo, fundUtxos };
+  return {
+    harness,
+    app,
+    db,
+    chain,
+    alice,
+    cookie,
+    org,
+    ids,
+    eve,
+    account,
+    settingsUtxo,
+    fundUtxos,
+  };
+}
+
+/** Eve: signed in with her Ethereum wallet, a member of Acme who signs with that key. */
+async function addEve(app: FastifyInstance, db: Db, organizationId: string) {
+  const cookie = await signInEthereum(app, EVE_KEY);
+  const key = ethPublicKeyOf(EVE_KEY);
+  const [wallet] = await db.select().from(userWallets).where(eq(userWallets.key, key));
+  if (!wallet) throw new Error("no user for Eve");
+  const [member] = await db
+    .insert(members)
+    .values({
+      organizationId,
+      userId: wallet.userId,
+      displayName: "Eve",
+      isSigner: true,
+      signerType: "ethereum",
+      signerKey: key,
+    })
+    .returning();
+  if (!member) throw new Error("no Eve");
+  return { cookie, key, memberId: member.id };
 }
 
 export type Setup = Awaited<ReturnType<typeof setup>>;

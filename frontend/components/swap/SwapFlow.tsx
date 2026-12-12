@@ -21,6 +21,7 @@ import {
   TokenPill,
 } from "@/components/swap/SwapCard";
 import { SwapSummaryView } from "@/components/swap/SwapSummary";
+import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
 import { ProposerWallet } from "@/components/transactions/PaymentFlow";
 import { ProposalFrame } from "@/components/transactions/ProposalFrame";
 import {
@@ -64,6 +65,7 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
   const path = { organizationId: account.organizationId, accountId: account.id };
   const flow = useProposalFlow(path);
   const balance = useAccountBalance(account.id);
+  const approvers = useApproverChoice(account);
   const tokens = swapTokens();
 
   const [token, setToken] = useState(tokens[0] ?? "");
@@ -97,7 +99,8 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
             ? `You can swap up to ${format.amount({ unit: unitIn, quantity: shortfall.max.toString() })}: the order also takes 4 ADA, its batcher fee and deposit.`
             : `The treasury has ${format.amount({ unit: unitIn, quantity: available.toString() })} available.`
           : null;
-  const valid = !!token && !amountError && !!balance.data && purpose.trim().length <= 120;
+  const valid =
+    !!token && !amountError && !!balance.data && purpose.trim().length <= 120 && approvers.complete;
 
   const quotedQuantity = format.parse(unitIn, quotedAmount);
   const quote = useSwapQuote(
@@ -141,6 +144,7 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
     if (!valid || quantity === null) return;
     flow.review({
       kind: "swap",
+      ...approvers.body,
       request: {
         unitIn,
         unitOut,
@@ -185,7 +189,7 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
           >
             <ProposerWallet account={account} />
           </WhoPaysSection>
-          <ApproversSection flow={flow} preview={reviewed.preview} />
+          <ApproversSection flow={flow} preview={reviewed.preview} readOnly />
           <PublishBar flow={flow} what="this swap" />
         </>
       ) : tokens.length === 0 ? (
@@ -366,6 +370,21 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
               </FieldGroup>
             </SectionPanel>
           </Section>
+
+          <div className="mt-5">
+            <ApproverChoice
+              what="swap"
+              signers={approvers.signers}
+              threshold={approvers.threshold}
+              proposerMemberId={approvers.proposerMemberId}
+              mode={approvers.mode}
+              onModeChange={approvers.setMode}
+              selected={approvers.selected}
+              onSelectionChange={approvers.setSelected}
+              touched={touched}
+              disabled={flow.previewing}
+            />
+          </div>
 
           {flow.previewError ? (
             <p role="alert" className="mt-3 text-sm text-pretty text-destructive">

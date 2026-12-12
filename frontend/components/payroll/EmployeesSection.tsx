@@ -30,6 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import { salaryOptions } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
 import { employeesOf, salaryAssets } from "@/lib/payroll";
@@ -160,7 +161,7 @@ export function EmployeesSection({
       <EditSalaryDialog
         organizationId={organizationId}
         member={editing}
-        units={salaryAssets(members ?? [])}
+        units={[...new Set([...salaryOptions(), ...salaryAssets(members ?? [])])]}
         onClose={() => setEditing(null)}
       />
     </Section>

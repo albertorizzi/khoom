@@ -41,7 +41,7 @@ export function EditSalaryDialog({
   organizationId: string;
   /** The employee being edited; null when closed. */
   member: Member | null;
-  /** The assets salaries are paid in, for the asset picker. ADA is always offered. */
+  /** The assets offered in the picker: the network's salary assets and those already in use. ADA is always offered. */
   units: readonly string[];
   onClose: () => void;
 }) {

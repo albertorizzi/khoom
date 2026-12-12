@@ -154,7 +154,15 @@ describe("claiming a salary", SLOW, () => {
     const last = await claim(s, cat, thisMonth);
     expect(last.statusCode, last.body).toBe(200);
     const detail = last.json() as TransactionDetail;
-    const outputs = deserializeTx(detail.built!.cbor).body().outputs();
+    const body = deserializeTx(detail.built!.cbor).body();
+    const outputs = body.outputs();
+    // The released deposit covers the fee: Lace still needs an explicit signing key
+    // when the wallet only supplies collateral, with no ordinary payer input.
+    expect(body.toCore().inputs).toHaveLength(1);
+    expect(body.toCore().collaterals).not.toHaveLength(0);
+    expect(body.toCore().requiredExtraSignatures).toContain(
+      fromBech32(cat.wallet.changeAddress).payment.hash,
+    );
     // No continuing payroll output: the payout, then the claimant's change with the deposit.
     expect(outputs.map((o) => o.address().toBech32())).toEqual([
       wallet("c3"),

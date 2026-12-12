@@ -46,34 +46,32 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useInvite } from "@/hooks/api/use-organizations-api";
+import { salaryOptions } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
+import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { SIGN_IN_CHAINS } from "@/lib/wallets";
 import { CHAIN_NAME, toApiChain, toWalletChain } from "@/network/api/chains";
 
-/**
- * The asset a salary is paid in. ADA for now: which stablecoin test token the demo uses is
- * PRD Q5, and when it is settled it joins this list — the API already takes any `AssetUnit`.
- */
-const SALARY_ASSET = { unit: "lovelace", label: "ADA", decimals: 6 } as const;
+/** What a salary can be paid in: ADA, and tUSDM on preprod (`lib/assets.ts`). */
+const SALARY_UNITS = salaryOptions();
 
 const CHAINS = (["cardano", "ethereum", "bitcoin"] as const).map((chain) => ({
   chain,
   label: CHAIN_NAME[chain],
   available: SIGN_IN_CHAINS.includes(toWalletChain(chain)),
 }));
-
-/** A decimal a person types → the smallest unit the API stores. No floating point. */
-function toQuantity(value: string, decimals: number): string | null {
-  if (!/^\d+(\.\d+)?$/.test(value.trim())) return null;
-  const [whole, fraction = ""] = value.trim().split(".");
-  if (fraction.length > decimals) return null;
-  const digits = `${whole}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=\d)/, "");
-  return BigInt(digits) > 0n ? digits : null;
-}
 
 export function InviteMemberDialog({
   organizationId,
@@ -100,13 +98,16 @@ export function InviteMemberDialog({
   const [isAdmin, setIsAdmin] = useState(false);
   const [isEmployee, setIsEmployee] = useState(false);
   const [salary, setSalary] = useState("");
+  const [salaryUnit, setSalaryUnit] = useState("lovelace");
+  // A token's decimals come from the API (its CIP-68 datum): 50 tUSDM is typed as 50.
+  const format = useAssetFormat(SALARY_UNITS);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Payroll pays on Cardano, so external signers cannot carry the employee role here.
   const employeePossible = chain === "cardano";
   const employee = isEmployee && employeePossible;
-  const quantity = employee ? toQuantity(salary, SALARY_ASSET.decimals) : null;
+  const quantity = employee ? format.parse(salaryUnit, salary) : null;
   // An admin is always a signer: Signer is fixed on while Admin is on.
   const signer = isAdmin || isSigner;
   const ready =
@@ -121,6 +122,7 @@ export function InviteMemberDialog({
       setAddress("");
       setDisplayName("");
       setSalary("");
+      setSalaryUnit("lovelace");
       setLink(null);
       setCopied(false);
       setIsAdmin(false);
@@ -137,7 +139,7 @@ export function InviteMemberDialog({
       address: address.trim(),
       roles: { isAdmin, isSigner: signer, isEmployee: employee },
       displayName: displayName.trim(),
-      ...(employee && quantity ? { salary: { unit: SALARY_ASSET.unit, quantity } } : {}),
+      ...(employee && quantity ? { salary: { unit: salaryUnit, quantity } } : {}),
     };
     invite.mutate(body, {
       onSuccess: (invitation) => {
@@ -316,13 +318,28 @@ export function InviteMemberDialog({
                     aria-invalid={salary.length > 0 && quantity === null ? true : undefined}
                     required
                   />
-                  <span className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium">
-                    {SALARY_ASSET.label}
-                  </span>
+                  <Select
+                    value={salaryUnit}
+                    onValueChange={(next) => {
+                      setSalaryUnit(next);
+                      setSalary("");
+                    }}
+                  >
+                    <SelectTrigger aria-label="Salary asset" className="w-28 shrink-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SALARY_UNITS.map((unit) => (
+                        <SelectItem key={unit} value={unit}>
+                          {assetLabel(unit)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <p className="text-xs text-pretty text-muted-foreground">
                   {salary.length > 0 && quantity === null
-                    ? "A salary is a positive amount, with at most six decimals."
+                    ? format.inputRule(salaryUnit)
                     : "Stored to the last decimal, never as a floating-point number."}
                 </p>
               </div>

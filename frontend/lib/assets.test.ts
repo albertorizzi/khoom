@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { assetFormat, BASE_UNITS, fromBaseUnits, toBaseUnits } from "./assets";
+import {
+  assetFormat,
+  BASE_UNITS,
+  fromBaseUnits,
+  salaryOptions,
+  TUSDM_PREPROD,
+  toBaseUnits,
+} from "./assets";
 
-const TUSDM = "e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c90014df10745553444d";
+const TUSDM = "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca902140014df10745553444d";
 
 describe("toBaseUnits and fromBaseUnits", () => {
   it("move digits, never through a float", () => {
@@ -54,5 +61,13 @@ describe("assetFormat", () => {
     expect(asking.amount({ unit: TUSDM, quantity: "50000000" })).toBe("… tUSDM");
     expect(asking.parse(TUSDM, "50")).toBeNull();
     expect(asking.decimals("lovelace")).toBe(6);
+  });
+});
+
+describe("salaryOptions", () => {
+  it("offers ADA first, and tUSDM on preprod only", () => {
+    expect(TUSDM_PREPROD).toBe(TUSDM);
+    expect(salaryOptions("preprod")).toEqual(["lovelace", TUSDM]);
+    expect(salaryOptions("mainnet")).toEqual(["lovelace"]);
   });
 });

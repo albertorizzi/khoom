@@ -202,6 +202,10 @@ Bitcoin sign-in, wallet linking and signer invitations are included now (decided
 3. The invitee connects that wallet and signs in (R1); their pending invites are shown and they accept or decline. **Signers accept by signing the invite text** (CIP-8 or `personal_sign`): that proves they control the key before it goes into the M-of-N, so a typo can never lock the treasury. For Ethereum signers, the public key needed on-chain is recovered from that signature.
 4. Only accepted members count: signers in the treasury (R3), employees in payroll (R6). Reward recipients (R7) need no invite: they connect and claim.
 
+Admins can edit an accepted member's display name, social handles, salary and organization roles from the member dialog. An admin can also be an employee and receive a salary. Admin still implies signer, at least one role must remain, and the last admin cannot be demoted. A first signer role requires a wallet invitation and acceptance. A registered Cardano signer can receive payroll at their verified signing wallet without another invitation; other members need an employee invitation to verify their payroll address. An edit cannot assign a signing key or redirect an existing payroll address. Disabling a role retains its verified key or payout address and clears salary when employee is disabled. Organization role edits do not change existing treasury settings or funded payrolls: treasury signer changes still need the proposal flow (R4).
+
+A pending invitation can also be edited. Saving atomically revokes the old invitation and creates a replacement with a new link and acceptance message; the admin shares the new link. Accepted, declined and revoked invitations cannot be edited.
+
 - [ ] Invalid addresses, addresses of the wrong network, and Cardano script addresses for signers are rejected.
 - [ ] An invite for key A cannot be accepted by key B; an accepted or declined invite cannot be reused.
 - [ ] Once the treasury exists, adding or removing a signer is a treasury proposal that needs M current signers (R4); the member is active only after it confirms.

@@ -155,9 +155,15 @@ describe("payroll model", () => {
     expect(Value.Check(MyClaim, { ...claim, state: "pending" })).toBe(false);
   });
 
-  it("lets an admin change a salary, not a payout address", () => {
+  it("accepts member profile and role edits, with no wallet reassignment", () => {
     expect(Value.Check(UpdateMember, { salary: { unit: "lovelace", quantity: "1" } })).toBe(true);
     expect(Value.Check(UpdateMember, { salary: null })).toBe(true);
     expect(Value.Check(UpdateMember, { salary: null, payoutAddress: ADDRESS })).toBe(false);
+    expect(Value.Check(UpdateMember, { displayName: "Alice", roles: { isAdmin: true, isSigner: true, isEmployee: false }, twitter: null })).toBe(true);
+    expect(Value.Check(UpdateMember, {})).toBe(false);
+    expect(Value.Check(UpdateMember, { displayName: "  " })).toBe(false);
+    expect(Value.Check(UpdateMember, { signer: { chain: "cardano", key: "ab" } })).toBe(false);
+    expect(Value.Check(UpdateMember, { roles: { isAdmin: true } })).toBe(false);
+    expect(Value.Check(UpdateMember, { roles: { isAdmin: false, isSigner: true, isEmployee: false, payoutAddress: ADDRESS } })).toBe(false);
   });
 });

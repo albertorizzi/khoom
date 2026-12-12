@@ -37,8 +37,7 @@ export const organizationsApi = {
     http.get<Member[]>(`${BASE}/${organizationId}/members`, { signal }),
 
   /**
-   * Changes what an admin may change on a member: the salary only, per month (null removes
-   * it). Payout addresses stay the employee's own. Admins only.
+   * Updates roles, profile or salary. Verified keys and payout addresses stay fixed. Admins only.
    */
   updateMember: (organizationId: string, memberId: string, body: UpdateMember) =>
     http.patch<Member>(`${BASE}/${organizationId}/members/${memberId}`, body),
@@ -50,6 +49,10 @@ export const organizationsApi = {
   /** Invites a wallet as signer, employee or both. Admins only. */
   invite: (organizationId: string, body: CreateInvitation) =>
     http.post<Invitation>(`${BASE}/${organizationId}/invitations`, body),
+
+  /** Replaces a pending invitation and revokes its old link. */
+  replaceInvitation: (organizationId: string, invitationId: string, body: CreateInvitation) =>
+    http.patch<Invitation>(`${BASE}/${organizationId}/invitations/${invitationId}`, body),
 
   /** Withdraws an invitation that is still pending. Admins only. */
   revoke: (organizationId: string, invitationId: string) =>

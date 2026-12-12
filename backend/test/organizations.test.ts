@@ -41,7 +41,7 @@ beforeAll(async () => {
 
 const send = (
   app: FastifyInstance,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   url: string,
   cookie?: string,
   payload?: object,
@@ -606,6 +606,129 @@ describe("accepting", () => {
   });
 });
 
+describe("editing pending invitations", () => {
+  it("replaces the link and only accepts the updated roles", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const original = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    const url = `/api/organizations/${org.id}/invitations/${original.id}`;
+    const body = {
+      chain: "ethereum",
+      address: original.address,
+      displayName: "New admin",
+      roles: { ...signerOnly, isAdmin: true },
+    };
+    const edited = await send(app, "PATCH", url, admin, body);
+    expect(edited.statusCode, edited.body).toBe(200);
+    const replacement = edited.json() as Invitation;
+    expect(replacement.id).not.toBe(original.id);
+    expect(replacement.acceptMessage).not.toBe(original.acceptMessage);
+    expect(replacement.roles.isAdmin).toBe(true);
+    expect((await send(app, "GET", `/api/invitations/${original.id}`)).json().status).toBe(
+      "revoked",
+    );
+    const cookie = await signInEthereum(app, SIGNER);
+    expect(
+      (await send(app, "POST", `/api/invitations/${original.id}/accept`, cookie, {})).json().code,
+    ).toBe("INVITATION_CLOSED");
+    const accepted = await send(app, "POST", `/api/invitations/${replacement.id}/accept`, cookie, {
+      proof: {
+        chain: "ethereum",
+        signature: ethereumWalletSign(SIGNER, replacement.acceptMessage),
+      },
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(accepted.json()).toMatchObject({
+      roles: { isAdmin: true, isSigner: true },
+      displayName: "New admin",
+    });
+    expect(
+      (
+        await send(
+          app,
+          "PATCH",
+          `/api/organizations/${org.id}/invitations/${replacement.id}`,
+          admin,
+          body,
+        )
+      ).json().code,
+    ).toBe("INVITATION_CLOSED");
+  });
+
+  it("keeps the original pending if a replacement conflicts, and enforces admin access", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const original = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    const other = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(STRANGER),
+      roles: signerOnly,
+    });
+    const url = `/api/organizations/${org.id}/invitations/${original.id}`;
+    const body = {
+      chain: "ethereum",
+      address: other.address,
+      displayName: "Conflict",
+      roles: signerOnly,
+    };
+    expect((await send(app, "PATCH", url, admin, body)).json().code).toBe("ALREADY_INVITED");
+    expect((await send(app, "GET", `/api/invitations/${original.id}`)).json().status).toBe(
+      "pending",
+    );
+    const cookie = await signInEthereum(app, SIGNER);
+    await send(app, "POST", `/api/invitations/${original.id}/accept`, cookie, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, original.acceptMessage) },
+    });
+    expect((await send(app, "PATCH", url, cookie, body)).json().code).toBe("NOT_AN_ADMIN");
+    const otherOrg = await createOrganization(app, admin, "Other");
+    expect(
+      (
+        await send(
+          app,
+          "PATCH",
+          `/api/organizations/${otherOrg.id}/invitations/${other.id}`,
+          admin,
+          body,
+        )
+      ).json().code,
+    ).toBe("INVITATION_CLOSED");
+  });
+
+  it("cannot both accept and replace the same invitation", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const original = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: signerOnly,
+    });
+    const cookie = await signInEthereum(app, SIGNER);
+    const results = await Promise.all([
+      send(app, "PATCH", `/api/organizations/${org.id}/invitations/${original.id}`, admin, {
+        chain: original.chain,
+        address: original.address,
+        roles: { ...signerOnly, isAdmin: true },
+        displayName: "Admin",
+      }),
+      send(app, "POST", `/api/invitations/${original.id}/accept`, cookie, {
+        proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, original.acceptMessage) },
+      }),
+    ]);
+    expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+    expect(results.find((result) => result.statusCode === 409)?.json().code).toBe(
+      "INVITATION_CLOSED",
+    );
+  });
+});
+
 describe("the share link", () => {
   it("shows the invitation without a session, and nothing about pay", async () => {
     const { harness, app, admin, org } = await withOrganization();
@@ -632,6 +755,200 @@ describe("the share link", () => {
 });
 
 describe("members", () => {
+  it("adds and edits a Cardano admin's salary without another invitation", async () => {
+    await using harness = await testApp();
+    const { app } = harness;
+    const admin = await signInCardano(app, alice);
+    const created = await send(app, "POST", "/api/organizations", admin, {
+      name: "Cardano team",
+      displayName: "Alice",
+      signerWallet: { chain: "cardano", key: alice.keyHash },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const org = created.json() as OrganizationSummary;
+    const [member] = (
+      await send(app, "GET", `/api/organizations/${org.id}/members`, admin)
+    ).json() as Member[];
+    if (!member) throw new Error("missing admin");
+    expect(member.roles.isEmployee).toBe(false);
+    expect(member.payoutAddress).toBeNull();
+    const url = `/api/organizations/${org.id}/members/${member.id}`;
+    const res = await send(app, "PATCH", url, admin, {
+      roles: { ...member.roles, isEmployee: true },
+      salary: SALARY,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({
+      roles: { isAdmin: true, isSigner: true, isEmployee: true },
+      payoutAddress: alice.address,
+      salary: SALARY,
+    });
+    const nextSalary = { unit: "lovelace", quantity: "3500000000" };
+    const edited = await send(app, "PATCH", url, admin, { salary: nextSalary });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(edited.json()).toMatchObject({
+      roles: { isAdmin: true, isSigner: true, isEmployee: true },
+      payoutAddress: alice.address,
+      salary: nextSalary,
+    });
+    expect(
+      (await send(app, "GET", `/api/organizations/${org.id}/invitations`, admin)).json(),
+    ).toEqual([]);
+  });
+
+  it("edits a member's profile and roles while retaining verified wallets", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const invitation = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: { isSigner: true, isEmployee: true },
+      salary: SALARY,
+    });
+    const employee = await signInCardano(app, alice);
+    const accepted = await send(app, "POST", `/api/invitations/${invitation.id}/accept`, employee, {
+      proof: { chain: "cardano", ...(await alice.signData(invitation.acceptMessage)) },
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    const member = accepted.json() as Member;
+    const url = `/api/organizations/${org.id}/members/${member.id}`;
+    const profile = await send(app, "PATCH", url, admin, {
+      displayName: " Alice ",
+      twitter: "alice",
+      discord: null,
+    });
+    expect(profile.statusCode, profile.body).toBe(200);
+    expect(profile.json()).toMatchObject({
+      displayName: "Alice",
+      twitter: "alice",
+      salary: SALARY,
+      roles: member.roles,
+    });
+
+    const promoted = await send(app, "PATCH", url, admin, {
+      roles: { isAdmin: true, isSigner: true, isEmployee: false },
+    });
+    expect(promoted.statusCode, promoted.body).toBe(200);
+    expect(promoted.json()).toMatchObject({
+      roles: { isAdmin: true, isSigner: true, isEmployee: false },
+      salary: null,
+      signer: member.signer,
+      payoutAddress: alice.address,
+    });
+    const summary = await send(app, "GET", `/api/organizations/${org.id}`, employee);
+    expect(summary.json().roles.isAdmin).toBe(true);
+
+    const restored = await send(app, "PATCH", url, admin, {
+      roles: { isAdmin: false, isSigner: false, isEmployee: true },
+      salary: SALARY,
+    });
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toMatchObject({
+      roles: { isAdmin: false, isSigner: false, isEmployee: true },
+      salary: SALARY,
+      signer: member.signer,
+    });
+    expect(
+      (await send(app, "PATCH", url, employee, { displayName: "Forbidden" })).json().code,
+    ).toBe("NOT_AN_ADMIN");
+    expect((await send(app, "PATCH", url, admin, { payoutAddress: bob.address })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (
+        await send(app, "PATCH", url, admin, {
+          roles: { ...member.roles, payoutAddress: bob.address },
+        })
+      ).statusCode,
+    ).toBe(400);
+    const otherOrg = await createOrganization(app, admin, "Other");
+    expect(
+      (
+        await send(app, "PATCH", `/api/organizations/${otherOrg.id}/members/${member.id}`, admin, {
+          displayName: "Forbidden",
+        })
+      ).json().code,
+    ).toBe("MEMBER_NOT_FOUND");
+  });
+
+  it("requires invitation acceptance for new signing and payroll wallets", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const invitation = await invited(app, admin, org.id, {
+      chain: "cardano",
+      address: alice.address,
+      roles: employeeOnly,
+      salary: SALARY,
+    });
+    const employee = await signInCardano(app, alice);
+    const member = (
+      await send(app, "POST", `/api/invitations/${invitation.id}/accept`, employee, {})
+    ).json() as Member;
+    const patch = (roles: object) =>
+      send(app, "PATCH", `/api/organizations/${org.id}/members/${member.id}`, admin, { roles });
+    expect((await patch({ isAdmin: false, isSigner: true, isEmployee: true })).json().code).toBe(
+      "SIGNER_INVITATION_REQUIRED",
+    );
+    expect((await patch({ isAdmin: true, isSigner: false, isEmployee: true })).json().code).toBe(
+      "ADMIN_MUST_SIGN",
+    );
+    expect((await patch({ isAdmin: false, isSigner: false, isEmployee: false })).json().code).toBe(
+      "ROLE_REQUIRED",
+    );
+    const team = (
+      await send(app, "GET", `/api/organizations/${org.id}/members`, admin)
+    ).json() as Member[];
+    const owner = team.find((one) => one.roles.isAdmin);
+    if (!owner) throw new Error("missing admin");
+    const url = `/api/organizations/${org.id}/members/${owner.id}`;
+    expect(
+      (await send(app, "PATCH", url, admin, { roles: { ...owner.roles, isEmployee: true } })).json()
+        .code,
+    ).toBe("EMPLOYEE_INVITATION_REQUIRED");
+    expect(
+      (await send(app, "PATCH", url, admin, { roles: { ...owner.roles, isAdmin: false } })).json()
+        .code,
+    ).toBe("LAST_ADMIN");
+    expect((await send(app, "PATCH", url, admin, {})).statusCode).toBe(400);
+  });
+
+  it("keeps an admin when two admins demote themselves concurrently", async () => {
+    const { harness, app, admin, org } = await withOrganization();
+    await using _ = harness;
+    const invitation = await invited(app, admin, org.id, {
+      chain: "ethereum",
+      address: ethAddressOf(SIGNER),
+      roles: { ...signerOnly, isAdmin: true },
+    });
+    const signer = await signInEthereum(app, SIGNER);
+    const accepted = await send(app, "POST", `/api/invitations/${invitation.id}/accept`, signer, {
+      proof: { chain: "ethereum", signature: ethereumWalletSign(SIGNER, invitation.acceptMessage) },
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    const second = accepted.json() as Member;
+    const team = (
+      await send(app, "GET", `/api/organizations/${org.id}/members`, admin)
+    ).json() as Member[];
+    const first = team.find((one) => one.id !== second.id);
+    if (!first) throw new Error("missing first admin");
+    const results = await Promise.all(
+      [
+        [first.id, admin],
+        [second.id, signer],
+      ].map(([id, cookie]) =>
+        send(app, "PATCH", `/api/organizations/${org.id}/members/${id}`, cookie, {
+          roles: { isAdmin: false, isSigner: true, isEmployee: false },
+        }),
+      ),
+    );
+    expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+    expect(results.find((result) => result.statusCode === 409)?.json().code).toBe("LAST_ADMIN");
+    const updated = (
+      await send(app, "GET", `/api/organizations/${org.id}/members`, admin)
+    ).json() as Member[];
+    expect(updated.filter((one) => one.roles.isAdmin)).toHaveLength(1);
+  });
+
   it("show a salary to the admins and to the member it concerns only", async () => {
     const { harness, app, admin, org } = await withOrganization();
     await using _ = harness;

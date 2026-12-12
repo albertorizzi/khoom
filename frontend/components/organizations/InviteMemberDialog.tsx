@@ -23,7 +23,7 @@
 // On success the dialog does not close: the link is the point of the whole exercise, and
 // Khoom sends nothing — the admin has to copy it.
 
-import type { Chain, CreateInvitation } from "@khoom/model";
+import type { Chain, CreateInvitation, Invitation } from "@khoom/model";
 import { Check, Copy, Send, UserPlus } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -48,17 +48,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
-import { useInvite } from "@/hooks/api/use-organizations-api";
+import { useInvite, useReplaceInvitation } from "@/hooks/api/use-organizations-api";
+import { fromBaseUnits, toBaseUnits } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
+import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { SIGN_IN_CHAINS } from "@/lib/wallets";
 import { CHAIN_NAME, toApiChain, toWalletChain } from "@/network/api/chains";
-
-/**
- * The asset a salary is paid in. ADA for now: which stablecoin test token the demo uses is
- * PRD Q5, and when it is settled it joins this list — the API already takes any `AssetUnit`.
- */
-const SALARY_ASSET = { unit: "lovelace", label: "ADA", decimals: 6 } as const;
 
 const CHAINS = (["cardano", "ethereum", "bitcoin"] as const).map((chain) => ({
   chain,
@@ -66,26 +62,26 @@ const CHAINS = (["cardano", "ethereum", "bitcoin"] as const).map((chain) => ({
   available: SIGN_IN_CHAINS.includes(toWalletChain(chain)),
 }));
 
-/** A decimal a person types → the smallest unit the API stores. No floating point. */
-function toQuantity(value: string, decimals: number): string | null {
-  if (!/^\d+(\.\d+)?$/.test(value.trim())) return null;
-  const [whole, fraction = ""] = value.trim().split(".");
-  if (fraction.length > decimals) return null;
-  const digits = `${whole}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=\d)/, "");
-  return BigInt(digits) > 0n ? digits : null;
-}
-
 export function InviteMemberDialog({
   organizationId,
   open,
   onOpenChange,
+  initialValues,
+  replacing,
 }: {
   organizationId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Existing members can accept another invitation to verify an additional role's wallet. */
+  initialValues?: Partial<CreateInvitation>;
+  replacing?: Invitation;
 }) {
   const invite = useInvite(organizationId);
-  const { reset } = invite;
+  const replace = useReplaceInvitation(organizationId);
+  const mutation = replacing ? replace : invite;
+  const unit = initialValues?.salary?.unit ?? "lovelace";
+  // Existing token invitations keep their asset and show its exact base-unit quantity.
+  const salaryAsset = { unit, label: assetLabel(unit), decimals: unit === "lovelace" ? 6 : 0 };
   const addressId = useId();
   const nameId = useId();
   const salaryId = useId();
@@ -93,20 +89,22 @@ export function InviteMemberDialog({
   const adminId = useId();
   const employeeId = useId();
 
-  const [chain, setChain] = useState<Chain>("cardano");
-  const [address, setAddress] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [isSigner, setIsSigner] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [isEmployee, setIsEmployee] = useState(false);
-  const [salary, setSalary] = useState("");
+  const [chain, setChain] = useState<Chain>(initialValues?.chain ?? "cardano");
+  const [address, setAddress] = useState(initialValues?.address ?? "");
+  const [displayName, setDisplayName] = useState(initialValues?.displayName ?? "");
+  const [isSigner, setIsSigner] = useState(initialValues?.roles?.isSigner ?? true);
+  const [isAdmin, setIsAdmin] = useState(initialValues?.roles?.isAdmin ?? false);
+  const [isEmployee, setIsEmployee] = useState(initialValues?.roles?.isEmployee ?? false);
+  const [salary, setSalary] = useState(() =>
+    initialValues?.salary ? fromBaseUnits(initialValues.salary.quantity, salaryAsset.decimals) : "",
+  );
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Payroll pays on Cardano, so external signers cannot carry the employee role here.
   const employeePossible = chain === "cardano";
   const employee = isEmployee && employeePossible;
-  const quantity = employee ? toQuantity(salary, SALARY_ASSET.decimals) : null;
+  const quantity = employee ? toBaseUnits(salary, salaryAsset.decimals) : null;
   // An admin is always a signer: Signer is fixed on while Admin is on.
   const signer = isAdmin || isSigner;
   const ready =
@@ -117,6 +115,7 @@ export function InviteMemberDialog({
 
   /** A dialog that closes and reopens starts clean, the link included. */
   function change(next: boolean) {
+    if (mutation.isPending) return;
     if (!next) {
       setAddress("");
       setDisplayName("");
@@ -126,7 +125,8 @@ export function InviteMemberDialog({
       setIsAdmin(false);
       setIsSigner(true);
       setIsEmployee(false);
-      reset();
+      invite.reset();
+      replace.reset();
     }
     onOpenChange(next);
   }
@@ -137,15 +137,19 @@ export function InviteMemberDialog({
       address: address.trim(),
       roles: { isAdmin, isSigner: signer, isEmployee: employee },
       displayName: displayName.trim(),
-      ...(employee && quantity ? { salary: { unit: SALARY_ASSET.unit, quantity } } : {}),
+      ...(employee && quantity ? { salary: { unit: salaryAsset.unit, quantity } } : {}),
+      ...(initialValues?.twitter ? { twitter: initialValues.twitter } : {}),
+      ...(initialValues?.discord ? { discord: initialValues.discord } : {}),
     };
-    invite.mutate(body, {
-      onSuccess: (invitation) => {
+    const options = {
+      onSuccess: (invitation: Invitation) => {
         setLink(`${window.location.origin}/invite/${invitation.id}`);
         setAddress("");
         setSalary("");
       },
-    });
+    };
+    if (replacing) replace.mutate({ invitationId: replacing.id, body }, options);
+    else invite.mutate(body, options);
   }
 
   return (
@@ -162,29 +166,39 @@ export function InviteMemberDialog({
                 setTimeout(() => setCopied(false), 1400);
               });
             }}
-            onAnother={() => {
-              setLink(null);
-              setDisplayName("");
-              setIsAdmin(false);
-              setIsSigner(true);
-              setIsEmployee(false);
-              reset();
-            }}
+            onAnother={
+              replacing || initialValues
+                ? undefined
+                : () => {
+                    setLink(null);
+                    setDisplayName("");
+                    setIsAdmin(false);
+                    setIsSigner(true);
+                    setIsEmployee(false);
+                    invite.reset();
+                    replace.reset();
+                  }
+            }
             onClose={() => change(false)}
           />
         ) : (
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (ready && !invite.isPending) submit();
+              if (ready && !mutation.isPending) submit();
             }}
             className="flex min-w-0 flex-col gap-5"
           >
             <DialogHeader>
-              <DialogTitle>Invite someone</DialogTitle>
+              <DialogTitle>
+                {replacing ? `Edit invitation for ${replacing.displayName}` : "Invite someone"}
+              </DialogTitle>
               <DialogDescription>
-                An invitation belongs to a wallet, not to a person: whoever accepts it has to hold
-                that wallet. Khoom sends nothing — you get a link to pass on.
+                {replacing
+                  ? "Saving revokes the old link and creates a new invitation. Share the new link so they can accept the updated roles."
+                  : initialValues
+                    ? "Ask this member to accept while signed in to the same account. If using another wallet, they must link it to their account first."
+                    : "An invitation belongs to a wallet: whoever accepts it has to hold that wallet. You get a link to pass on."}
               </DialogDescription>
             </DialogHeader>
 
@@ -232,7 +246,7 @@ export function InviteMemberDialog({
                 spellCheck={false}
                 autoComplete="off"
                 className="font-mono text-xs"
-                aria-invalid={invite.isError || undefined}
+                aria-invalid={mutation.isError || undefined}
                 required
               />
               <p className="text-xs text-pretty text-muted-foreground">
@@ -304,7 +318,9 @@ export function InviteMemberDialog({
 
             {employee ? (
               <div className="space-y-2">
-                <Label htmlFor={salaryId}>Salary per month</Label>
+                <Label htmlFor={salaryId}>
+                  Salary per month{salaryAsset.decimals === 0 ? " (base units)" : ""}
+                </Label>
                 <div className="flex items-center gap-2">
                   <Input
                     id={salaryId}
@@ -317,20 +333,22 @@ export function InviteMemberDialog({
                     required
                   />
                   <span className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium">
-                    {SALARY_ASSET.label}
+                    {salaryAsset.label}
                   </span>
                 </div>
                 <p className="text-xs text-pretty text-muted-foreground">
                   {salary.length > 0 && quantity === null
-                    ? "A salary is a positive amount, with at most six decimals."
+                    ? salaryAsset.decimals === 0
+                      ? "Enter a positive whole number of base units."
+                      : "A salary is a positive amount, with at most six decimals."
                     : "Stored to the last decimal, never as a floating-point number."}
                 </p>
               </div>
             ) : null}
 
-            {invite.isError ? (
+            {mutation.isError ? (
               <p role="alert" className="text-sm text-destructive">
-                {errorMessage(invite.error)}
+                {errorMessage(mutation.error)}
               </p>
             ) : null}
 
@@ -339,17 +357,21 @@ export function InviteMemberDialog({
                 type="button"
                 variant="ghost"
                 onClick={() => change(false)}
-                disabled={invite.isPending}
+                disabled={mutation.isPending}
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={!ready || invite.isPending}
-                aria-busy={invite.isPending}
+                disabled={!ready || mutation.isPending}
+                aria-busy={mutation.isPending}
               >
                 <Send data-icon="inline-start" aria-hidden="true" />
-                {invite.isPending ? "Creating…" : "Create invitation"}
+                {mutation.isPending
+                  ? "Saving…"
+                  : replacing
+                    ? "Save invitation"
+                    : "Create invitation"}
               </Button>
             </DialogFooter>
           </form>
@@ -372,7 +394,7 @@ function Done({
   copied: boolean;
   displayName: string;
   onCopy: () => void;
-  onAnother: () => void;
+  onAnother?: () => void;
   onClose: () => void;
 }) {
   return (
@@ -406,10 +428,12 @@ function Done({
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onAnother}>
-          <UserPlus data-icon="inline-start" aria-hidden="true" />
-          Invite another
-        </Button>
+        {onAnother ? (
+          <Button type="button" variant="ghost" onClick={onAnother}>
+            <UserPlus data-icon="inline-start" aria-hidden="true" />
+            Invite another
+          </Button>
+        ) : null}
         <Button type="button" onClick={onClose}>
           Done
         </Button>

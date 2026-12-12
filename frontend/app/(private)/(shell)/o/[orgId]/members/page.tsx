@@ -15,12 +15,13 @@
 // while the settings NFT is the truth (PRD §10.1), and a mismatch reads "pending signer
 // change" there without the row being rewritten.
 
-import type { Invitation, Member } from "@khoom/model";
+import type { CreateInvitation, Invitation, Member } from "@khoom/model";
 import { Check, Clock, Copy, Mail, UserMinus, UserPlus, Users } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
+import { EditMemberDialog } from "@/components/organizations/EditMemberDialog";
 import { InviteMemberDialog } from "@/components/organizations/InviteMemberDialog";
 import { MemberDetailDialog } from "@/components/organizations/MemberDetailDialog";
 import { RoleChips } from "@/components/organizations/RoleChips";
@@ -96,9 +97,13 @@ export default function MembersPage() {
   const { data: members, isPending } = useMembers(organization.id);
   const { data: invitations } = useOrganizationInvitations(organization.id, { enabled: admin });
   const [inviting, setInviting] = useState(false);
+  const [invitationDefaults, setInvitationDefaults] = useState<Partial<CreateInvitation>>();
+  const [replacingInvitation, setReplacingInvitation] = useState<Invitation>();
+  const [editing, setEditing] = useState<Member | null>(null);
   // The table shortens a key to a dozen characters, which is right for scanning and useless
   // for checking: opening a row shows all of it.
-  const [showing, setShowing] = useState<Member | null>(null);
+  const [showingId, setShowingId] = useState<string | null>(null);
+  const showing = members?.find((member) => member.id === showingId) ?? null;
 
   const pending = invitations?.filter((one) => one.status === "pending") ?? [];
 
@@ -113,7 +118,13 @@ export default function MembersPage() {
         }
         actions={
           admin ? (
-            <Button onClick={() => setInviting(true)}>
+            <Button
+              onClick={() => {
+                setInvitationDefaults(undefined);
+                setReplacingInvitation(undefined);
+                setInviting(true);
+              }}
+            >
               <UserPlus data-icon="inline-start" aria-hidden="true" />
               Invite
             </Button>
@@ -153,11 +164,21 @@ export default function MembersPage() {
                     <TableHead>Key or payout</TableHead>
                     <TableHead className="text-right">Salary</TableHead>
                     <TableHead className="text-right">Status</TableHead>
+                    {admin ? (
+                      <TableHead>
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    ) : null}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {members?.map((member) => (
-                    <MemberRow key={member.id} member={member} onOpen={() => setShowing(member)} />
+                    <MemberRow
+                      key={member.id}
+                      member={member}
+                      onOpen={() => setShowingId(member.id)}
+                      onEdit={admin ? () => setEditing(member) : undefined}
+                    />
                   ))}
                 </TableBody>
               </Table>
@@ -185,6 +206,19 @@ export default function MembersPage() {
                     key={invitation.id}
                     invitation={invitation}
                     organizationId={organization.id}
+                    onEdit={() => {
+                      setReplacingInvitation(invitation);
+                      setInvitationDefaults({
+                        chain: invitation.chain,
+                        address: invitation.address,
+                        displayName: invitation.displayName,
+                        roles: invitation.roles,
+                        salary: invitation.salary ?? undefined,
+                        twitter: invitation.twitter ?? undefined,
+                        discord: invitation.discord ?? undefined,
+                      });
+                      setInviting(true);
+                    }}
                   />
                 ))
               )}
@@ -193,20 +227,75 @@ export default function MembersPage() {
         ) : null}
       </motion.div>
 
-      {admin ? (
+      {admin && inviting ? (
         <InviteMemberDialog
           organizationId={organization.id}
           open={inviting}
           onOpenChange={setInviting}
+          initialValues={invitationDefaults}
+          replacing={replacingInvitation}
         />
       ) : null}
 
-      <MemberDetailDialog member={showing} onOpenChange={() => setShowing(null)} />
+      <MemberDetailDialog
+        member={showing}
+        onOpenChange={() => setShowingId(null)}
+        onEdit={
+          admin && showing
+            ? () => {
+                setEditing(showing);
+                setShowingId(null);
+              }
+            : undefined
+        }
+        onEditSalary={
+          admin && showing
+            ? () => {
+                setEditing(showing);
+                setShowingId(null);
+              }
+            : undefined
+        }
+      />
+      {admin ? (
+        <EditMemberDialog
+          member={editing}
+          units={members?.flatMap((member) => (member.salary ? [member.salary.unit] : [])) ?? []}
+          lastAdmin={Boolean(
+            editing?.roles.isAdmin &&
+              members?.filter((member) => member.roles.isAdmin).length === 1,
+          )}
+          onClose={() => setEditing(null)}
+          onInvite={(member, role) => {
+            setEditing(null);
+            setReplacingInvitation(undefined);
+            setInvitationDefaults({
+              chain: "cardano",
+              address: member.payoutAddress ?? "",
+              displayName: member.displayName,
+              roles: {
+                isAdmin: false,
+                isSigner: role === "signer",
+                isEmployee: role === "employee",
+              },
+            });
+            setInviting(true);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
-function MemberRow({ member, onOpen }: { member: Member; onOpen: () => void }) {
+function MemberRow({
+  member,
+  onOpen,
+  onEdit,
+}: {
+  member: Member;
+  onOpen: () => void;
+  onEdit?: () => void;
+}) {
   const identity = member.signer
     ? { chain: member.signer.chain, value: member.signer.key, what: "signs with" }
     : member.payoutAddress
@@ -263,6 +352,21 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen: () => void }) {
             "pending signer change" here. */}
         <Badge variant="secondary">Accepted</Badge>
       </TableCell>
+      {onEdit ? (
+        <TableCell className="text-right">
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Edit ${member.displayName}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onEdit();
+            }}
+          >
+            Edit
+          </Button>
+        </TableCell>
+      ) : null}
     </TableRow>
   );
 }
@@ -270,9 +374,11 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen: () => void }) {
 function PendingRow({
   invitation,
   organizationId,
+  onEdit,
 }: {
   invitation: Invitation;
   organizationId: string;
+  onEdit: () => void;
 }) {
   const revoke = useRevokeInvitation(organizationId);
   const [copied, setCopied] = useState(false);
@@ -304,6 +410,15 @@ function PendingRow({
       </span>
 
       <span className="flex shrink-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={revoke.isPending}
+          onClick={onEdit}
+          aria-label={`Edit invitation for ${invitation.displayName}`}
+        >
+          Edit
+        </Button>
         <Button
           variant="ghost"
           size="sm"

@@ -1,8 +1,7 @@
 // What someone is in an organization, read from the flags and never from a single "role".
 //
-// The three are independent on purpose (PRD §10.1): an admin who does not sign and an
-// outside signer who does not run the app are both normal, and so is one person who is all
-// three. Anything that shows a role shows this, so the vocabulary never drifts between the
+// An admin is always a signer; employee is independent (PRD §10.1). One person can have all
+// three roles. Anything that shows a role shows this, so the vocabulary never drifts between the
 // switcher, the members table and an invitation.
 
 import type { InvitedRoles, Roles } from "@khoom/model";
@@ -12,7 +11,7 @@ import { cn } from "@/lib/utils";
 /** What each flag means, for a tooltip or a sentence under the chips. */
 export const ROLE_MEANING = {
   admin: "Runs the organization: invites people, prepares payroll and reward drops.",
-  signer: "One of the treasury's M-of-N: no spend leaves it without enough of them.",
+  signer: "Eligible to sign for treasuries. Each treasury has its own approved signer list.",
   employee: "On payroll: claims their own salary from their own wallet.",
 } as const;
 

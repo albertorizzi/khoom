@@ -128,7 +128,7 @@ export const WALLET_ERROR_MESSAGE: Record<WalletErrorReason, string> = {
 
 /** The sentence to show for any error a wallet call throws. */
 export function walletErrorMessage(error: unknown): string {
-  return error instanceof WalletError
-    ? WALLET_ERROR_MESSAGE[error.reason]
-    : WALLET_ERROR_MESSAGE.failed;
+  if (!(error instanceof WalletError)) return WALLET_ERROR_MESSAGE.failed;
+  if (error.reason === "failed" && error.message.trim()) return error.message;
+  return WALLET_ERROR_MESSAGE[error.reason];
 }

@@ -72,81 +72,81 @@ export function PaymentAssets({
             ? assets
             : [{ unit: row.unit, quantity: "0" }, ...assets];
           return (
-            <FieldGroup
-              key={row.id}
-              className="grid items-start gap-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]"
-            >
-              <Field>
-                <FieldLabel htmlFor={`payment-asset-${row.id}`}>Asset</FieldLabel>
-                <Select
-                  value={row.unit}
-                  disabled={disabled}
-                  onValueChange={(unit) =>
-                    onChange(
-                      rows.map((one) => (one.id === row.id ? { ...one, unit, amount: "" } : one)),
-                    )
-                  }
-                >
-                  <SelectTrigger id={`payment-asset-${row.id}`} className="w-full min-w-0">
-                    <SelectValue>{assetLabel(row.unit)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {options.map((one) => (
-                        <SelectItem
-                          key={one.unit}
-                          value={one.unit}
-                          disabled={
-                            one.unit !== row.unit && rows.some((other) => other.unit === one.unit)
-                          }
-                        >
-                          <span className="flex min-w-0 flex-col gap-0.5">
-                            <span>
-                              {assetLabel(one.unit)}{" "}
-                              <span className="text-muted-foreground">
-                                · {assetAmount(one)} available
+            <div key={row.id} className="flex items-start gap-2">
+              <Field className="min-w-0 flex-1" data-invalid={touched && !!error}>
+                <FieldLabel htmlFor={`payment-amount-${row.id}`}>
+                  {rows.length === 1 ? "Amount" : `Amount ${rows.indexOf(row) + 1}`}
+                </FieldLabel>
+                <div className="flex min-w-0 items-center rounded-3xl border border-border bg-input p-1 transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 has-aria-invalid:border-destructive">
+                  <Input
+                    id={`payment-amount-${row.id}`}
+                    value={row.amount}
+                    inputMode={format.decimals(row.unit) === 0 ? "numeric" : "decimal"}
+                    placeholder="0"
+                    autoComplete="off"
+                    disabled={disabled}
+                    aria-invalid={touched && !!error}
+                    aria-describedby={`payment-available-${row.id}`}
+                    className="h-10 flex-1 border-0 bg-transparent text-lg tabular-nums focus-visible:ring-0 aria-invalid:ring-0 md:text-lg"
+                    onChange={(event) =>
+                      onChange(
+                        rows.map((one) =>
+                          one.id === row.id ? { ...one, amount: event.target.value } : one,
+                        ),
+                      )
+                    }
+                  />
+                  <Select
+                    value={row.unit}
+                    disabled={disabled}
+                    onValueChange={(unit) =>
+                      onChange(
+                        rows.map((one) => (one.id === row.id ? { ...one, unit, amount: "" } : one)),
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      id={`payment-asset-${row.id}`}
+                      aria-label={`Asset for amount ${rows.indexOf(row) + 1}`}
+                      className="max-w-[45%] shrink-0 border-0 bg-transparent shadow-none"
+                    >
+                      <SelectValue>
+                        <span className="truncate">{assetLabel(row.unit)}</span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="end">
+                      <SelectGroup>
+                        {options.map((one) => (
+                          <SelectItem
+                            key={one.unit}
+                            value={one.unit}
+                            disabled={
+                              one.unit !== row.unit && rows.some((other) => other.unit === one.unit)
+                            }
+                          >
+                            <span className="flex min-w-0 flex-col gap-0.5">
+                              <span>{assetLabel(one.unit)}</span>
+                              <span className="text-xs text-muted-foreground">
+                                {assetAmount(one)} available
                               </span>
+                              {one.unit !== "lovelace" ? (
+                                <span className="max-w-56 truncate font-mono text-[0.625rem] text-muted-foreground">
+                                  {one.unit}
+                                </span>
+                              ) : null}
                             </span>
-                            {one.unit !== "lovelace" ? (
-                              <span className="max-w-72 truncate font-mono text-[0.625rem] text-muted-foreground">
-                                {one.unit}
-                              </span>
-                            ) : null}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
                 {row.unit !== "lovelace" ? (
                   <FieldDescription className="break-all font-mono text-[0.625rem]">
                     {row.unit}
                   </FieldDescription>
                 ) : null}
-              </Field>
-              <Field data-invalid={touched && !!error}>
-                <FieldLabel htmlFor={`payment-amount-${row.id}`}>
-                  {format.decimals(row.unit) === 0
-                    ? `Amount in base units of ${assetLabel(row.unit)}`
-                    : `Amount in ${assetLabel(row.unit)}`}
-                </FieldLabel>
-                <Input
-                  id={`payment-amount-${row.id}`}
-                  value={row.amount}
-                  inputMode={format.decimals(row.unit) === 0 ? "numeric" : "decimal"}
-                  placeholder="0"
-                  autoComplete="off"
-                  disabled={disabled}
-                  aria-invalid={touched && !!error}
-                  onChange={(event) =>
-                    onChange(
-                      rows.map((one) =>
-                        one.id === row.id ? { ...one, amount: event.target.value } : one,
-                      ),
-                    )
-                  }
-                />
-                <FieldDescription>
+                <FieldDescription id={`payment-available-${row.id}`}>
                   Available: {assetAmount({ unit: row.unit, quantity: available })}
                   {format.decimals(row.unit) === 0
                     ? `. ${assetLabel(row.unit)} declares no decimals: amounts are whole base units, as counted on chain.`
@@ -158,14 +158,14 @@ export function PaymentAssets({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="sm:mt-6"
+                className="mt-8 shrink-0"
                 disabled={disabled || rows.length === 1}
                 aria-label={`Remove ${assetLabel(row.unit)}`}
                 onClick={() => onChange(rows.filter((one) => one.id !== row.id))}
               >
                 <Trash2 />
               </Button>
-            </FieldGroup>
+            </div>
           );
         })}
       </FieldGroup>

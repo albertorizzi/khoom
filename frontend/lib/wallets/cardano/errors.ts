@@ -16,8 +16,8 @@ export function toWalletError(error: unknown, call: Cip30Call, fallback: string)
   if (error instanceof WalletError) return error;
 
   const code = (error as { code?: number } | null)?.code;
-  const info = (error as { info?: string } | null)?.info ?? "";
-  const message = info || (error instanceof Error ? error.message : String(error));
+  const detail = error as { info?: string; message?: string } | null;
+  const message = detail?.info || detail?.message || (typeof error === "string" ? error : fallback);
 
   const declined =
     code === -3 || // APIError.Refused
@@ -31,7 +31,7 @@ export function toWalletError(error: unknown, call: Cip30Call, fallback: string)
     return new WalletError("unsupported", message || "that address cannot sign", { cause: error });
   }
   // ProofGeneration: where hardware wallets without CIP-8 support land (Q9).
-  if (code === 1) {
+  if (call === "signData" && code === 1) {
     return new WalletError("unsupported", message || "this wallet cannot sign a message", {
       cause: error,
     });

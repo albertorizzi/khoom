@@ -4,27 +4,17 @@
 // (`/api/auth/me`) and waits for the answer instead of guessing from the cookie, so a
 // signed-in user who reloads a private page is never bounced to the login screen.
 //
-// While the answer is on its way the page shows a skeleton, not a redirect: a redirect would
+// While the answer is on its way the page shows a loading indicator: a redirect would
 // lose the page the user asked for. A signed-out visitor sent to the login page takes that page
 // along (`?next=`), and the login page sends a signed-in user back to it.
 
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
 import { SessionWalletNotice } from "@/components/auth/SessionWalletNotice";
-import { Skeleton } from "@/components/ui/skeleton";
+import { AppLoading } from "@/components/loading/AppLoading";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { errorMessage } from "@/lib/errors";
 import { loginHref, returnPathFrom } from "@/lib/return-to";
-
-function Loading() {
-  return (
-    <div className="flex flex-1 flex-col gap-4 p-6" aria-busy="true" aria-live="polite">
-      <Skeleton className="h-10 w-48" />
-      <Skeleton className="h-32 w-full" />
-      <span className="sr-only">Checking your session…</span>
-    </div>
-  );
-}
 
 export function SessionGate({
   children,
@@ -59,7 +49,7 @@ export function SessionGate({
       </div>
     );
   }
-  if (isPending || !allowed) return <Loading />;
+  if (isPending || !allowed) return <AppLoading label="Checking your session…" />;
   return (
     <>
       {needs === "in" && session ? <SessionWalletNotice session={session} /> : null}

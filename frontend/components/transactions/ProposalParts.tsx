@@ -60,9 +60,11 @@ export function SignerName({ signer }: { signer: Pick<SignerRef, "displayName" |
 export function ApproversSection({
   flow,
   preview,
+  readOnly = false,
 }: {
   flow: ProposalFlow;
   preview: TransactionPreview;
+  readOnly?: boolean;
 }) {
   const { draft, setDraft } = flow;
   const proposer = preview.participants.find((one) => one.isProposer);
@@ -119,7 +121,7 @@ export function ApproversSection({
             : "Ethereum and Bitcoin signers approve first, from the proposal's page. Then the Cardano signers sign the transaction."
         }
         action={
-          editing ? (
+          readOnly ? null : editing ? (
             <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
               Cancel
             </Button>

@@ -5,7 +5,7 @@
 // that says what it means or what to do about it. A toast with only "Unauthorized" in it
 // tells a signer nothing, and a page that must print one sentence uses `errorMessage`.
 
-import { WALLET_ERROR_MESSAGE, WalletError, type WalletErrorReason } from "@/lib/wallets/types";
+import { WalletError, type WalletErrorReason, walletErrorMessage } from "@/lib/wallets/types";
 import { ApiRequestError, type ClientErrorCode } from "@/network/errors";
 
 export type ErrorNotice = { title: string; description: string };
@@ -175,7 +175,7 @@ export function errorNotice(error: unknown): ErrorNotice {
   if (error instanceof WalletError) {
     return {
       title: WALLET_TITLE[error.reason],
-      description: WALLET_ERROR_MESSAGE[error.reason],
+      description: walletErrorMessage(error),
     };
   }
 

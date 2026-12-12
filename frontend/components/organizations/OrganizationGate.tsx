@@ -17,6 +17,7 @@ import { Building2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { type ReactNode, Suspense, useEffect } from "react";
 import { SessionGate } from "@/components/auth/SessionGate";
+import { AppLoading } from "@/components/loading/AppLoading";
 import { ActiveOrganizationProvider } from "@/components/organizations/ActiveOrganization";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,7 +27,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useOrganization } from "@/hooks/api/use-organizations-api";
 import { forgetOrganization, rememberOrganization } from "@/lib/active-org";
 import { errorMessage } from "@/lib/errors";
@@ -34,15 +34,15 @@ import { ApiRequestError } from "@/network/errors";
 
 export function OrganizationGate({
   children,
-  fallback = <Opening />,
+  fallback = <AppLoading label="Opening the organization…" />,
 }: {
   children: ReactNode;
-  /** What shows while the URL and the organization are not known yet: the same shape as the page. */
+  /** What shows while the URL and the organization are not known yet: a compact loading indicator. */
   fallback?: ReactNode;
 }) {
   // `Resolve` reads the organization id from the URL (`useParams`), which has no value while
   // Next prerenders the static shell (`blocking-prerender-client-hook.md`). The fallback is
-  // the same skeleton `Resolve` shows while the API answers, so the two are one wait to the
+  // the same indicator `Resolve` shows while the API answers, so the two are one wait to the
   // user rather than two.
   return (
     <SessionGate needs="in" redirectTo="/login">
@@ -50,16 +50,6 @@ export function OrganizationGate({
         <Resolve fallback={fallback}>{children}</Resolve>
       </Suspense>
     </SessionGate>
-  );
-}
-
-function Opening() {
-  return (
-    <div className="flex flex-1 flex-col gap-4 py-6" aria-busy="true" aria-live="polite">
-      <Skeleton className="h-10 w-56" />
-      <Skeleton className="h-32 w-full" />
-      <span className="sr-only">Opening the organization…</span>
-    </div>
   );
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { errorMessage } from "./errors";
 import { collectWalletContext } from "./wallet-context";
 import { type ConnectedWallet, WalletError } from "./wallets/types";
 
@@ -29,9 +30,26 @@ describe("collectWalletContext", () => {
   });
 
   it("tells the user to set collateral when there is none", async () => {
-    await expect(collectWalletContext({ ...full, getCollateral: async () => [] })).rejects.toThrow(
-      /collateral/i,
+    const error = await collectWalletContext({ ...full, getCollateral: async () => [] }).catch(
+      (error: unknown) => error,
     );
+    expect(errorMessage(error)).toMatch(/5 ADA as collateral/);
+    expect(errorMessage(error)).toMatch(/wait for confirmation/);
+  });
+
+  it("reads fresh payer inputs after Lace creates collateral", async () => {
+    let utxos = ["old-input"];
+    const context = await collectWalletContext({
+      ...full,
+      getCollateral: async () => {
+        await Promise.resolve();
+        utxos = ["new-change"];
+        return ["new-collateral"];
+      },
+      getUtxos: async () => utxos,
+    });
+    expect(context.utxos).toEqual(["new-change"]);
+    expect(context.collateral).toEqual(["new-collateral"]);
   });
 
   it("refuses an empty wallet", async () => {

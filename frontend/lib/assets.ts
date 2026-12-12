@@ -19,6 +19,18 @@ export const ADA_DECIMALS = 6;
 export const TUSDM_PREPROD =
   "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca902140014df10745553444d";
 
+/** The tokens with an icon of their own in `public/tokens/`, by ticker. */
+const TOKEN_ICONS = new Set(["ADA", "USDM", "USDC", "USDT", "USDA", "iUSD"]);
+
+/**
+ * The icon of an asset, or null when it has none: ADA, and the stablecoins in `public/tokens/`.
+ * A test token is drawn with the token it stands for: tUSDM wears USDM's icon.
+ */
+export function tokenIcon(unit: string): string | null {
+  const ticker = assetLabel(unit).replace(/^t(?=[A-Z])/, "");
+  return TOKEN_ICONS.has(ticker) ? `/tokens/${ticker}.png` : null;
+}
+
 /** The tokens a salary can be paid in besides ADA, per network. Mainnet offers none yet. */
 export const SALARY_TOKENS: Record<CardanoNetwork, readonly string[]> = {
   preprod: [TUSDM_PREPROD],

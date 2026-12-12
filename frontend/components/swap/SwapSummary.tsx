@@ -6,6 +6,7 @@
 
 import type { SwapSummary } from "@khoom/model";
 import { ArrowLeftRight, ExternalLink } from "lucide-react";
+import { SwapAmount, SwapArrow, SwapSide, TokenPill } from "@/components/swap/SwapCard";
 import { Fact } from "@/components/transactions/ProposalParts";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
@@ -30,6 +31,12 @@ export function SwapSummaryView({
     ...summary.treasuryRemainder.map((one) => one.unit),
   ]).amount;
   const out = assetLabel(summary.unitOut);
+  // The figure alone: the pill beside it already names the token.
+  const figure = (unit: string, quantity: string) => {
+    const text = assetAmount({ unit, quantity });
+    const ticker = ` ${assetLabel(unit)}`;
+    return text.endsWith(ticker) ? text.slice(0, -ticker.length) : text;
+  };
   return (
     <Section>
       <SectionHeader
@@ -38,28 +45,40 @@ export function SwapSummaryView({
         description="A Minswap V2 order paid from the treasury. Minswap's batcher fills it and pays the result back to the treasury."
       />
       <SectionPanel>
+        <div className="grid items-stretch p-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-x-0">
+          <SwapSide
+            label="You pay"
+            actions={<TokenPill unit={summary.unitIn} />}
+            amount={<SwapAmount>{figure(summary.unitIn, summary.amountIn)}</SwapAmount>}
+            note={`From ${treasuryName}`}
+          />
+          <div className="relative z-10 -my-3.5 flex items-center justify-center sm:my-0 sm:-mx-3.5">
+            <SwapArrow horizontal />
+          </div>
+          <SwapSide
+            label="You receive"
+            actions={<TokenPill unit={summary.unitOut} />}
+            amount={<SwapAmount>{figure(summary.unitOut, summary.expectedOut)}</SwapAmount>}
+            note={
+              <>
+                At least{" "}
+                <span className="font-medium text-foreground tabular-nums">
+                  {assetAmount({ unit: summary.unitOut, quantity: summary.minimumReceive })}
+                </span>{" "}
+                with {percent(summary.slippageBps)} slippage
+              </>
+            }
+          />
+        </div>
         <dl className="divide-y divide-border/60">
-          <Fact label="You swap">
-            <span className="text-base font-semibold tabular-nums">
-              {assetAmount({ unit: summary.unitIn, quantity: summary.amountIn })}
-            </span>
-          </Fact>
-          <Fact label="You should receive">
-            <span className="text-base font-semibold tabular-nums">
-              {assetAmount({ unit: summary.unitOut, quantity: summary.expectedOut })}
-            </span>
-            <span className="block text-xs text-muted-foreground">
+          <Fact label="Price">
+            <span className="tabular-nums">
               At the pool’s price when this was reviewed, after its {percent(summary.poolFeeBps)}{" "}
               trading fee. Price impact {percent(summary.priceImpactBps)}.
             </span>
-          </Fact>
-          <Fact label="At least">
-            <span className="font-medium tabular-nums">
-              {assetAmount({ unit: summary.unitOut, quantity: summary.minimumReceive })}
-            </span>
             <span className="block text-xs text-muted-foreground">
-              {percent(summary.slippageBps)} slippage. If the pool pays less than this when the
-              order is filled, Minswap refunds the order to the treasury instead of buying {out}.
+              If the pool pays less than the least above when the order is filled, Minswap refunds
+              the order to the treasury instead of buying {out}.
             </span>
           </Fact>
           <Fact label="Batcher fee">

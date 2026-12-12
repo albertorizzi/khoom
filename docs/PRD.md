@@ -396,7 +396,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | Q2 | Which DEX is usable on preprod today (Minswap V2? SDK?), and are Liqwid / Fluid / Strike on preprod? | Engineering (Raul) | Yes for R8 |
 | Q3 | ~~Smart wallet `admin`: one key (the creator) or a script credential?~~ **Moot (10 Dec):** `smart_account` has no admin; its only parameter is a seed UTxO (Q11). | Engineering (Lorenzo) | Closed |
 | Q4 | ~~Merkle Patricia Forestry vs a plain Merkle tree?~~ **Decided (10 Dec):** MPF, in `payroll` (Q12). | Engineering (Raul) | Closed |
-| Q5 | Which stablecoin on preprod for the demo: a USDCx or USDM test token if one exists, otherwise our own test token, named as such in the UI? | Engineering | No |
+| Q5 | ~~Which stablecoin on preprod for the demo?~~ **Decided (12 Dec): tUSDM**, Mehen's USDM test token on preprod (`11c93226…0214` + `0014df10` `tUSDM`), a CIP-68 token declaring 6 decimals. Of the preprod tokens named tUSDM it is the one with a Minswap V2 pool against ADA (R8); another, `e675b46e…f4c9`, has none. Its ticker names it as a test token; salaries can be set in it from the dApp. | Engineering | Closed |
 | Q6 | Pricing numbers in §11 | Team | No |
 | Q7 | Eligibility: has any team member already won a prize in a Cardano-based hackathon? | Team | **Yes** |
 | Q8 | ~~Can a treasury spend add our own outputs (payroll UTxOs with datum, Minswap order), and where does a swap's output land?~~ **Answered (10 Dec):** `smart_account` approves any outputs, datums included, and every UTxO at its address is part of the treasury, so a swap's output needs no further step (Q11). | Engineering (Lorenzo) | Closed |

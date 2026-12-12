@@ -46,7 +46,7 @@ import {
 } from "@/hooks/api/use-organizations-api";
 import type { AssetFormat } from "@/lib/assets";
 import { shortAddress } from "@/lib/format";
-import { toWalletChain } from "@/network/api/chains";
+import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
 
 /** A salary as a person reads it, in its asset's own unit. */
 function salaryText(
@@ -297,9 +297,13 @@ function MemberRow({
   onEdit?: () => void;
 }) {
   const identity = member.signer
-    ? { chain: member.signer.chain, value: member.signer.key, what: "signs with" }
+    ? {
+        chain: member.signer.chain,
+        value: member.signer.key,
+        what: `signs with ${CHAIN_NAME[member.signer.chain]}`,
+      }
     : member.payoutAddress
-      ? { chain: "cardano" as const, value: member.payoutAddress, what: "paid at" }
+      ? { chain: "cardano" as const, value: member.payoutAddress, what: "paid on Cardano" }
       : null;
   const format = useAssetFormat([member.salary?.unit]);
   const salary = salaryText(member.salary, format);

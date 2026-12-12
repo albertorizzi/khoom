@@ -46,15 +46,29 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
-import { useInvite, useReplaceInvitation } from "@/hooks/api/use-organizations-api";
-import { fromBaseUnits, toBaseUnits } from "@/lib/assets";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import {
+  useInvite,
+  useReplaceInvitation,
+} from "@/hooks/api/use-organizations-api";
+import { salaryOptions } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
 import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { SIGN_IN_CHAINS } from "@/lib/wallets";
 import { CHAIN_NAME, toApiChain, toWalletChain } from "@/network/api/chains";
+
+/** What a salary can be paid in: ADA, and tUSDM on preprod (`lib/assets.ts`). */
+const SALARY_UNITS = salaryOptions();
 
 const CHAINS = (["cardano", "ethereum", "bitcoin"] as const).map((chain) => ({
   chain,
@@ -79,9 +93,12 @@ export function InviteMemberDialog({
   const invite = useInvite(organizationId);
   const replace = useReplaceInvitation(organizationId);
   const mutation = replacing ? replace : invite;
-  const unit = initialValues?.salary?.unit ?? "lovelace";
-  // Existing token invitations keep their asset and show its exact base-unit quantity.
-  const salaryAsset = { unit, label: assetLabel(unit), decimals: unit === "lovelace" ? 6 : 0 };
+  const initialSalary = initialValues?.salary;
+  // An existing salary keeps its asset, even one this network no longer offers for new salaries.
+  const salaryUnits =
+    initialSalary && !SALARY_UNITS.includes(initialSalary.unit)
+      ? [...SALARY_UNITS, initialSalary.unit]
+      : SALARY_UNITS;
   const addressId = useId();
   const nameId = useId();
   const salaryId = useId();
@@ -91,20 +108,39 @@ export function InviteMemberDialog({
 
   const [chain, setChain] = useState<Chain>(initialValues?.chain ?? "cardano");
   const [address, setAddress] = useState(initialValues?.address ?? "");
-  const [displayName, setDisplayName] = useState(initialValues?.displayName ?? "");
-  const [isSigner, setIsSigner] = useState(initialValues?.roles?.isSigner ?? true);
-  const [isAdmin, setIsAdmin] = useState(initialValues?.roles?.isAdmin ?? false);
-  const [isEmployee, setIsEmployee] = useState(initialValues?.roles?.isEmployee ?? false);
-  const [salary, setSalary] = useState(() =>
-    initialValues?.salary ? fromBaseUnits(initialValues.salary.quantity, salaryAsset.decimals) : "",
+  const [displayName, setDisplayName] = useState(
+    initialValues?.displayName ?? "",
   );
+  const [isSigner, setIsSigner] = useState(
+    initialValues?.roles?.isSigner ?? true,
+  );
+  const [isAdmin, setIsAdmin] = useState(
+    initialValues?.roles?.isAdmin ?? false,
+  );
+  const [isEmployee, setIsEmployee] = useState(
+    initialValues?.roles?.isEmployee ?? false,
+  );
+  // null until the amount is edited: an existing salary is shown once its decimals are known.
+  const [typedSalary, setSalary] = useState<string | null>(
+    initialSalary ? null : "",
+  );
+  const [salaryUnit, setSalaryUnit] = useState(
+    initialSalary?.unit ?? "lovelace",
+  );
+  // A token's decimals come from the API (its CIP-68 datum): 50 tUSDM is typed as 50.
+  const format = useAssetFormat(salaryUnits);
+  const salary =
+    typedSalary ??
+    (initialSalary && format.decimals(initialSalary.unit) !== undefined
+      ? format.toInput(initialSalary.unit, initialSalary.quantity)
+      : "");
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Payroll pays on Cardano, so external signers cannot carry the employee role here.
   const employeePossible = chain === "cardano";
   const employee = isEmployee && employeePossible;
-  const quantity = employee ? toBaseUnits(salary, salaryAsset.decimals) : null;
+  const quantity = employee ? format.parse(salaryUnit, salary) : null;
   // An admin is always a signer: Signer is fixed on while Admin is on.
   const signer = isAdmin || isSigner;
   const ready =
@@ -120,6 +156,7 @@ export function InviteMemberDialog({
       setAddress("");
       setDisplayName("");
       setSalary("");
+      setSalaryUnit("lovelace");
       setLink(null);
       setCopied(false);
       setIsAdmin(false);
@@ -137,7 +174,9 @@ export function InviteMemberDialog({
       address: address.trim(),
       roles: { isAdmin, isSigner: signer, isEmployee: employee },
       displayName: displayName.trim(),
-      ...(employee && quantity ? { salary: { unit: salaryAsset.unit, quantity } } : {}),
+      ...(employee && quantity
+        ? { salary: { unit: salaryUnit, quantity } }
+        : {}),
       ...(initialValues?.twitter ? { twitter: initialValues.twitter } : {}),
       ...(initialValues?.discord ? { discord: initialValues.discord } : {}),
     };
@@ -148,7 +187,8 @@ export function InviteMemberDialog({
         setSalary("");
       },
     };
-    if (replacing) replace.mutate({ invitationId: replacing.id, body }, options);
+    if (replacing)
+      replace.mutate({ invitationId: replacing.id, body }, options);
     else invite.mutate(body, options);
   }
 
@@ -191,7 +231,9 @@ export function InviteMemberDialog({
           >
             <DialogHeader>
               <DialogTitle>
-                {replacing ? `Edit invitation for ${replacing.displayName}` : "Invite someone"}
+                {replacing
+                  ? `Edit invitation for ${replacing.displayName}`
+                  : "Invite someone"}
               </DialogTitle>
               <DialogDescription>
                 {replacing
@@ -203,7 +245,9 @@ export function InviteMemberDialog({
             </DialogHeader>
 
             <fieldset className="space-y-2">
-              <legend className="pb-1 text-xs font-medium text-muted-foreground">Chain</legend>
+              <legend className="pb-1 text-xs font-medium text-muted-foreground">
+                Chain
+              </legend>
               <div className="flex flex-wrap gap-2">
                 {CHAINS.map((option) => (
                   <button
@@ -222,14 +266,18 @@ export function InviteMemberDialog({
                       !option.available && "cursor-not-allowed opacity-50",
                     )}
                   >
-                    <ChainGlyph chain={toWalletChain(option.chain)} className="size-3.5" />
+                    <ChainGlyph
+                      chain={toWalletChain(option.chain)}
+                      className="size-3.5"
+                    />
                     {option.label}
                   </button>
                 ))}
               </div>
               {chain === "bitcoin" ? (
                 <p className="text-xs text-pretty text-muted-foreground">
-                  Use their Legacy or SegWit payment address, not their Taproot / Ordinals address.
+                  Use their Legacy or SegWit payment address, not their Taproot
+                  / Ordinals address.
                 </p>
               ) : null}
             </fieldset>
@@ -241,7 +289,11 @@ export function InviteMemberDialog({
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
                 placeholder={
-                  chain === "cardano" ? "addr_test1…" : chain === "ethereum" ? "0x…" : "bc1q… / 3…"
+                  chain === "cardano"
+                    ? "addr_test1…"
+                    : chain === "ethereum"
+                      ? "0x…"
+                      : "bc1q… / 3…"
                 }
                 spellCheck={false}
                 autoComplete="off"
@@ -272,16 +324,28 @@ export function InviteMemberDialog({
             </div>
 
             <FieldSet className="gap-3">
-              <FieldLegend variant="label">Roles · choose at least one</FieldLegend>
+              <FieldLegend variant="label">
+                Roles · choose at least one
+              </FieldLegend>
               <FieldGroup className="gap-0 divide-y divide-border">
                 <Field orientation="horizontal" className="py-3">
                   <FieldContent>
                     <FieldLabel htmlFor={adminId}>Admin</FieldLabel>
-                    <FieldDescription>Manages the team and prepares payments.</FieldDescription>
+                    <FieldDescription>
+                      Manages the team and prepares payments.
+                    </FieldDescription>
                   </FieldContent>
-                  <Switch id={adminId} checked={isAdmin} onCheckedChange={setIsAdmin} />
+                  <Switch
+                    id={adminId}
+                    checked={isAdmin}
+                    onCheckedChange={setIsAdmin}
+                  />
                 </Field>
-                <Field orientation="horizontal" className="py-3" data-disabled={isAdmin}>
+                <Field
+                  orientation="horizontal"
+                  className="py-3"
+                  data-disabled={isAdmin}
+                >
                   <FieldContent>
                     <FieldLabel htmlFor={signerId}>Signer</FieldLabel>
                     <FieldDescription>
@@ -297,7 +361,11 @@ export function InviteMemberDialog({
                     onCheckedChange={setIsSigner}
                   />
                 </Field>
-                <Field orientation="horizontal" className="py-3" data-disabled={!employeePossible}>
+                <Field
+                  orientation="horizontal"
+                  className="py-3"
+                  data-disabled={!employeePossible}
+                >
                   <FieldContent>
                     <FieldLabel htmlFor={employeeId}>Employee</FieldLabel>
                     <FieldDescription>
@@ -318,9 +386,7 @@ export function InviteMemberDialog({
 
             {employee ? (
               <div className="space-y-2">
-                <Label htmlFor={salaryId}>
-                  Salary per month{salaryAsset.decimals === 0 ? " (base units)" : ""}
-                </Label>
+                <Label htmlFor={salaryId}>Salary per month</Label>
                 <div className="flex items-center gap-2">
                   <Input
                     id={salaryId}
@@ -329,18 +395,36 @@ export function InviteMemberDialog({
                     placeholder="2500"
                     inputMode="decimal"
                     className="flex-1"
-                    aria-invalid={salary.length > 0 && quantity === null ? true : undefined}
+                    aria-invalid={
+                      salary.length > 0 && quantity === null ? true : undefined
+                    }
                     required
                   />
-                  <span className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium">
-                    {salaryAsset.label}
-                  </span>
+                  <Select
+                    value={salaryUnit}
+                    onValueChange={(next) => {
+                      setSalaryUnit(next);
+                      setSalary("");
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label="Salary asset"
+                      className="w-28 shrink-0"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {salaryUnits.map((unit) => (
+                        <SelectItem key={unit} value={unit}>
+                          {assetLabel(unit)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <p className="text-xs text-pretty text-muted-foreground">
                   {salary.length > 0 && quantity === null
-                    ? salaryAsset.decimals === 0
-                      ? "Enter a positive whole number of base units."
-                      : "A salary is a positive amount, with at most six decimals."
+                    ? format.inputRule(salaryUnit)
                     : "Stored to the last decimal, never as a floating-point number."}
                 </p>
               </div>
@@ -404,8 +488,8 @@ function Done({
           Send {displayName || "them"} this link
         </DialogTitle>
         <DialogDescription>
-          Anyone may open it; only the invited wallet can take it. It stays on the members list
-          until it is accepted, so you can copy it again later.
+          Anyone may open it; only the invited wallet can take it. It stays on
+          the members list until it is accepted, so you can copy it again later.
         </DialogDescription>
       </DialogHeader>
 

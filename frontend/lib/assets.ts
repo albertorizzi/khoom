@@ -5,9 +5,32 @@
 // `useAssetFormat` (hooks/use-asset-format.ts) fills it with what the API said.
 
 import { amountToDecimalString } from "@/lib/format";
+import { CARDANO_NETWORK, type CardanoNetwork } from "@/lib/network";
 import { assetLabel } from "@/lib/treasury";
 
 export const ADA_DECIMALS = 6;
+
+/**
+ * tUSDM, Mehen's USDM test token on preprod (PRD Q5): a CIP-68 fungible token whose reference
+ * datum declares 6 decimals, so the API reads it like any other token. Of the preprod tokens
+ * named tUSDM it is the one with a Minswap V2 pool against ADA, so a treasury can swap into it
+ * (R8). It is a test token, not USDM, and its ticker says so.
+ */
+export const TUSDM_PREPROD =
+  "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca902140014df10745553444d";
+
+/** The tokens a salary can be paid in besides ADA, per network. Mainnet offers none yet. */
+export const SALARY_TOKENS: Record<CardanoNetwork, readonly string[]> = {
+  preprod: [TUSDM_PREPROD],
+  preview: [],
+  mainnet: [],
+};
+
+/** What a salary can be paid in on `network`: ADA first, then its tokens. */
+export const salaryOptions = (network: CardanoNetwork = CARDANO_NETWORK): string[] => [
+  "lovelace",
+  ...SALARY_TOKENS[network],
+];
 
 /**
  * A typed amount in the smallest unit: `"12.5"` with 6 decimals → `"12500000"`. Exact, with no

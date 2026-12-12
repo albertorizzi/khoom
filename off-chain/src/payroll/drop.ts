@@ -17,7 +17,7 @@ import {
   recipientAddress,
   toLedgerAssets,
 } from "../smart-account/payment.js";
-import { type LockedPeriod, lockPeriods, paydayMs } from "./funding.js";
+import { type FeeRequest, type LockedFee, type LockedPeriod, lockPeriods, paydayMs } from "./funding.js";
 import { leafKey, type Payout, payoutTag, shard } from "./payroll.js";
 
 /** At most this many rows through the API (REWARDS-PLAN §2.6). */
@@ -148,8 +148,8 @@ export type PrepareDropFundingArgs = {
   /** The rows, as `parseRewardCsv` reads them. */
   rows: readonly DropRow[];
   schedule: DropSchedule;
-  /** In the drop's asset; null for no fee output. */
-  fee: { address: string; amount: bigint } | null;
+  /** Null for no fee output. In `unit` (`lovelace` or a token), the drop's asset when absent. */
+  fee: FeeRequest | null;
   utxos: readonly UTxO[];
   reserved: ReadonlySet<string>;
   networkId: 0 | 1;
@@ -177,7 +177,7 @@ export type PreparedDropFunding = PreparedOutputs & {
   recipients: number;
   /** Every recipient's amount together, in the drop's asset. */
   total: bigint;
-  fee: { address: string; amount: bigint; accompanyingLovelace: bigint } | null;
+  fee: LockedFee | null;
 };
 
 const dayOf = (ms: bigint) => new Date(Number(ms)).toISOString().slice(0, 10);

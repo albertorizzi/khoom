@@ -14,4 +14,11 @@ export const assetQueries = {
       staleTime: Number.POSITIVE_INFINITY,
       gcTime: Number.POSITIVE_INFINITY,
     }),
+  /** The server's fee configuration: fixed while it runs. */
+  feeUnits: () =>
+    queryOptions({
+      queryKey: [...all, "fee-units"] as const,
+      queryFn: ({ signal }) => client.assets.feeUnits(signal),
+      staleTime: Number.POSITIVE_INFINITY,
+    }),
 };

@@ -7,6 +7,7 @@ import {
   discountFor,
   discountLine,
   employeesOf,
+  feeUnitFor,
   isPayDate,
   monthlyTotal,
   paydaysRange,
@@ -239,5 +240,18 @@ describe("treasuries a run can come from", () => {
     expect(runBlocker([account({})], false, mine)).toMatch(/admin/);
     expect(runBlocker([], true, mine)).toMatch(/no active one/);
     expect(runBlocker([account({})], true, [])).toMatch(/signs for none/);
+  });
+});
+
+describe("the asset of the Khoom fee", () => {
+  const TUSDM = `${"11".repeat(28)}7455534d`;
+  const OTHER = `${"22".repeat(28)}4f54`;
+  it("is the one picked, else the payouts' asset when priced, else ADA", () => {
+    const units = ["lovelace", TUSDM];
+    expect(feeUnitFor(units, TUSDM, null)).toBe(TUSDM);
+    expect(feeUnitFor(units, OTHER, null)).toBe("lovelace");
+    expect(feeUnitFor(units, TUSDM, "lovelace")).toBe("lovelace");
+    expect(feeUnitFor(units, "lovelace", OTHER)).toBe("lovelace");
+    expect(feeUnitFor([], TUSDM, TUSDM)).toBeUndefined();
   });
 });

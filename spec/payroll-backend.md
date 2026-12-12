@@ -79,8 +79,11 @@ Khoom funds payrolls in **runs**: one `payroll_funding` proposal of a
 treasury, the same flow as a payment (proposal, approvals, final build by
 the proposer, Cardano witnesses). One run pays one asset for 1 to 12 months.
 
-1. The admin picks the asset, the first payday, the months and the
-   employees. The backend snapshots each employee's payout address and
+1. The admin picks the asset, the first payday, the months, the
+   employees and the asset the Khoom fee is paid in (`feeUnit`): ADA or a
+   token of `KHOOM_FEE_TOKENS`, as `GET /api/fee-units` lists them, whatever
+   the salaries are paid in. Left out, it is the run's asset when priced,
+   else ADA; an asset with no USD price is refused (`INVALID_FEE_ASSET`). The backend snapshots each employee's payout address and
    monthly salary (`members`) into the intent; a later salary change never
    touches a funded month.
 2. `preparePayrollFunding` (off-chain) builds the approved outputs, in this
@@ -88,8 +91,9 @@ the proposer, Cardano witnesses). One run pays one asset for 1 to 12 months.
    `payrollAddress(payrollHash, Script(treasuryHash))`, inline datum
    `payrollDatum(root, { asset, claimAfter: payday 00:00 UTC, owner: treasury })`,
    value = the month's payouts + the deposit (its min-ADA); then the Khoom
-   fee output (backend `payroll/fee.ts`, absent when no fee address is
-   configured); then the treasury's change. The digest covers all of them.
+   fee output, in `feeUnit` with its min-ADA when that is a token (backend
+   `payroll/fee.ts`, absent when no fee address is configured); then the
+   treasury's change. A reward drop chooses its fee asset the same way. The digest covers all of them.
 3. The final transaction is `smartAccountExecute` over those outputs; the
    approved slice starts at output 0, so month `i` is output `i`.
 4. When the run is confirmed, in the same database transaction: for each

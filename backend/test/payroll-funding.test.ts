@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { StoredSettings } from "../src/accounts/settings.ts";
 import { payrollEvents, payrollLeaves, payrolls, transactions } from "../src/db/schema.ts";
-import { feeCents, payrollFee } from "../src/payroll/fee.ts";
+import { chooseFeeUnit, feeCents, feeUnits, payrollFee } from "../src/payroll/fee.ts";
 import { MNEMONIC_A } from "./helpers/auth.ts";
 import { testWallet } from "./helpers/chain.ts";
 import {
@@ -40,6 +40,7 @@ describe("the Khoom fee", () => {
     // 2 months × (2 + 0.2 × 3) = 5.20 USD = 10.4 ADA at 0.50.
     expect(payrollFee(config, "lovelace", 2, 3)).toEqual({
       address: FEE_ADDRESS,
+      unit: "lovelace",
       amount: 10_400_000n,
       usd: "5.20",
       usdPerMonth: "2.60",
@@ -48,6 +49,24 @@ describe("the Khoom fee", () => {
     expect(payrollFee(config, TOKEN, 12, 20)?.amount).toBe(46_800_000n);
     expect(payrollFee(config, "ab".repeat(28), 1, 1)).toBeNull();
     expect(payrollFee(null, "lovelace", 1, 1)).toBeNull();
+  });
+
+  it("is paid in ADA or a priced token, the proposer's choice", () => {
+    const config = { address: FEE_ADDRESS, adaUsd: "0.50", usdTokens: { [TOKEN]: 6 } };
+    const other = "ab".repeat(28);
+    expect(feeUnits(config)).toEqual(["lovelace", TOKEN]);
+    expect(feeUnits({ ...config, address: "" })).toEqual([]);
+    expect(feeUnits({ ...config, adaUsd: "" })).toEqual([TOKEN]);
+    // Nothing asked: the run's asset when priced, else ADA.
+    expect(chooseFeeUnit(config, TOKEN)).toBe(TOKEN);
+    expect(chooseFeeUnit(config, "lovelace")).toBe("lovelace");
+    expect(chooseFeeUnit(config, other)).toBe("lovelace");
+    // Asked: any priced asset, whatever the run pays in; an unpriced one is refused.
+    expect(chooseFeeUnit(config, TOKEN, "lovelace")).toBe("lovelace");
+    expect(chooseFeeUnit(config, other, TOKEN)).toBe(TOKEN);
+    expect(chooseFeeUnit(config, "lovelace", other)).toBeNull();
+    // No fee configured: nothing to choose.
+    expect(chooseFeeUnit(null, other, TOKEN)).toBe(other);
   });
 });
 
@@ -77,6 +96,22 @@ describe("previewing a payroll run", SLOW, () => {
     expect(p.outputs[2]).toMatchObject({ address: FEE_ADDRESS, toTreasury: false });
     expect(p.outputs[3]!.toTreasury).toBe(true);
     expect(p.participants.map((x) => x.memberId)).toHaveLength(1);
+  });
+
+  it("pays the fee in the asset the proposer picks, among those this server prices", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const units = await send(s.app, "GET", "/api/fee-units", s.cookie);
+    expect(units.json()).toEqual({ units: ["lovelace", TOKEN] });
+    const ada = (await preview(s, run(s, { feeUnit: "lovelace" }))).json() as TransactionPreview;
+    expect((ada.summary as PayrollFundingSummary).fee).toMatchObject({ unit: "lovelace" });
+    // The treasury holds ADA only: a fee in the token cannot be paid from it.
+    const token = await preview(s, run(s, { feeUnit: TOKEN }));
+    expect(token.statusCode).toBe(422);
+    expect(token.json()).toMatchObject({ code: "INSUFFICIENT_TREASURY_FUNDS" });
+    const unpriced = await preview(s, run(s, { feeUnit: "ab".repeat(28) }));
+    expect(unpriced.statusCode).toBe(400);
+    expect(unpriced.json()).toMatchObject({ code: "INVALID_FEE_ASSET" });
   });
 
   it("carries no fee output without a fee configuration", async () => {

@@ -27,6 +27,23 @@ export function percent(bps: number): string {
   return `${new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(value)}%`;
 }
 
+/**
+ * The ADA every Minswap order carries besides the amount swapped: a 2 ADA batcher fee and a
+ * 2 ADA deposit (spec/swap.md, "The order output").
+ */
+export const ORDER_ADA = 4_000_000n;
+
+/**
+ * What the form's Half and Max put in the amount, in the smallest unit: a share of what the
+ * treasury has available of `unitIn`. Swapping ADA keeps the order's own 4 ADA aside, since they
+ * leave the treasury too. Null when nothing is left to swap.
+ */
+export function swapShare(unitIn: string, available: bigint, share: "half" | "max"): bigint | null {
+  const spendable = unitIn === "lovelace" ? available - ORDER_ADA : available;
+  const amount = share === "half" ? spendable / 2n : spendable;
+  return amount > 0n ? amount : null;
+}
+
 /** The swap form of a treasury. */
 export const newSwapHref = (path: TreasuryPath) =>
   `/o/${path.organizationId}/treasury/${path.accountId}/swap`;

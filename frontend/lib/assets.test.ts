@@ -6,6 +6,7 @@ import {
   salaryOptions,
   TUSDM_PREPROD,
   toBaseUnits,
+  tokenIcon,
 } from "./assets";
 
 const TUSDM = "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca902140014df10745553444d";
@@ -69,5 +70,14 @@ describe("salaryOptions", () => {
     expect(TUSDM_PREPROD).toBe(TUSDM);
     expect(salaryOptions("preprod")).toEqual(["lovelace", TUSDM]);
     expect(salaryOptions("mainnet")).toEqual(["lovelace"]);
+  });
+});
+
+describe("tokenIcon", () => {
+  it("draws ADA and a test token with their own icons, any other token with none", () => {
+    expect(tokenIcon("lovelace")).toBe("/tokens/ADA.png");
+    expect(tokenIcon(TUSDM)).toBe("/tokens/USDM.png");
+    // A token whose name is not a ticker we have an icon for.
+    expect(tokenIcon(`${"ab".repeat(28)}${Buffer.from("HOSKY").toString("hex")}`)).toBeNull();
   });
 });

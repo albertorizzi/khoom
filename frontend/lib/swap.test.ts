@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TUSDM_PREPROD } from "./assets";
-import { newSwapHref, percent, swapTokens } from "./swap";
+import { newSwapHref, percent, swapShare, swapTokens } from "./swap";
 
 describe("swaps", () => {
   it("offers tUSDM on preprod only", () => {
@@ -13,6 +13,15 @@ describe("swaps", () => {
     expect(percent(100)).toBe("1%");
     expect(percent(7)).toBe("0.07%");
     expect(percent(300)).toBe("3%");
+  });
+
+  it("keeps the order's 4 ADA aside when Half or Max swaps ADA", () => {
+    expect(swapShare("lovelace", 104_000_000n, "max")).toBe(100_000_000n);
+    expect(swapShare("lovelace", 104_000_000n, "half")).toBe(50_000_000n);
+    expect(swapShare("lovelace", 4_000_000n, "max")).toBeNull();
+    expect(swapShare(TUSDM_PREPROD, 9n, "max")).toBe(9n);
+    expect(swapShare(TUSDM_PREPROD, 9n, "half")).toBe(4n);
+    expect(swapShare(TUSDM_PREPROD, 1n, "half")).toBeNull();
   });
 
   it("links to a treasury's swap form", () => {

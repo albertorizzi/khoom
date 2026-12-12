@@ -56,10 +56,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
-import {
-  useInvite,
-  useReplaceInvitation,
-} from "@/hooks/api/use-organizations-api";
+import { useInvite, useReplaceInvitation } from "@/hooks/api/use-organizations-api";
 import { salaryOptions } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
 import { assetLabel } from "@/lib/treasury";
@@ -108,25 +105,13 @@ export function InviteMemberDialog({
 
   const [chain, setChain] = useState<Chain>(initialValues?.chain ?? "cardano");
   const [address, setAddress] = useState(initialValues?.address ?? "");
-  const [displayName, setDisplayName] = useState(
-    initialValues?.displayName ?? "",
-  );
-  const [isSigner, setIsSigner] = useState(
-    initialValues?.roles?.isSigner ?? true,
-  );
-  const [isAdmin, setIsAdmin] = useState(
-    initialValues?.roles?.isAdmin ?? false,
-  );
-  const [isEmployee, setIsEmployee] = useState(
-    initialValues?.roles?.isEmployee ?? false,
-  );
+  const [displayName, setDisplayName] = useState(initialValues?.displayName ?? "");
+  const [isSigner, setIsSigner] = useState(initialValues?.roles?.isSigner ?? true);
+  const [isAdmin, setIsAdmin] = useState(initialValues?.roles?.isAdmin ?? false);
+  const [isEmployee, setIsEmployee] = useState(initialValues?.roles?.isEmployee ?? false);
   // null until the amount is edited: an existing salary is shown once its decimals are known.
-  const [typedSalary, setSalary] = useState<string | null>(
-    initialSalary ? null : "",
-  );
-  const [salaryUnit, setSalaryUnit] = useState(
-    initialSalary?.unit ?? "lovelace",
-  );
+  const [typedSalary, setSalary] = useState<string | null>(initialSalary ? null : "");
+  const [salaryUnit, setSalaryUnit] = useState(initialSalary?.unit ?? "lovelace");
   // A token's decimals come from the API (its CIP-68 datum): 50 tUSDM is typed as 50.
   const format = useAssetFormat(salaryUnits);
   const salary =
@@ -174,9 +159,7 @@ export function InviteMemberDialog({
       address: address.trim(),
       roles: { isAdmin, isSigner: signer, isEmployee: employee },
       displayName: displayName.trim(),
-      ...(employee && quantity
-        ? { salary: { unit: salaryUnit, quantity } }
-        : {}),
+      ...(employee && quantity ? { salary: { unit: salaryUnit, quantity } } : {}),
       ...(initialValues?.twitter ? { twitter: initialValues.twitter } : {}),
       ...(initialValues?.discord ? { discord: initialValues.discord } : {}),
     };
@@ -187,8 +170,7 @@ export function InviteMemberDialog({
         setSalary("");
       },
     };
-    if (replacing)
-      replace.mutate({ invitationId: replacing.id, body }, options);
+    if (replacing) replace.mutate({ invitationId: replacing.id, body }, options);
     else invite.mutate(body, options);
   }
 
@@ -231,9 +213,7 @@ export function InviteMemberDialog({
           >
             <DialogHeader>
               <DialogTitle>
-                {replacing
-                  ? `Edit invitation for ${replacing.displayName}`
-                  : "Invite someone"}
+                {replacing ? `Edit invitation for ${replacing.displayName}` : "Invite someone"}
               </DialogTitle>
               <DialogDescription>
                 {replacing
@@ -245,9 +225,7 @@ export function InviteMemberDialog({
             </DialogHeader>
 
             <fieldset className="space-y-2">
-              <legend className="pb-1 text-xs font-medium text-muted-foreground">
-                Chain
-              </legend>
+              <legend className="pb-1 text-xs font-medium text-muted-foreground">Chain</legend>
               <div className="flex flex-wrap gap-2">
                 {CHAINS.map((option) => (
                   <button
@@ -266,18 +244,14 @@ export function InviteMemberDialog({
                       !option.available && "cursor-not-allowed opacity-50",
                     )}
                   >
-                    <ChainGlyph
-                      chain={toWalletChain(option.chain)}
-                      className="size-3.5"
-                    />
+                    <ChainGlyph chain={toWalletChain(option.chain)} className="size-3.5" />
                     {option.label}
                   </button>
                 ))}
               </div>
               {chain === "bitcoin" ? (
                 <p className="text-xs text-pretty text-muted-foreground">
-                  Use their Legacy or SegWit payment address, not their Taproot
-                  / Ordinals address.
+                  Use their Legacy or SegWit payment address, not their Taproot / Ordinals address.
                 </p>
               ) : null}
             </fieldset>
@@ -289,11 +263,7 @@ export function InviteMemberDialog({
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
                 placeholder={
-                  chain === "cardano"
-                    ? "addr_test1…"
-                    : chain === "ethereum"
-                      ? "0x…"
-                      : "bc1q… / 3…"
+                  chain === "cardano" ? "addr_test1…" : chain === "ethereum" ? "0x…" : "bc1q… / 3…"
                 }
                 spellCheck={false}
                 autoComplete="off"
@@ -324,28 +294,16 @@ export function InviteMemberDialog({
             </div>
 
             <FieldSet className="gap-3">
-              <FieldLegend variant="label">
-                Roles · choose at least one
-              </FieldLegend>
+              <FieldLegend variant="label">Roles · choose at least one</FieldLegend>
               <FieldGroup className="gap-0 divide-y divide-border">
                 <Field orientation="horizontal" className="py-3">
                   <FieldContent>
                     <FieldLabel htmlFor={adminId}>Admin</FieldLabel>
-                    <FieldDescription>
-                      Manages the team and prepares payments.
-                    </FieldDescription>
+                    <FieldDescription>Manages the team and prepares payments.</FieldDescription>
                   </FieldContent>
-                  <Switch
-                    id={adminId}
-                    checked={isAdmin}
-                    onCheckedChange={setIsAdmin}
-                  />
+                  <Switch id={adminId} checked={isAdmin} onCheckedChange={setIsAdmin} />
                 </Field>
-                <Field
-                  orientation="horizontal"
-                  className="py-3"
-                  data-disabled={isAdmin}
-                >
+                <Field orientation="horizontal" className="py-3" data-disabled={isAdmin}>
                   <FieldContent>
                     <FieldLabel htmlFor={signerId}>Signer</FieldLabel>
                     <FieldDescription>
@@ -361,11 +319,7 @@ export function InviteMemberDialog({
                     onCheckedChange={setIsSigner}
                   />
                 </Field>
-                <Field
-                  orientation="horizontal"
-                  className="py-3"
-                  data-disabled={!employeePossible}
-                >
+                <Field orientation="horizontal" className="py-3" data-disabled={!employeePossible}>
                   <FieldContent>
                     <FieldLabel htmlFor={employeeId}>Employee</FieldLabel>
                     <FieldDescription>
@@ -395,9 +349,7 @@ export function InviteMemberDialog({
                     placeholder="2500"
                     inputMode="decimal"
                     className="flex-1"
-                    aria-invalid={
-                      salary.length > 0 && quantity === null ? true : undefined
-                    }
+                    aria-invalid={salary.length > 0 && quantity === null ? true : undefined}
                     required
                   />
                   <Select
@@ -407,10 +359,7 @@ export function InviteMemberDialog({
                       setSalary("");
                     }}
                   >
-                    <SelectTrigger
-                      aria-label="Salary asset"
-                      className="w-28 shrink-0"
-                    >
+                    <SelectTrigger aria-label="Salary asset" className="w-28 shrink-0">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -488,8 +437,8 @@ function Done({
           Send {displayName || "them"} this link
         </DialogTitle>
         <DialogDescription>
-          Anyone may open it; only the invited wallet can take it. It stays on
-          the members list until it is accepted, so you can copy it again later.
+          Anyone may open it; only the invited wallet can take it. It stays on the members list
+          until it is accepted, so you can copy it again later.
         </DialogDescription>
       </DialogHeader>
 

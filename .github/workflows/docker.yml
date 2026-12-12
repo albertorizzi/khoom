@@ -46,7 +46,7 @@ jobs:
           - name: backend
             build-args: ""
           - name: frontend
-            build-args: NEXT_PUBLIC_API_URL=https://khoom-api.node2.wecoode.it
+            build-args: NEXT_PUBLIC_API_URL=https://khoom-api.wecoode.it
     env:
       PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:

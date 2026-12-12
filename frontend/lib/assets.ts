@@ -76,6 +76,8 @@ export type AssetFormat = {
   decimals(unit: string): number | undefined;
   /** `{ unit: tUSDM, quantity: "50000000" }` → `"50.00 tUSDM"`; `"… tUSDM"` while unknown. */
   amount(asset: Asset): string;
+  /** The same figure without its ticker, beside a token pill that names it: `"50.00"`, `"…"`. */
+  figure(asset: Asset): string;
   /** A typed amount in the smallest unit, or null (not positive, too precise, or unknown yet). */
   parse(unit: string, input: string): string | null;
   /** A quantity as an amount field shows it, to prefill a form. */
@@ -94,18 +96,19 @@ export function assetFormat(
 ): AssetFormat {
   const decimals = (unit: string) =>
     unit === "lovelace" ? ADA_DECIMALS : pending.has(unit) ? undefined : (known[unit] ?? 0);
+  const figure = ({ unit, quantity }: Asset) => {
+    const places = decimals(unit);
+    if (places === undefined) return "…";
+    return new Intl.NumberFormat(undefined, {
+      minimumFractionDigits: Math.min(2, places),
+      maximumFractionDigits: places,
+    }).format(amountToDecimalString({ amount: quantity, decimals: places }));
+  };
   return {
     decimals,
-    amount({ unit, quantity }) {
-      const places = decimals(unit);
-      const label = assetLabel(unit);
-      if (places === undefined) return `… ${label}`;
-      const figure = new Intl.NumberFormat(undefined, {
-        minimumFractionDigits: Math.min(2, places),
-        maximumFractionDigits: places,
-      }).format(amountToDecimalString({ amount: quantity, decimals: places }));
-      return `${figure} ${label}`;
-    },
+    figure,
+    // A plain function, not a method: callers take it off the object (`format.amount`).
+    amount: (asset) => `${figure(asset)} ${assetLabel(asset.unit)}`,
     parse(unit, input) {
       const places = decimals(unit);
       return places === undefined ? null : toBaseUnits(input, places);

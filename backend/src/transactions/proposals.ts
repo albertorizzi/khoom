@@ -21,16 +21,13 @@ import {
   amountsView,
   bytesToHex,
   digestText,
-  findAdaPool,
   formatAda,
   fromBech32,
   hexToBytes,
   type KnownSpendRule,
   knownSpendRule,
   loadOutputs,
-  lpAssetName,
   minLovelace,
-  minswapV2,
   PaymentError,
   parseRewardCsv,
   payrollScript,
@@ -66,7 +63,7 @@ import {
 import { type AccountRow, requireAccount } from "../accounts/views.ts";
 import { resolveAssetInfo } from "../chain/assets.ts";
 import { chainGuard } from "../chain/errors.ts";
-import { type Chain, isNotFound } from "../chain/provider.ts";
+import type { Chain } from "../chain/provider.ts";
 import type { Db } from "../db/client.ts";
 import {
   members,
@@ -92,6 +89,7 @@ import {
   type SwapIntent,
 } from "./intents.ts";
 import { reconcileTransaction } from "./reconcile.ts";
+import { findSwapPool, swapApiError } from "./swaps.ts";
 import { PENDING_STATUSES } from "./views.ts";
 
 type MemberRow = typeof members.$inferSelect;
@@ -1083,13 +1081,8 @@ async function prepareReclaimProposal(
   return { intent, digest };
 }
 
-const mapSwapError = (error: unknown): never => {
-  if (error instanceof SwapError) {
-    const status = error.code === "NO_POOL" || error.code === "SWAP_TOO_SMALL" ? 422 : 400;
-    throw apiError(status, error.code, error.message);
-  }
-  return mapPaymentError(error);
-};
+const mapSwapError = (error: unknown): never =>
+  error instanceof SwapError ? swapApiError(error) : mapPaymentError(error);
 
 /**
  * Prepares a Minswap V2 swap for review (spec/swap.md): reads the pair's pool from the chain,
@@ -1105,30 +1098,7 @@ async function prepareSwapProposal(
   const rules = spendRulesOf(ctx.stored, chain.networkId);
   const participants = resolveParticipants(ctx.stored, ctx.proposerIndex, approverMemberIds);
   const { unitIn, unitOut } = request;
-  if (unitIn === unitOut || (unitIn !== "lovelace" && unitOut !== "lovelace")) {
-    throw apiError(400, "INVALID_SWAP", "A swap is between ADA and one token.");
-  }
-  const token = unitIn === "lovelace" ? unitOut : unitIn;
-  let config: ReturnType<typeof minswapV2>;
-  try {
-    config = minswapV2(chain.networkId);
-  } catch (error) {
-    return mapSwapError(error);
-  }
-  // A pair has one pool, holding the pair's LP token: one indexer query finds it.
-  const lp = config.lpPolicyId + lpAssetName("lovelace", token);
-  const poolUtxos = await chainGuard(async () => {
-    try {
-      return await chain.utxosAt(config.poolAddress, lp);
-    } catch (error) {
-      if (isNotFound(error)) return [];
-      throw error;
-    }
-  });
-  const pool = findAdaPool(poolUtxos, token, config);
-  if (!pool) {
-    throw apiError(422, "NO_POOL", "Minswap has no pool for this token against ADA.");
-  }
+  const { pool } = await findSwapPool(chain, unitIn, unitOut);
 
   let prepared: ReturnType<typeof prepareSwap>;
   try {

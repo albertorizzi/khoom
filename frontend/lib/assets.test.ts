@@ -39,6 +39,7 @@ describe("assetFormat", () => {
     // The deposit of tx 500112b5…: 50000000 on chain is 50 tUSDM.
     expect(format.amount({ unit: TUSDM, quantity: "50000000" })).toMatch(/^50\.00 tUSDM$/);
     expect(format.amount({ unit: TUSDM, quantity: "1234567" })).toMatch(/^1\.234567 tUSDM$/);
+    expect(format.figure({ unit: TUSDM, quantity: "50000000" })).toMatch(/^50\.00$/);
     expect(format.amount({ unit: "lovelace", quantity: "1856176630" })).toMatch(
       /^1,?856\.17663 ADA$/,
     );
@@ -60,6 +61,7 @@ describe("assetFormat", () => {
     const asking = assetFormat({}, new Set([TUSDM]));
     expect(asking.decimals(TUSDM)).toBeUndefined();
     expect(asking.amount({ unit: TUSDM, quantity: "50000000" })).toBe("… tUSDM");
+    expect(asking.figure({ unit: TUSDM, quantity: "50000000" })).toBe("…");
     expect(asking.parse(TUSDM, "50")).toBeNull();
     expect(asking.decimals("lovelace")).toBe(6);
   });

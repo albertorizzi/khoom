@@ -13,6 +13,7 @@ import type { Member, OrganizationSummary, TreasuryAccount } from "@khoom/model"
 import { CalendarRange, Landmark, Loader2, Users } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { AssetLine, AssetName, TokenMark } from "@/components/assets/AssetName";
 import { FeeAssetField } from "@/components/payroll/FeeAssetField";
 import { RunSummary } from "@/components/payroll/PayrollSummaries";
 import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
@@ -250,9 +251,9 @@ function RunFlow({
             treasuryDebit={
               <span className="flex flex-col">
                 {reviewed.preview.summary.treasuryDebit.map((one) => (
-                  <span key={one.unit} className="font-medium tabular-nums">
+                  <AssetLine key={one.unit} unit={one.unit} className="font-medium tabular-nums">
                     {assetAmount(one)}
-                  </span>
+                  </AssetLine>
                 ))}
                 <span className="text-xs text-muted-foreground">
                   Salaries, deposits{reviewed.preview.summary.fee ? " and the Khoom fee" : ""}
@@ -301,7 +302,7 @@ function RunFlow({
                       <SelectContent>
                         {units.map((one) => (
                           <SelectItem key={one} value={one}>
-                            {assetLabel(one)}
+                            <AssetName unit={one} among={units} />
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -477,6 +478,7 @@ function RunFlow({
                   </span>
                   {member.salary && reason === "other-asset" ? (
                     <Badge variant="outline" className="text-muted-foreground">
+                      <TokenMark unit={member.salary.unit} className="size-3.5 text-[0.5rem]" />
                       {assetLabel(member.salary.unit)}
                     </Badge>
                   ) : null}

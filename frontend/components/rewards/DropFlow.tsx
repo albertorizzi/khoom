@@ -14,6 +14,7 @@ import type { DropSchedule, OrganizationSummary, TreasuryAccount } from "@khoom/
 import { CalendarRange, FileSpreadsheet, Landmark, Loader2, Upload } from "lucide-react";
 import Link from "next/link";
 import { type ChangeEvent, type FormEvent, type ReactNode, useRef, useState } from "react";
+import { AssetLine, AssetName } from "@/components/assets/AssetName";
 import { FeeAssetField } from "@/components/payroll/FeeAssetField";
 import { DropSummary } from "@/components/rewards/DropSummary";
 import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
@@ -265,9 +266,9 @@ function DropFlow({
             treasuryDebit={
               <span className="flex flex-col">
                 {reviewed.preview.summary.treasuryDebit.map((one) => (
-                  <span key={one.unit} className="font-medium tabular-nums">
+                  <AssetLine key={one.unit} unit={one.unit} className="font-medium tabular-nums">
                     {assetAmount(one)}
-                  </span>
+                  </AssetLine>
                 ))}
                 <span className="text-xs text-muted-foreground">
                   Rewards, deposits{reviewed.preview.summary.fee ? " and the Khoom fee" : ""}
@@ -396,7 +397,7 @@ function DropFlow({
                       <SelectContent>
                         {units.map((one) => (
                           <SelectItem key={one} value={one}>
-                            {assetLabel(one)}
+                            <AssetName unit={one} among={units} />
                           </SelectItem>
                         ))}
                       </SelectContent>

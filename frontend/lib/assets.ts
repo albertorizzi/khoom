@@ -24,11 +24,26 @@ const TOKEN_ICONS = new Set(["ADA", "USDM", "USDC", "USDT", "USDA", "iUSD"]);
 
 /**
  * The icon of an asset, or null when it has none: ADA, and the stablecoins in `public/tokens/`.
- * A test token is drawn with the token it stands for: tUSDM wears USDM's icon.
+ * A test token is drawn with the token it stands for (tUSDM wears USDM's icon), and a wrapped
+ * one with the token it wraps (USDCx wears USDC's).
  */
 export function tokenIcon(unit: string): string | null {
   const ticker = assetLabel(unit).replace(/^t(?=[A-Z])/, "");
-  return TOKEN_ICONS.has(ticker) ? `/tokens/${ticker}.png` : null;
+  const icon = [ticker, ticker.replace(/x$/, "")].find((one) => TOKEN_ICONS.has(one));
+  return icon ? `/tokens/${icon}.png` : null;
+}
+
+/**
+ * How to tell `unit` apart from the other assets shown with it: the start of its policy id when
+ * another of `units` has the same name (two preprod faucets both mint a "tUSDM"), else null.
+ */
+export function policyHint(unit: string, units: Iterable<string>): string | null {
+  if (unit === "lovelace") return null;
+  const label = assetLabel(unit);
+  for (const other of units) {
+    if (other !== unit && assetLabel(other) === label) return `${unit.slice(0, 6)}…`;
+  }
+  return null;
 }
 
 /** The tokens a salary can be paid in besides ADA, per network. Mainnet offers none yet. */

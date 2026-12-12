@@ -8,6 +8,7 @@
 import type { Member } from "@khoom/model";
 import { Loader2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { AssetName } from "@/components/assets/AssetName";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -139,7 +140,7 @@ function SalaryForm({
             <SelectContent>
               {options.map((one) => (
                 <SelectItem key={one} value={one}>
-                  {assetLabel(one)}
+                  <AssetName unit={one} among={options} />
                 </SelectItem>
               ))}
             </SelectContent>

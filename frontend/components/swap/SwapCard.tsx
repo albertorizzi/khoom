@@ -5,10 +5,8 @@
 // and the round button between the two cards.
 
 import { ArrowDown, ArrowRight, Wallet } from "lucide-react";
-import Image from "next/image";
 import type * as React from "react";
-import { useState } from "react";
-import { tokenIcon } from "@/lib/assets";
+import { TokenMark } from "@/components/assets/AssetName";
 import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
@@ -107,40 +105,6 @@ export function SwapQuickAction(props: React.ComponentProps<"button">) {
       className="text-sm font-medium text-primary underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-40"
       {...props}
     />
-  );
-}
-
-/**
- * A token's mark: its icon from `public/tokens/` (`tokenIcon`), else the ticker's first letter.
- * The letter also stands in when the icon fails to load.
- */
-export function TokenMark({ unit, className }: { unit: string; className?: string }) {
-  const icon = tokenIcon(unit);
-  const [failed, setFailed] = useState<string | null>(null);
-  const letter = assetLabel(unit)
-    .replace(/^t(?=[A-Z])/, "")
-    .slice(0, 1);
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "grid size-7 shrink-0 place-items-center overflow-hidden rounded-full bg-primary/10 text-xs font-bold text-primary",
-        className,
-      )}
-    >
-      {icon && failed !== icon ? (
-        <Image
-          src={icon}
-          alt=""
-          width={56}
-          height={56}
-          className="size-full object-cover"
-          onError={() => setFailed(icon)}
-        />
-      ) : (
-        letter
-      )}
-    </span>
   );
 }
 

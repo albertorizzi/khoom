@@ -2,6 +2,7 @@
 
 import type { Member, Roles } from "@khoom/model";
 import { useId, useState } from "react";
+import { AssetName } from "@/components/assets/AssetName";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,7 +35,6 @@ import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useUpdateMember } from "@/hooks/api/use-organizations-api";
 import type { AssetFormat } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
-import { assetLabel } from "@/lib/treasury";
 
 export function EditMemberDialog({
   member,
@@ -240,7 +240,7 @@ function MemberForm({
                           <SelectGroup>
                             {units.map((option) => (
                               <SelectItem key={option} value={option}>
-                                {assetLabel(option)}
+                                <AssetName unit={option} among={units} />
                               </SelectItem>
                             ))}
                           </SelectGroup>

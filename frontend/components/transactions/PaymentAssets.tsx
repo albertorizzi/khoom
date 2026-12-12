@@ -2,6 +2,7 @@
 
 import type { AssetAmount } from "@khoom/model";
 import { Plus, Trash2 } from "lucide-react";
+import { AssetName } from "@/components/assets/AssetName";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -111,7 +112,7 @@ export function PaymentAssets({
                       className="max-w-[45%] shrink-0 border-0 bg-transparent shadow-none"
                     >
                       <SelectValue>
-                        <span className="truncate">{assetLabel(row.unit)}</span>
+                        <AssetName unit={row.unit} among={options.map((one) => one.unit)} />
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent position="popper" align="end">
@@ -125,7 +126,7 @@ export function PaymentAssets({
                             }
                           >
                             <span className="flex min-w-0 flex-col gap-0.5">
-                              <span>{assetLabel(one.unit)}</span>
+                              <AssetName unit={one.unit} />
                               <span className="text-xs text-muted-foreground">
                                 {assetAmount(one)} available
                               </span>

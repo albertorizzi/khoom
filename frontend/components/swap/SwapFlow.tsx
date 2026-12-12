@@ -11,13 +11,13 @@
 import type { TreasuryAccount } from "@khoom/model";
 import { ArrowLeftRight, Loader2 } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
+import { AssetLine, TokenMark } from "@/components/assets/AssetName";
 import {
   SwapAmount,
   SwapArrow,
   SwapQuickAction,
   SwapSide,
   TOKEN_PILL,
-  TokenMark,
   TokenPill,
 } from "@/components/swap/SwapCard";
 import { SwapSummaryView } from "@/components/swap/SwapSummary";
@@ -177,9 +177,9 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
             treasuryDebit={
               <span className="flex flex-col">
                 {summary.treasuryDebit.map((one) => (
-                  <span key={one.unit} className="font-medium tabular-nums">
+                  <AssetLine key={one.unit} unit={one.unit} className="font-medium tabular-nums">
                     {format.amount(one)}
-                  </span>
+                  </AssetLine>
                 ))}
                 <span className="text-xs text-muted-foreground">
                   to the Minswap order, batcher fee and deposit included

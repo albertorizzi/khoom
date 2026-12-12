@@ -8,6 +8,7 @@
 import type { AssetAmount, TreasuryAccount } from "@khoom/model";
 import { Coins } from "lucide-react";
 import { useState } from "react";
+import { AssetName } from "@/components/assets/AssetName";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,7 +23,7 @@ import {
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { errorMessage } from "@/lib/errors";
-import { ada, assetLabel, fundAssets } from "@/lib/treasury";
+import { ada, fundAssets } from "@/lib/treasury";
 
 type Row = { unit: string; available: string; reserved: string; total: string };
 
@@ -110,8 +111,8 @@ export function AssetsSection({ account }: { account: TreasuryAccount }) {
             <TableBody>
               {list.map((row) => (
                 <TableRow key={row.unit} className="border-border/60">
-                  <TableCell className="max-w-48 truncate font-medium" title={row.unit}>
-                    {assetLabel(row.unit)}
+                  <TableCell className="max-w-48 font-medium" title={row.unit}>
+                    <AssetName unit={row.unit} among={list.map((one) => one.unit)} />
                   </TableCell>
                   <TableCell className="text-right font-medium tabular-nums">
                     {assetAmount({ unit: row.unit, quantity: row.available })}

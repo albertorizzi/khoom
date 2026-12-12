@@ -21,6 +21,7 @@ import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { ReclaimSummaryView, RunSummary } from "@/components/payroll/PayrollSummaries";
 import { DropSummary } from "@/components/rewards/DropSummary";
+import { SwapSummaryView } from "@/components/swap/SwapSummary";
 import { ProposalAction } from "@/components/transactions/ProposalAction";
 import { Fact, SignerName } from "@/components/transactions/ProposalParts";
 import { SettingsDiff } from "@/components/transactions/SettingsChangeFlow";
@@ -300,6 +301,14 @@ function SummarySection({
           treasuryName={account.name}
           organizationId={organization.id}
         />
+        <TimingSection detail={detail} />
+      </>
+    );
+  }
+  if (summary.kind === "swap") {
+    return (
+      <>
+        <SwapSummaryView summary={summary} treasuryName={account.name} title="Swap" />
         <TimingSection detail={detail} />
       </>
     );

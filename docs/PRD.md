@@ -389,7 +389,7 @@ The fee output is added by our transaction builder; it is not enforced on-chain.
 | # | Question | Who | Blocking? |
 |---|---|---|---|
 | Q1 | Frontend ownership: Lorenzo Marcolli (confirmed 10 Dec). | Lorenzo | Resolved |
-| Q2 | Which DEX is usable on preprod today (Minswap V2? SDK?), and are Liqwid / Fluid / Strike on preprod? | Engineering (Raul) | Yes for R8 |
+| Q2 | ~~Which DEX is usable on preprod today (Minswap V2? SDK?)~~ **Answered (12 Dec): Minswap V2**, with its preprod order and pool scripts; we encode the order datum ourselves (no SDK dependency, [`spec/swap.md`](../spec/swap.md)). Liqwid / Fluid / Strike on preprod stay open, for P2 only. | Engineering (Raul) | Closed for R8 |
 | Q3 | ~~Smart wallet `admin`: one key (the creator) or a script credential?~~ **Moot (10 Dec):** `smart_account` has no admin; its only parameter is a seed UTxO (Q11). | Engineering (Lorenzo) | Closed |
 | Q4 | ~~Merkle Patricia Forestry vs a plain Merkle tree?~~ **Decided (10 Dec):** MPF, in `payroll` (Q12). | Engineering (Raul) | Closed |
 | Q5 | ~~Which stablecoin on preprod for the demo?~~ **Decided (12 Dec): tUSDM**, Mehen's USDM test token on preprod (`11c93226…0214` + `0014df10` `tUSDM`), a CIP-68 token declaring 6 decimals. Of the preprod tokens named tUSDM it is the one with a Minswap V2 pool against ADA (R8); another, `e675b46e…f4c9`, has none. Its ticker names it as a test token; salaries can be set in it from the dApp. | Engineering | Closed |

@@ -103,7 +103,9 @@ export function ProposalAction({
                     ? "The drop is funded. Each recipient claims their reward from their own wallet once its date unlocks."
                     : detail.kind === "reclaim"
                       ? "What nobody claimed and the deposit are back in the treasury."
-                      : "It is done. The treasury's funds are updated."
+                      : detail.kind === "swap"
+                        ? "The order is on Minswap. Its batcher fills it within minutes and pays the result and the deposit back to the treasury; if the price moved past the slippage, it refunds the order instead."
+                        : "It is done. The treasury's funds are updated."
             }
           >
             <TxLink detail={detail} account={account} />
@@ -255,7 +257,9 @@ function ApproveAction({
           ? "drop"
           : detail.kind === "reclaim"
             ? "reclaim"
-            : "payment";
+            : detail.kind === "swap"
+              ? "swap"
+              : "payment";
 
   const run = async () => {
     if (!message) return;
@@ -509,6 +513,16 @@ function SignAction({
             <dt className="text-muted-foreground">Back to the treasury</dt>
             <dd className="font-medium tabular-nums">
               {summary.returned.map(assetAmount).join(", ")}
+            </dd>
+          </>
+        ) : summary.kind === "swap" ? (
+          <>
+            <dt className="text-muted-foreground">Minswap order</dt>
+            <dd className="font-medium tabular-nums">
+              {assetAmount({ unit: summary.unitIn, quantity: summary.amountIn })} for at least{" "}
+              {assetAmount({ unit: summary.unitOut, quantity: summary.minimumReceive })}, plus{" "}
+              {assetAmount({ unit: "lovelace", quantity: summary.batcherFee })} batcher fee and{" "}
+              {assetAmount({ unit: "lovelace", quantity: summary.deposit })} deposit
             </dd>
           </>
         ) : null}

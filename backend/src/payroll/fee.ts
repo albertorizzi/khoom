@@ -107,14 +107,6 @@ export function dropFee(
   return amount === null ? null : { address: config.address, amount, usd: dollars(DROP_FEE_CENTS) };
 }
 
-/**
- * How a drop's CSV writes amounts of `unit`: ADA with 6 decimals, a token with the decimals
- * configured for its USD price, any other token in base units.
- */
-export function displayDecimals(config: FeeConfig | null, unit: string): number {
-  return unit === "lovelace" ? 6 : (config?.usdTokens[unit] ?? 0);
-}
-
 /** Reads `KHOOM_FEE_TOKENS`: `unit:decimals` pairs, comma-separated. */
 export function parseUsdTokens(value: string): Record<string, number> {
   const out: Record<string, number> = {};

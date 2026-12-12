@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { errorMessage } from "@/lib/errors";
 import {
   claimedLine,
@@ -22,7 +23,12 @@ import {
   periodTitle,
   unclaimedText,
 } from "@/lib/payroll";
-import { stateLabel, transactionHeadline, transactionTitle } from "@/lib/transactions";
+import {
+  stateLabel,
+  summaryUnits,
+  transactionHeadline,
+  transactionTitle,
+} from "@/lib/transactions";
 import { assetLabel, transactionHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +63,7 @@ export function PeriodsSection({
   retrying: boolean;
 }) {
   const names = new Map(accounts.map((account) => [account.id, account.name]));
+  const format = useAssetFormat(pending.flatMap((one) => summaryUnits(one.summary)));
   // The treasury is worth naming only when there is more than one.
   const treasuryName = (accountId: string | null) =>
     accounts.length > 1 && accountId ? names.get(accountId) : undefined;
@@ -98,11 +105,11 @@ export function PeriodsSection({
               <span className="flex flex-wrap items-center gap-2">
                 <Badge>Funding pending</Badge>
                 <span className="truncate text-sm font-medium">
-                  {transactionTitle(transaction)}
+                  {transactionTitle(transaction, format)}
                 </span>
               </span>
               <span className="block truncate text-xs text-muted-foreground tabular-nums">
-                {[transactionHeadline(transaction), treasuryName(transaction.accountId)]
+                {[transactionHeadline(transaction, format), treasuryName(transaction.accountId)]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -157,6 +164,7 @@ function PeriodRow({
   treasury?: string;
 }) {
   const state = periodState(period, now);
+  const format = useAssetFormat([period.unit]);
   const settled = state === "emptied" || state === "reclaimed";
 
   return (
@@ -181,7 +189,7 @@ function PeriodRow({
             settled ? "text-muted-foreground" : "text-foreground",
           )}
         >
-          {settled ? "Nothing left" : `${unclaimedText(period)} unclaimed`}
+          {settled ? "Nothing left" : `${unclaimedText(period, format)} unclaimed`}
         </span>
       </span>
       <Badge variant="outline" className={cn("w-32 shrink-0 justify-center", STATE_TONE[state])}>

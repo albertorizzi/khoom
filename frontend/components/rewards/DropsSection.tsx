@@ -11,10 +11,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { errorMessage } from "@/lib/errors";
 import { claimedShare, dropHref, nextUnlockText, recipientsText } from "@/lib/rewards";
-import { stateLabel, transactionHeadline, transactionTitle } from "@/lib/transactions";
-import { assetAmount, assetLabel, transactionHref } from "@/lib/treasury";
+import {
+  stateLabel,
+  summaryUnits,
+  transactionHeadline,
+  transactionTitle,
+} from "@/lib/transactions";
+import { assetLabel, transactionHref } from "@/lib/treasury";
 
 export function DropsSection({
   organizationId,
@@ -37,6 +43,7 @@ export function DropsSection({
   retrying: boolean;
 }) {
   const names = new Map(accounts.map((account) => [account.id, account.name]));
+  const format = useAssetFormat(pending.flatMap((one) => summaryUnits(one.summary)));
   // The treasury is worth naming only when there is more than one.
   const treasuryName = (accountId: string | null) =>
     accounts.length > 1 && accountId ? names.get(accountId) : undefined;
@@ -78,11 +85,11 @@ export function DropsSection({
               <span className="flex flex-wrap items-center gap-2">
                 <Badge>Funding pending</Badge>
                 <span className="truncate text-sm font-medium">
-                  {transactionTitle(transaction)}
+                  {transactionTitle(transaction, format)}
                 </span>
               </span>
               <span className="block truncate text-xs text-muted-foreground tabular-nums">
-                {[transactionHeadline(transaction), treasuryName(transaction.accountId)]
+                {[transactionHeadline(transaction, format), treasuryName(transaction.accountId)]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -125,6 +132,7 @@ export function DropsSection({
 
 function DropRow({ drop, href, treasury }: { drop: RewardDrop; href: string; treasury?: string }) {
   const share = claimedShare(drop);
+  const assetAmount = useAssetFormat([drop.unit]).amount;
 
   return (
     <SectionRow href={href} className="flex-wrap sm:flex-nowrap">

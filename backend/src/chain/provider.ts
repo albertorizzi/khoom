@@ -2,6 +2,7 @@
 // config of @khoom/off-chain, creates the one provider and the one `TxBuilder` over it, and
 // hands them to whoever builds a transaction. One provider object matters: Mesh caches UTxO
 // reads in it and clears the cache on submit, so a second provider would offer spent inputs.
+import type { AssetInfo } from "@khoom/model";
 import type { IndexedTxUtxos } from "@khoom/off-chain";
 import type { ProviderConfig } from "@khoom/off-chain/node";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@khoom/off-chain/node";
 import { type NetworkInput, TxBuilder } from "@meshsdk/core";
 import type { Env } from "../env.ts";
+import { assetInfoFromIndexer, LOVELACE_INFO } from "./assets.ts";
 import { ChainError } from "./errors.ts";
 
 /** The part of the environment the chain reads. */
@@ -65,6 +67,12 @@ export type Chain = {
    * the transaction. Throws CHAIN_UNAVAILABLE on an outage.
    */
   txUtxos(txHash: string): Promise<IndexedTxUtxos | null>;
+  /**
+   * How an asset's amounts are written (`chain/assets.ts`): its CIP-68 datum, else the token
+   * registry, else 0 decimals. An asset the indexer does not know is 0 decimals too. Kept for
+   * the life of the process. Throws CHAIN_UNAVAILABLE on an outage, which is not remembered.
+   */
+  assetInfo(unit: string): Promise<AssetInfo>;
 };
 
 export type TxStatus = "absent" | "valid" | "invalid" | "included";
@@ -124,6 +132,7 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
   }
   const networkId = env.CARDANO_NETWORK === "mainnet" ? 1 : 0;
   const provider = createProvider(config);
+  const assetInfos = new Map<string, Promise<AssetInfo>>();
   const network = await resolveNetwork(
     { network: env.CARDANO_NETWORK, provider: config },
     provider,
@@ -199,6 +208,23 @@ export async function createChain(env: ChainEnv): Promise<Chain> {
         if (isNotFound(error)) return null;
         throw unavailable(error);
       }
+    },
+    assetInfo(unit) {
+      if (unit === "lovelace") return Promise.resolve(LOVELACE_INFO);
+      const known = assetInfos.get(unit);
+      if (known) return known;
+      const read = (async () => {
+        try {
+          return assetInfoFromIndexer(unit, await provider.get(`assets/${unit}`));
+        } catch (error) {
+          if (isNotFound(error)) return assetInfoFromIndexer(unit, null);
+          throw unavailable(error);
+        }
+      })();
+      assetInfos.set(unit, read);
+      // An outage is asked again next time; an answer, even "no decimals", is kept.
+      read.catch(() => assetInfos.delete(unit));
+      return read;
     },
     async stakeRegistered(rewardAddress) {
       try {

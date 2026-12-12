@@ -6,11 +6,12 @@ import { ActionInbox, actionCount } from "@/components/transactions/ActionInbox"
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useOrganizationOverview } from "@/hooks/api/use-organizations-api";
 import { useTransactionActions } from "@/hooks/api/use-transactions-api";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
-import { MY_ACTION_LABEL, transactionHeadline } from "@/lib/transactions";
+import { MY_ACTION_LABEL, summaryUnits, transactionHeadline } from "@/lib/transactions";
 import { transactionHref } from "@/lib/treasury";
 import { CHAIN_NAME } from "@/network/api/chains";
 
@@ -23,6 +24,8 @@ export function OperationalOverview({
 }) {
   const query = useOrganizationOverview(organizationId);
   const actions = useTransactionActions({ organizationId });
+  const nextAction = actions.data?.items[0];
+  const format = useAssetFormat(nextAction ? summaryUnits(nextAction.transaction.summary) : []);
   if (query.isPending)
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
@@ -116,7 +119,7 @@ export function OperationalOverview({
                 <span className="font-mono" title={first.wallet.address}>
                   {shortAddress(first.wallet.address, 12, 6)}
                 </span>{" "}
-                · {transactionHeadline(first.transaction)}
+                · {transactionHeadline(first.transaction, format)}
               </p>
             ) : null}
           </div>

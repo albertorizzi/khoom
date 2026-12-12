@@ -34,6 +34,7 @@ import { ProposeButton } from "@/components/transactions/ProposeButton";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { ConnectSigningWallet } from "@/components/wallets/ConnectSigningWallet";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import {
   useAddWitness,
@@ -49,10 +50,11 @@ import {
   addressesFor,
   isMine,
   missingPayerKeys,
+  summaryUnits,
   waitingFor,
   witnessWasKept,
 } from "@/lib/transactions";
-import { ada, assetAmount, newPaymentHref } from "@/lib/treasury";
+import { ada, newPaymentHref } from "@/lib/treasury";
 import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
 import { ApiRequestError } from "@/network/errors";
 
@@ -438,6 +440,7 @@ function SignAction({
   const addWitness = useAddWitness(detail.id);
   const [phase, setPhase] = useState<"idle" | "signing" | "sending">("idle");
   const [error, setError] = useState<string | null>(null);
+  const assetAmount = useAssetFormat(summaryUnits(detail.summary)).amount;
   if (!built) return null;
 
   const run = async () => {

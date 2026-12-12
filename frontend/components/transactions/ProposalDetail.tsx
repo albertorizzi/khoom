@@ -40,6 +40,7 @@ import {
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccount } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useDrops } from "@/hooks/api/use-drops-api";
 import { useDiscardTransaction, useTransaction } from "@/hooks/api/use-transactions-api";
@@ -54,9 +55,10 @@ import {
   KIND_LABEL,
   PARTICIPANT_STATE,
   stateLabel,
+  summaryUnits,
   transactionTitle,
 } from "@/lib/transactions";
-import { ada, assetAmount, treasuryHref } from "@/lib/treasury";
+import { ada, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -128,6 +130,7 @@ function Loaded({
   onStale: () => void;
 }) {
   const organization = useActiveOrganization();
+  const format = useAssetFormat(summaryUnits(detail.summary));
   const { data: session } = useSession();
   const proposer = detail.participants.find((one) => one.isProposer);
   const canWithdraw =
@@ -137,7 +140,7 @@ function Loaded({
   return (
     <div className="flex flex-col gap-6">
       <PageHero
-        title={transactionTitle(detail)}
+        title={transactionTitle(detail, format)}
         back={<BackLink href={back} label={account.name} />}
         description={
           <span className="flex flex-wrap items-center gap-1.5">
@@ -269,6 +272,10 @@ function SummarySection({
   const organization = useActiveOrganization();
   const { summary } = detail;
   const [fullRecipient, setFullRecipient] = useState(false);
+  const assetAmount = useAssetFormat([
+    ...summaryUnits(summary),
+    ...("treasuryDebit" in summary ? summary.treasuryDebit.map((one) => one.unit) : []),
+  ]).amount;
 
   if (summary.kind === "settings_change") return <SettingsDiff summary={summary} />;
   if (summary.kind === "payroll_funding") {
@@ -572,6 +579,9 @@ function TechnicalDetails({
   account: TreasuryAccount;
 }) {
   const [open, setOpen] = useState(false);
+  const assetAmount = useAssetFormat(
+    detail.outputs.flatMap((output) => output.assets.map((one) => one.unit)),
+  ).amount;
   const built = detail.built;
   const hash = detail.txHash ?? built?.txHash ?? null;
 

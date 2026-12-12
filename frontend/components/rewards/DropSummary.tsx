@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { Fact } from "@/components/transactions/ProposalParts";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { shortAddress } from "@/lib/format";
 import { paydayText } from "@/lib/payroll";
 import {
@@ -21,9 +22,10 @@ import {
   recipientsText,
   scheduleText,
 } from "@/lib/rewards";
-import { ada, assetAmount, assetLabel } from "@/lib/treasury";
+import { ada, assetLabel } from "@/lib/treasury";
 
 function Amounts({ list }: { list: readonly { unit: string; quantity: string }[] }) {
+  const assetAmount = useAssetFormat(list.map((one) => one.unit)).amount;
   if (list.length === 0) return <span className="text-muted-foreground">Nothing</span>;
   return list.map((one) => (
     <span key={one.unit} className="block font-medium tabular-nums">
@@ -47,6 +49,7 @@ export function DropSummary({
   rewardsLabel?: string;
 }) {
   const { fee, unit } = summary;
+  const assetAmount = useAssetFormat([unit]).amount;
   const payrolls = payrollCount(summary);
   const note = decimalsNote(summary);
 

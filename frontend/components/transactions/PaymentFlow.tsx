@@ -36,12 +36,14 @@ import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ConnectCardanoWallet } from "@/components/wallets/ConnectSigningWallet";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { useSigningWallet } from "@/hooks/use-signing-wallet";
+import type { AssetFormat } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
-import { addressesFor, lovelaceToAdaInput, parseAmount } from "@/lib/transactions";
-import { assetAmount, fundAssets, treasuryHref } from "@/lib/treasury";
+import { addressesFor } from "@/lib/transactions";
+import { fundAssets, treasuryHref } from "@/lib/treasury";
 
 const STEPS = ["Payment", "Review"] as const;
 
@@ -56,6 +58,13 @@ export type PaymentPrefill = {
   assets?: AssetAmount[];
 };
 
+const prefillAssets = (prefill: PaymentPrefill) =>
+  prefill.assets ?? [{ unit: prefill.unit ?? "lovelace", quantity: prefill.quantity ?? "" }];
+
+/**
+ * The form starts from a prefill in base units, typed back in each asset's own unit: it waits,
+ * a moment, for the decimals of the prefilled tokens.
+ */
 export function PaymentFlow({
   account,
   prefill,
@@ -63,22 +72,39 @@ export function PaymentFlow({
   account: TreasuryAccount;
   prefill: PaymentPrefill;
 }) {
+  const format = useAssetFormat(prefillAssets(prefill).map((one) => one.unit));
+  const ready = prefillAssets(prefill).every((one) => format.decimals(one.unit) !== undefined);
+  if (!ready) {
+    return (
+      <div className="grid min-h-dvh place-items-center">
+        <Loader2 aria-label="Loading" className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  return <PaymentForm account={account} prefill={prefill} prefillFormat={format} />;
+}
+
+function PaymentForm({
+  account,
+  prefill,
+  prefillFormat,
+}: {
+  account: TreasuryAccount;
+  prefill: PaymentPrefill;
+  prefillFormat: AssetFormat;
+}) {
   const path = { organizationId: account.organizationId, accountId: account.id };
   const flow = useProposalFlow(path);
   const balance = useAccountBalance(account.id);
 
   const [recipient, setRecipient] = useState(prefill.recipient ?? "");
   const [rows, setRows] = useState<PaymentAssetRow[]>(() =>
-    (
-      prefill.assets ?? [{ unit: prefill.unit ?? "lovelace", quantity: prefill.quantity ?? "" }]
-    ).map((one, id) => ({
+    prefillAssets(prefill).map((one, id) => ({
       id,
       unit: one.unit,
       amount:
         one.quantity && /^\d+$/.test(one.quantity)
-          ? one.unit === "lovelace"
-            ? lovelaceToAdaInput(one.quantity)
-            : one.quantity
+          ? prefillFormat.toInput(one.unit, one.quantity)
           : "",
     })),
   );
@@ -90,6 +116,8 @@ export function PaymentFlow({
     () => (balance.data ? fundAssets(balance.data.availableAssets, account.scriptHash) : []),
     [balance.data, account.scriptHash],
   );
+  const format = useAssetFormat([...rows.map((row) => row.unit), ...assets.map((one) => one.unit)]);
+  const assetAmount = format.amount;
   const recipientError =
     recipient.trim() === ""
       ? "Paste the recipient's Cardano address."
@@ -100,7 +128,7 @@ export function PaymentFlow({
     !recipientError &&
     !!balance.data &&
     !balance.isError &&
-    rows.every((row) => !paymentAmountError(row, assets)) &&
+    rows.every((row) => !paymentAmountError(row, assets, format)) &&
     purpose.trim().length <= 120;
 
   const submit = (event: FormEvent) => {
@@ -114,7 +142,7 @@ export function PaymentFlow({
         recipient: recipient.trim(),
         assets: rows.map((row) => ({
           unit: row.unit,
-          quantity: parseAmount(row.unit, row.amount)!,
+          quantity: format.parse(row.unit, row.amount)!,
         })),
         purpose: purpose.trim() || undefined,
       },
@@ -188,6 +216,7 @@ export function PaymentFlow({
                   rows={rows}
                   assets={assets}
                   onChange={setRows}
+                  format={format}
                   touched={touched}
                   disabled={balance.isPending || flow.previewing}
                 />
@@ -262,6 +291,11 @@ export function PaymentFlow({
 }
 
 function PaymentSummary({ account, summary }: { account: TreasuryAccount; summary: SpendSummary }) {
+  const assetAmount = useAssetFormat([
+    ...spendAssets(summary).map((one) => one.unit),
+    ...summary.treasuryDebit.map((one) => one.unit),
+    ...summary.treasuryRemainder.map((one) => one.unit),
+  ]).amount;
   return (
     <Section>
       <SectionHeader icon={Send} title="Review the payment" />

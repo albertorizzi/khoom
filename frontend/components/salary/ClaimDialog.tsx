@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConnectSigningWallet } from "@/components/wallets/ConnectSigningWallet";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useCreateClaim } from "@/hooks/api/use-claims-api";
 import {
   useAddWitness,
@@ -171,10 +172,11 @@ function ClaimFlow({ claim, onClose }: { claim: MyClaim; onClose: () => void }) 
 
 /** Amount, destination and, once prepared, the exact fee: what the wallet is about to show. */
 function ClaimFacts({ claim, built }: { claim: MyClaim; built?: BuiltTransactionView }) {
+  const format = useAssetFormat([claim.unit]);
   return (
     <dl className="grid gap-x-4 gap-y-1.5 rounded-2xl border border-border/60 px-3 py-2.5 text-xs sm:grid-cols-[8.5rem_minmax(0,1fr)]">
       <dt className="text-muted-foreground">{isReward(claim) ? "Reward" : "Salary"}</dt>
-      <dd className="font-medium tabular-nums">{claimAmount(claim)}</dd>
+      <dd className="font-medium tabular-nums">{claimAmount(claim, format)}</dd>
       <dt className="text-muted-foreground">Paid to</dt>
       <dd className="space-y-0.5">
         <span className="block font-mono break-all">{claim.address}</span>
@@ -366,6 +368,7 @@ function ClaimProgress({
   onClose: () => void;
 }) {
   const hash = detail.txHash ?? detail.built?.txHash ?? null;
+  const format = useAssetFormat([claim.unit]);
 
   switch (detail.phase) {
     case "cardano_signatures":
@@ -407,7 +410,7 @@ function ClaimProgress({
         <Outcome
           icon={<CheckCircle2 aria-hidden="true" className="size-5 text-primary" />}
           title="Paid"
-          text={`${claimAmount(claim)} is at ${shortAddress(claim.address, 12, 6)}.`}
+          text={`${claimAmount(claim, format)} is at ${shortAddress(claim.address, 12, 6)}.`}
         >
           <div className="flex flex-wrap items-center gap-2">
             <TxLink hash={hash} />

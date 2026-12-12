@@ -11,17 +11,23 @@ import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/
 import { Input } from "@/components/ui/input";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Switch } from "@/components/ui/switch";
-import { type RulesDraft, ruleSentence } from "@/lib/spend-rules";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import type { AssetFormat } from "@/lib/assets";
+import { type RulesDraft, ruleSentence, ruleUnits } from "@/lib/spend-rules";
+import { assetLabel } from "@/lib/treasury";
 
 export function SpendRulesFields({
   draft,
   onChange,
+  format,
   unknown = [],
   description,
   children,
 }: {
   draft: RulesDraft;
   onChange: (next: RulesDraft) => void;
+  /** The decimals of the capped token (`draftUnit`), which its amount is typed in. */
+  format: AssetFormat;
   /** Rules on chain that Khoom cannot read: shown, never edited. */
   unknown?: readonly SpendRuleView[];
   description?: string;
@@ -34,6 +40,10 @@ export function SpendRulesFields({
     onChange({ ...draft, unlock: { ...draft.unlock, ...patch } });
   const setLimit = (patch: Partial<RulesDraft["limit"]>) =>
     onChange({ ...draft, limit: { ...draft.limit, ...patch } });
+  const tokenUnit = /^[0-9a-f]{56}([0-9a-f]{2}){0,32}$/.test(draft.limit.unit.trim().toLowerCase())
+    ? draft.limit.unit.trim().toLowerCase()
+    : null;
+  const tokenDecimals = tokenUnit ? format.decimals(tokenUnit) : undefined;
 
   return (
     <Section>
@@ -135,13 +145,17 @@ export function SpendRulesFields({
                     <FieldLabel htmlFor={`${id}-limit-quantity`}>Token per transaction</FieldLabel>
                     <Input
                       id={`${id}-limit-quantity`}
-                      inputMode="numeric"
+                      inputMode={tokenDecimals ? "decimal" : "numeric"}
                       className="w-40"
                       value={draft.limit.quantity}
                       onChange={(event) => setLimit({ quantity: event.target.value })}
                     />
                     <FieldDescription>
-                      In the token&apos;s smallest unit, as the chain counts it.
+                      {tokenDecimals === undefined || !tokenUnit
+                        ? "In the token's own unit, once Khoom has read its decimals."
+                        : tokenDecimals === 0
+                          ? `In base units of ${assetLabel(tokenUnit)}, as the chain counts them: it declares no decimals.`
+                          : `In ${assetLabel(tokenUnit)}, up to ${tokenDecimals} decimals.`}
                     </FieldDescription>
                   </Field>
                 </>
@@ -152,7 +166,7 @@ export function SpendRulesFields({
 
         {unknown.map((rule) => (
           <p key={rule.script} className="p-4 text-sm text-pretty text-muted-foreground">
-            {ruleSentence(rule)} Changing the spend rules here removes it.
+            {ruleSentence(rule, format)} Changing the spend rules here removes it.
           </p>
         ))}
         {children}
@@ -163,11 +177,12 @@ export function SpendRulesFields({
 
 /** Rules as sentences, one per line; "None" when there are none. */
 export function SpendRulesList({ rules }: { rules: readonly SpendRuleView[] }) {
+  const format = useAssetFormat(ruleUnits(rules));
   if (rules.length === 0) return <span className="text-muted-foreground">None</span>;
   return (
     <ul className="space-y-1">
       {rules.map((rule) => (
-        <li key={rule.script}>{ruleSentence(rule)}</li>
+        <li key={rule.script}>{ruleSentence(rule, format)}</li>
       ))}
     </ul>
   );

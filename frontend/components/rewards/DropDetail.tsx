@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccount } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useDrop } from "@/hooks/api/use-drops-api";
 import { useClock } from "@/hooks/use-clock";
 import { errorMessage } from "@/lib/errors";
@@ -38,7 +39,7 @@ import {
   type UnlockGroup,
   unlockGroups,
 } from "@/lib/rewards";
-import { assetAmount, assetLabel, transactionHref, treasuryHref } from "@/lib/treasury";
+import { assetLabel, transactionHref, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
 const STATE_TONE: Record<PeriodState, string> = {
@@ -95,6 +96,7 @@ function Loaded({
 }) {
   const organization = useActiveOrganization();
   const now = useClock(true, 60_000);
+  const assetAmount = useAssetFormat([drop.unit]).amount;
   const path = { organizationId: organization.id, accountId: drop.accountId };
   const groups = unlockGroups(drop.payrolls, now);
   const groupCount = Math.max(1, ...drop.payrolls.map((payroll) => payroll.shard + 1));
@@ -218,6 +220,7 @@ function UnlockRow({
   reclaimHref: (payrollId: string) => string;
   pendingHref: (transactionId: string) => string;
 }) {
+  const assetAmount = useAssetFormat([unit]).amount;
   const single = group.payrolls.length === 1 ? group.payrolls[0] : undefined;
   const settled = group.state === "emptied" || group.state === "reclaimed";
 

@@ -1,5 +1,6 @@
 import type { MyClaim } from "@khoom/model";
 import { describe, expect, it } from "vitest";
+import { assetFormat, BASE_UNITS } from "./assets";
 import {
   claimAmount,
   claimDayLabel,
@@ -77,9 +78,14 @@ describe("who holds the payroll", () => {
 
 describe("amounts and dates", () => {
   it("reads ADA in ADA and a token by its name", () => {
-    expect(claimAmount({ unit: "lovelace", amount: "2500000000" })).toMatch(/2,?500\.00 ADA/);
+    expect(claimAmount({ unit: "lovelace", amount: "2500000000" }, BASE_UNITS)).toMatch(
+      /2,?500\.00 ADA/,
+    );
     const usdm = `${"c".repeat(56)}5553444d`;
-    expect(claimAmount({ unit: usdm, amount: "1200" })).toBe("1200 USDM");
+    expect(claimAmount({ unit: usdm, amount: "1200000000" }, assetFormat({ [usdm]: 6 }))).toMatch(
+      /^1,?200\.00 USDM$/,
+    );
+    expect(claimAmount({ unit: usdm, amount: "1200" }, BASE_UNITS)).toMatch(/^1,?200 USDM$/);
   });
 
   it("counts whole days to a payday", () => {

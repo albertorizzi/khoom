@@ -23,6 +23,7 @@ import {
 } from "@/components/transactions/ProposalParts";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -33,7 +34,7 @@ import {
   periodTitle,
   unclaimedText,
 } from "@/lib/payroll";
-import { assetAmount, transactionHref } from "@/lib/treasury";
+import { transactionHref } from "@/lib/treasury";
 
 const STEPS = ["Take back", "Review"] as const;
 
@@ -53,6 +54,13 @@ export function ReclaimFlow({
   const people = drop ? "recipients" : "employees";
   const reviewed = flow.reviewed;
   const unclaimedLeaves = period.leaves.filter((leaf) => leaf.claimTxHash === null);
+  const format = useAssetFormat([
+    period.unit,
+    ...(reviewed?.preview.summary.kind === "reclaim"
+      ? reviewed.preview.summary.returned.map((one) => one.unit)
+      : []),
+  ]);
+  const assetAmount = format.amount;
 
   return (
     <ProposalFrame
@@ -132,7 +140,7 @@ export function ReclaimFlow({
                 </Fact>
                 <Fact label="Unclaimed">
                   <span className="text-base font-semibold tabular-nums">
-                    {unclaimedText(period)}
+                    {unclaimedText(period, format)}
                   </span>
                 </Fact>
                 <Fact label="Not claimed by">

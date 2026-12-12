@@ -21,20 +21,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { parseAmount } from "@/lib/transactions";
-import { assetAmount, assetLabel } from "@/lib/treasury";
+import type { AssetFormat } from "@/lib/assets";
+import { assetLabel } from "@/lib/treasury";
 
 export type PaymentAssetRow = { id: number; unit: string; amount: string };
 
-export function paymentAmountError(row: PaymentAssetRow, assets: AssetAmount[]): string | null {
-  const quantity = parseAmount(row.unit, row.amount);
-  if (quantity === null)
-    return row.unit === "lovelace"
-      ? "Enter a positive ADA amount with at most six decimals."
-      : "Enter a positive whole number of base units.";
+export function paymentAmountError(
+  row: PaymentAssetRow,
+  assets: AssetAmount[],
+  format: AssetFormat,
+): string | null {
+  const quantity = format.parse(row.unit, row.amount);
+  if (quantity === null) return format.inputRule(row.unit);
   const available = assets.find((one) => one.unit === row.unit)?.quantity ?? "0";
   return BigInt(quantity) > BigInt(available)
-    ? `Available: ${assetAmount({ unit: row.unit, quantity: available })}.`
+    ? `Available: ${format.amount({ unit: row.unit, quantity: available })}.`
     : null;
 }
 
@@ -42,15 +43,19 @@ export function PaymentAssets({
   rows,
   assets,
   onChange,
+  format,
   touched,
   disabled,
 }: {
   rows: PaymentAssetRow[];
   assets: AssetAmount[];
   onChange: (rows: PaymentAssetRow[]) => void;
+  /** The decimals of every asset offered: amounts are typed in each asset's own unit. */
+  format: AssetFormat;
   touched: boolean;
   disabled: boolean;
 }) {
+  const assetAmount = format.amount;
   const unused = assets.filter((one) => !rows.some((row) => row.unit === one.unit));
   return (
     <FieldSet>
@@ -61,7 +66,7 @@ export function PaymentAssets({
       </FieldDescription>
       <FieldGroup className="gap-5">
         {rows.map((row) => {
-          const error = paymentAmountError(row, assets);
+          const error = paymentAmountError(row, assets, format);
           const available = assets.find((one) => one.unit === row.unit)?.quantity ?? "0";
           const options = assets.some((one) => one.unit === row.unit)
             ? assets
@@ -121,12 +126,14 @@ export function PaymentAssets({
               </Field>
               <Field data-invalid={touched && !!error}>
                 <FieldLabel htmlFor={`payment-amount-${row.id}`}>
-                  {row.unit === "lovelace" ? "Amount in ADA" : "Amount in base units"}
+                  {format.decimals(row.unit) === 0
+                    ? `Amount in base units of ${assetLabel(row.unit)}`
+                    : `Amount in ${assetLabel(row.unit)}`}
                 </FieldLabel>
                 <Input
                   id={`payment-amount-${row.id}`}
                   value={row.amount}
-                  inputMode={row.unit === "lovelace" ? "decimal" : "numeric"}
+                  inputMode={format.decimals(row.unit) === 0 ? "numeric" : "decimal"}
                   placeholder="0"
                   autoComplete="off"
                   disabled={disabled}
@@ -141,8 +148,8 @@ export function PaymentAssets({
                 />
                 <FieldDescription>
                   Available: {assetAmount({ unit: row.unit, quantity: available })}
-                  {row.unit !== "lovelace"
-                    ? ". Token decimals are unknown; use whole base units."
+                  {format.decimals(row.unit) === 0
+                    ? `. ${assetLabel(row.unit)} declares no decimals: amounts are whole base units, as counted on chain.`
                     : ""}
                 </FieldDescription>
                 {touched && error ? <FieldError>{error}</FieldError> : null}

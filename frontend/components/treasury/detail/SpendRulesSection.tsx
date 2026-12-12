@@ -10,7 +10,8 @@ import { useState } from "react";
 import { ProposeButton } from "@/components/transactions/ProposeButton";
 import { Badge } from "@/components/ui/badge";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
-import { RULE_NAME, ruleSentence } from "@/lib/spend-rules";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import { RULE_NAME, ruleSentence, ruleUnits } from "@/lib/spend-rules";
 import { settingsChangeHref } from "@/lib/treasury";
 
 export function SpendRulesSection({
@@ -21,6 +22,7 @@ export function SpendRulesSection({
   pendingChange?: TransactionSummary;
 }) {
   const rules = account.settings.spendRules;
+  const format = useAssetFormat(ruleUnits(rules));
   const path = { organizationId: account.organizationId, accountId: account.id };
   // Read once when the tab opens: a badge that flips while someone looks is not worth a timer.
   const [now] = useState(() => Date.now());
@@ -56,7 +58,7 @@ export function SpendRulesSection({
               <span className="min-w-0 flex-1 space-y-0.5">
                 <span className="block text-sm font-medium">{RULE_NAME[rule.kind]}</span>
                 <span className="block text-xs text-pretty text-muted-foreground">
-                  {ruleSentence(rule)}
+                  {ruleSentence(rule, format)}
                 </span>
               </span>
               {rule.kind === "unlock_after" ? (

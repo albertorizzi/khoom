@@ -52,11 +52,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { ConnectCardanoWallet } from "@/components/wallets/ConnectSigningWallet";
 import { useAccountPreview, useCreateAccount } from "@/hooks/api/use-accounts-api";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { useTreasurySigners } from "@/hooks/use-treasury-signers";
+import type { AssetFormat } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
-import { EMPTY_RULES, type RulesDraft, ruleSentence, rulesFromDraft } from "@/lib/spend-rules";
+import {
+  draftUnit,
+  EMPTY_RULES,
+  type RulesDraft,
+  ruleSentence,
+  rulesFromDraft,
+  ruleUnits,
+} from "@/lib/spend-rules";
 import {
   ada,
   CREATE_BLOCKER_SENTENCE,
@@ -108,7 +117,8 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
   );
   const signing = useSigningWallet({ chain: "cardano", accept });
 
-  const rules = rulesFromDraft(rulesDraft);
+  const rulesFormat = useAssetFormat([draftUnit(rulesDraft)]);
+  const rules = rulesFromDraft(rulesDraft, rulesFormat);
   const request: PreviewAccount = {
     signerMemberIds: chosen.map((one) => one.memberId),
     threshold,
@@ -234,6 +244,7 @@ export function CreateTreasuryWizard({ organization }: { organization: Organizat
         <RulesStep
           draft={rulesDraft}
           onChange={setRulesDraft}
+          format={rulesFormat}
           problem={rules.problem}
           onBack={() => goTo(2)}
           onNext={review}
@@ -617,12 +628,14 @@ function ThresholdStep({
 function RulesStep({
   draft,
   onChange,
+  format,
   problem,
   onBack,
   onNext,
 }: {
   draft: RulesDraft;
   onChange: (draft: RulesDraft) => void;
+  format: AssetFormat;
   /** Why the draft cannot be sent yet, or null. */
   problem: string | null;
   onBack: () => void;
@@ -638,6 +651,7 @@ function RulesStep({
       <SpendRulesFields
         draft={draft}
         onChange={onChange}
+        format={format}
         description="Optional limits the chain enforces on every payment, whoever approves it. The signers can change them later with a settings change."
       >
         <div>
@@ -682,6 +696,7 @@ function ReviewStep({
 }) {
   const data = preview.data;
   const loading = preview.isPending || preview.isIdle;
+  const format = useAssetFormat(ruleUnits(data?.spendRules ?? []));
 
   return (
     <div className="flex flex-col gap-4">
@@ -740,7 +755,7 @@ function ReviewStep({
               {data.spendRules.map((rule) => (
                 <SectionRow key={rule.script}>
                   <ShieldCheck aria-hidden="true" className="size-4 text-muted-foreground" />
-                  <span className="flex-1 text-sm text-pretty">{ruleSentence(rule)}</span>
+                  <span className="flex-1 text-sm text-pretty">{ruleSentence(rule, format)}</span>
                 </SectionRow>
               ))}
               <SectionRow>

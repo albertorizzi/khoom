@@ -37,16 +37,41 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { useTreasurySigners } from "@/hooks/use-treasury-signers";
+import type { AssetFormat } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
-import { draftFromRules, rulesFromDraft, sameRules } from "@/lib/spend-rules";
+import { draftFromRules, draftUnit, rulesFromDraft, ruleUnits, sameRules } from "@/lib/spend-rules";
 import { thresholdSentence, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
 const STEPS = ["Settings", "Review"] as const;
 
+/**
+ * The form starts from the current rules, a token cap typed back in the token's own unit: it
+ * waits, a moment, for that token's decimals.
+ */
 export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
+  const units = ruleUnits(account.settings.spendRules);
+  const format = useAssetFormat(units);
+  if (units.some((unit) => format.decimals(unit) === undefined)) {
+    return (
+      <div className="grid min-h-dvh place-items-center">
+        <Loader2 aria-label="Loading" className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  return <SettingsChangeForm account={account} currentFormat={format} />;
+}
+
+function SettingsChangeForm({
+  account,
+  currentFormat,
+}: {
+  account: TreasuryAccount;
+  currentFormat: AssetFormat;
+}) {
   const organization = useActiveOrganization();
   const path = { organizationId: account.organizationId, accountId: account.id };
   const flow = useProposalFlow(path);
@@ -56,7 +81,9 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
   const [chosen, setChosen] = useState<string[]>(() => current.signers.map((one) => one.memberId));
   const [threshold, setThreshold] = useState(current.threshold);
   const [purpose, setPurpose] = useState("");
-  const [rulesDraft, setRulesDraft] = useState(() => draftFromRules(current.spendRules));
+  const [rulesDraft, setRulesDraft] = useState(() =>
+    draftFromRules(current.spendRules, currentFormat),
+  );
 
   // Members who can sign today, plus current signers the list no longer offers (they stay
   // selectable to keep, never to add).
@@ -85,7 +112,8 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
   const effectiveThreshold = Math.min(threshold, max);
   const knownRules = current.spendRules.filter((one) => one.kind !== "unknown");
   const unknownRules = current.spendRules.filter((one) => one.kind === "unknown");
-  const rules = rulesFromDraft(rulesDraft);
+  const rulesFormat = useAssetFormat([draftUnit(rulesDraft), ...ruleUnits(current.spendRules)]);
+  const rules = rulesFromDraft(rulesDraft, rulesFormat);
   const rulesChanged = rules.rules !== null && !sameRules(rules.rules, knownRules);
   const unchanged =
     !rulesChanged &&
@@ -236,6 +264,7 @@ export function SettingsChangeFlow({ account }: { account: TreasuryAccount }) {
           <SpendRulesFields
             draft={rulesDraft}
             onChange={setRulesDraft}
+            format={rulesFormat}
             unknown={unknownRules}
             description="The chain checks them on every payment, whoever approves it. They do not apply to this change."
           />

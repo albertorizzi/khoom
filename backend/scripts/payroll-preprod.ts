@@ -1,11 +1,18 @@
 // A payroll and a reward drop on preprod through the API (PAYROLL-PLAN P7, REWARDS-PLAN R7,
 // PROGRESS M5.10 and M7.6): the treasury funds a run, an employee claims, the company takes back
 // what is left; then a drop of two monthly unlocks, a recipient claims the first from their
-// wallet, the company takes both back; and the treasury pays its funds back to the test wallet. Every transaction gets a Cardanoscan link and
-// its size and fee, for PROGRESS. Not part of `just test`, never run by CI.
+// wallet, the company takes both back; and the treasury pays its funds back to the test wallet.
+// Every transaction gets a Cardanoscan link and its size and fee, for PROGRESS. Not part of
+// `just test`, never run by CI.
 //
-//   just payroll-preprod           # reads the wallets and balances; sends nothing
-//   just payroll-preprod submit    # the whole walk-through, about 14 transactions
+//   just payroll-preprod               # reads the wallets, balances and a swap quote; sends nothing
+//   just payroll-preprod submit        # the walk-through in ADA, about 14 transactions
+//   just payroll-preprod submit-token  # the walk-through in tUSDM, about 9 transactions
+//
+// The tUSDM walk-through (PRD G5 and G6, PROGRESS M5.10 and M8.4): the treasury swaps ADA for
+// tUSDM on Minswap V2, waits for the batcher to fill the order, funds a month for Ann and Ben in
+// tUSDM with the Khoom fee in tUSDM, Ann claims, the company takes Ben's salary back, and the
+// treasury pays its ADA and tUSDM back to Alice.
 //
 // Wallets: all derived from MNEMONIC in off-chain/.env.local (preprod test ADA only). Account 0
 // is Alice, who signs in, creates the organization and the treasury, and pays every fee; accounts
@@ -26,6 +33,7 @@ import type {
   PayrollFundingSummary,
   ReclaimSummary,
   RewardFundingSummary,
+  SwapSummary,
   TransactionDetail,
   TransactionPreview,
   UnsignedTransaction,
@@ -39,6 +47,7 @@ import { buildApp } from "../src/app.ts";
 import { type Chain, createChain } from "../src/chain/provider.ts";
 import { createDb } from "../src/db/client.ts";
 import { members, transactions, userWallets } from "../src/db/schema.ts";
+import { liveSwapQuote } from "../src/transactions/swaps.ts";
 
 const ADA = 1_000_000n;
 /** Each employee's salary, per month. */
@@ -54,6 +63,20 @@ const DROP_ALICE = 4n * ADA;
 const EMPLOYEE_FLOAT = 10n * ADA;
 /** Alice's balance needed for a whole run, before the treasury pays most of it back. */
 const NEEDED = 150n * ADA;
+
+/** tUSDM, the demo's salary token (PRD Q5): Mehen's preprod test token, 6 decimals. */
+const TUSDM = "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca902140014df10745553444d";
+const TUSDM_DECIMALS = 6;
+const tusdm = (units: bigint) => `${(Number(units) / 10 ** TUSDM_DECIMALS).toFixed(2)} tUSDM`;
+/** Each employee's salary in the tUSDM run: one month. */
+const TOKEN_SALARY = 2_000_000n;
+/** The ADA the treasury swaps for tUSDM; at least TOKEN_NEEDED must come out of it. */
+const SWAP_IN = 20n * ADA;
+const SWAP_SLIPPAGE_BPS = 300;
+/** Two salaries and the fee in tUSDM (USD 2 + 2 × 0.20), with room to spare. */
+const TOKEN_NEEDED = 2n * TOKEN_SALARY + 3_000_000n;
+/** The tUSDM deposit: the swap, its batcher fee and deposit, the min-ADA of the run's outputs. */
+const TOKEN_DEPOSIT = 40n * ADA;
 const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
 const scan = (txHash: string) => `https://preprod.cardanoscan.io/transaction/${txHash}`;
 
@@ -100,9 +123,14 @@ function walletContext(address: string, utxos: UTxO[]): WalletContext {
   return { changeAddress: address, utxos: utxos.map(cborOf), collateral: collateral.map(cborOf) };
 }
 
-/** Polls `read` every 10 s until `done`, for at most 8 minutes. */
-async function until<T>(what: string, read: () => Promise<T>, done: (v: T) => boolean) {
-  const deadline = Date.now() + 8 * 60_000;
+/** Polls `read` every 10 s until `done`, for at most `minutes` (8 by default). */
+async function until<T>(
+  what: string,
+  read: () => Promise<T>,
+  done: (v: T) => boolean,
+  minutes = 8,
+) {
+  const deadline = Date.now() + minutes * 60_000;
   let last: T | undefined;
   while (Date.now() < deadline) {
     last = await read();
@@ -145,6 +173,21 @@ async function plan() {
       ? `Alice has enough (${ada(alice)}, ${ada(NEEDED)} needed).`
       : `Alice needs ${ada(NEEDED)} and has ${ada(alice)}: ask the faucet for test ADA (${FAUCET}).`,
   );
+  const quote = await liveSwapQuote(chain, {
+    unitIn: "lovelace",
+    unitOut: TUSDM,
+    amountIn: SWAP_IN.toString(),
+    slippageBps: SWAP_SLIPPAGE_BPS,
+  });
+  const least = BigInt(quote.minimumReceive);
+  console.log(
+    `\n\`submit-token\` swaps ${ada(SWAP_IN)} for ${tusdm(BigInt(quote.expectedOut))} now ` +
+      `(at least ${tusdm(least)}, ${quote.priceImpactBps} bps impact), then funds a month of ` +
+      `${tusdm(TOKEN_SALARY)} for Ann and Ben with the fee in tUSDM. ` +
+      (least >= TOKEN_NEEDED
+        ? `Enough: ${tusdm(TOKEN_NEEDED)} needed.`
+        : `Not enough: ${tusdm(TOKEN_NEEDED)} needed; raise SWAP_IN.`),
+  );
   console.log("Nothing was sent.");
 }
 
@@ -152,7 +195,8 @@ async function plan() {
 
 type Row = { step: string; txHash: string; bytes?: number; fee?: bigint };
 
-async function submit() {
+async function submit(mode: "ada" | "token") {
+  const token = mode === "token";
   const chain: Chain = await preprodChain();
   const alice = await walletAt("Alice", 0);
   const ann = await walletAt("Ann", 1);
@@ -232,11 +276,16 @@ async function submit() {
     db: handle.db,
     chain,
     reconcileIntervalMs: 0,
-    fee: { address: alice.address, adaUsd: "0.45", usdTokens: {} },
+    fee: {
+      address: alice.address,
+      adaUsd: "0.45",
+      usdTokens: token ? { [TUSDM]: TUSDM_DECIMALS } : {},
+    },
   });
   console.log(`Database: backend/${dataDir}`);
 
   let cookie = "";
+  let treasuryAddress = "";
   const send = async <T>(
     method: "GET" | "POST",
     url: string,
@@ -311,7 +360,7 @@ async function submit() {
     // 3. Alice, her organization, Eve as second signer, Ann and Ben as employees.
     cookie = await signIn(alice);
     const { json: org } = await send<OrganizationSummary>("POST", "/api/organizations", {
-      name: "Khoom payroll on preprod",
+      name: token ? "Khoom tUSDM payroll on preprod" : "Khoom payroll on preprod",
       displayName: "Alice",
       signerWallet: { chain: "cardano", key: alice.keyHash },
     });
@@ -322,8 +371,8 @@ async function submit() {
       displayName,
       isEmployee: true,
       payoutAddress: w.address,
-      salaryUnit: "lovelace",
-      salaryQuantity: SALARY.toString(),
+      salaryUnit: token ? TUSDM : "lovelace",
+      salaryQuantity: (token ? TOKEN_SALARY : SALARY).toString(),
     });
     const [eve, annMember, benMember] = await handle.db
       .insert(members)
@@ -340,6 +389,7 @@ async function submit() {
       ])
       .returning();
     if (!eve || !annMember || !benMember) throw new Error("could not seed the members");
+    const employeeIds = [annMember.id, benMember.id];
 
     const { json: c } = await send<{ challengeId: string; message: string }>(
       "POST",
@@ -376,6 +426,7 @@ async function submit() {
       },
     );
     const { account, transaction } = created;
+    treasuryAddress = account.address;
     await send<UnsignedTransaction>("POST", `/api/transactions/${transaction.id}/witnesses`, {
       witness: await alice.mesh.signTx(transaction.unsignedCbor, true),
     });
@@ -397,7 +448,7 @@ async function submit() {
 
     // 5. Alice's deposit.
     const deposit = await alicePays(
-      [{ address: account.address, lovelace: DEPOSIT }],
+      [{ address: account.address, lovelace: token ? TOKEN_DEPOSIT : DEPOSIT }],
       "Deposit to the treasury",
     );
     await changeFrom(alice, deposit);
@@ -414,7 +465,7 @@ async function submit() {
      * asked again.
      */
     async function proposal(
-      kind: "payroll_funding" | "reward_funding" | "reclaim" | "spend",
+      kind: "payroll_funding" | "reward_funding" | "reclaim" | "spend" | "swap",
       request: object,
       step: string,
     ) {
@@ -470,6 +521,124 @@ async function submit() {
       note({ step, txHash, ...(await measure(proposed.id)) });
       await changeFrom(alice, txHash);
       return { reviewed, txHash };
+    }
+
+    if (token) {
+      await tokenWalkThrough();
+      return;
+    }
+
+    /**
+     * The tUSDM walk-through: swap, a month of salaries in tUSDM with the fee in tUSDM, a claim,
+     * a reclaim, and everything back to Alice.
+     */
+    async function tokenWalkThrough() {
+      const tokenAt = (us: UTxO[]) =>
+        us.reduce(
+          (n, u) => n + BigInt(u.output.amount.find((a) => a.unit === TUSDM)?.quantity ?? "0"),
+          0n,
+        );
+      const before = tokenAt(await chain.utxosAt(account.address));
+
+      // T1. The swap: ADA for tUSDM on Minswap V2, approved like any other spend.
+      const swap = await proposal(
+        "swap",
+        {
+          unitIn: "lovelace",
+          unitOut: TUSDM,
+          amountIn: SWAP_IN.toString(),
+          slippageBps: SWAP_SLIPPAGE_BPS,
+          purpose: "tUSDM for the salaries",
+        },
+        `Swap of ${ada(SWAP_IN)} for tUSDM on Minswap V2 (order)`,
+      );
+      const order = swap.reviewed.summary as SwapSummary;
+      console.log(
+        `  expected ${tusdm(BigInt(order.expectedOut))}, at least ${tusdm(BigInt(order.minimumReceive))}; ` +
+          `order at ${order.orderAddress}`,
+      );
+
+      // T2. Minswap's batcher fills the order and pays the treasury; a refund (price moved past
+      //     the slippage) brings no tUSDM and stops here.
+      const filled = await until(
+        "Minswap's batcher to fill the order",
+        () => chain.utxosAt(account.address),
+        (us) => tokenAt(us) > before,
+        30,
+      );
+      const fill = filled.find((u) =>
+        u.output.amount.some((a) => a.unit === TUSDM && BigInt(a.quantity) > 0n),
+      );
+      if (!fill) throw new Error("no tUSDM UTxO at the treasury");
+      const bought = tokenAt(filled) - before;
+      note({
+        step: `Minswap's batcher fills the order: ${tusdm(bought)} to the treasury`,
+        txHash: fill.input.txHash,
+      });
+      if (bought < TOKEN_NEEDED)
+        throw new Error(`${tusdm(bought)} bought, ${tusdm(TOKEN_NEEDED)} needed`);
+
+      // T3. The run in tUSDM: one month for Ann and Ben, the Khoom fee in tUSDM.
+      const run = await proposal(
+        "payroll_funding",
+        {
+          unit: TUSDM,
+          firstPayday: new Date().toISOString().slice(0, 10),
+          months: 1,
+          memberIds: employeeIds,
+          label: "Preprod tUSDM payroll",
+          feeUnit: TUSDM,
+        },
+        "Payroll run in tUSDM: 1 month × 2 employees, the Khoom fee in tUSDM",
+      );
+      const summary = run.reviewed.summary as PayrollFundingSummary;
+      console.log(`  payday ${summary.paydays.join(", ")}; fee ${JSON.stringify(summary.fee)}`);
+      const month = `${run.txHash}#0`;
+
+      // T4. Ann claims her tUSDM from her own wallet.
+      const { json: claim } = await send<TransactionDetail>(
+        "POST",
+        `/api/payrolls/${encodeURIComponent(month)}/claims`,
+        { wallet: walletContext(ann.address, await chain.utxosAt(ann.address)) },
+        annCookie,
+      );
+      if (!claim.built) throw new Error("the claim was not built");
+      await send<TransactionDetail>(
+        "POST",
+        `/api/transactions/${claim.id}/witnesses`,
+        { witness: await ann.mesh.signTx(claim.built.cbor, true) },
+        annCookie,
+      );
+      const claimed = await landed(claim.id, annCookie);
+      note({
+        step: `Ann claims ${tusdm(TOKEN_SALARY)} from her wallet`,
+        txHash: claimed.txHash as string,
+        ...(await measure(claim.id)),
+      });
+
+      // T5. The company takes back Ben's unclaimed salary.
+      await proposal(
+        "reclaim",
+        { payrollId: month },
+        "Reclaim of the month (Ben's tUSDM, unclaimed)",
+      );
+
+      // T6. The treasury pays its ADA and tUSDM back to Alice.
+      const balance = await until(
+        "the treasury's balance with nothing reserved",
+        async () => (await send<AccountBalance>("GET", `/api/accounts/${account.id}/balance`)).json,
+        (b) => b.reservedAssets.length === 0,
+      );
+      const assets = balance.availableAssets
+        .filter((a) => a.unit === "lovelace" || a.unit === TUSDM)
+        .map((a) => ({ unit: a.unit, quantity: a.quantity }));
+      await proposal(
+        "spend",
+        { recipient: alice.address, assets },
+        `The treasury pays ${assets.map((a) => (a.unit === TUSDM ? tusdm(BigInt(a.quantity)) : ada(BigInt(a.quantity)))).join(" and ")} back to Alice`,
+      );
+
+      writeReport("Payroll in tUSDM on preprod through the API, after a Minswap swap");
     }
 
     // 6. The run: two months for Ann and Ben, with the Khoom fee.
@@ -590,8 +759,16 @@ async function submit() {
     );
 
     // 11. The report, for PROGRESS.
+    writeReport("Payroll and reward drop on preprod through the API");
+  } finally {
+    await app.close();
+    await handle.close();
+  }
+
+  /** The report, for PROGRESS: every transaction with its size, fee and Cardanoscan link. */
+  function writeReport(title: string) {
     const lines = [
-      `Payroll and reward drop on preprod through the API, ${new Date().toISOString().slice(0, 10)}`,
+      `${title}, ${new Date().toISOString().slice(0, 10)}`,
       "",
       "| Step | Size | Fee | Transaction |",
       "|---|---:|---:|---|",
@@ -600,20 +777,19 @@ async function submit() {
           `| ${r.step} | ${r.bytes ? `${r.bytes.toLocaleString("en")} B` : ""} | ${r.fee ? ada(r.fee) : ""} | [${r.txHash.slice(0, 12)}…](${scan(r.txHash)}) |`,
       ),
       "",
-      `Treasury: ${account.address}`,
+      `Treasury: ${treasuryAddress}`,
     ];
     writeFileSync(`${dataDir}/report.md`, `${lines.join("\n")}\n`);
     console.log(`\n${lines.join("\n")}\n\nReport: backend/${dataDir}/report.md`);
-  } finally {
-    await app.close();
-    await handle.close();
   }
 }
 
 const arg = process.argv[2]?.trim();
-(arg === "submit" ? submit() : plan()).catch((error) => {
-  console.error(
-    `✗ ${redact(error instanceof Error ? (error.stack ?? error.message) : String(error))}`,
-  );
-  process.exit(1);
-});
+(arg === "submit" ? submit("ada") : arg === "submit-token" ? submit("token") : plan()).catch(
+  (error) => {
+    console.error(
+      `✗ ${redact(error instanceof Error ? (error.stack ?? error.message) : String(error))}`,
+    );
+    process.exit(1);
+  },
+);

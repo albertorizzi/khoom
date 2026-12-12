@@ -13,12 +13,13 @@
 // extension and what they read here have to be the same bytes.
 
 import type { Invitation } from "@khoom/model";
-import { Loader2, PenLine, ShieldCheck, Wallet } from "lucide-react";
+import { PenLine, ShieldCheck, Wallet } from "lucide-react";
 import { useMemo } from "react";
 import { ROLE_MEANING, RoleChips } from "@/components/organizations/RoleChips";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
+import { ConnectSigningWallet } from "@/components/wallets/ConnectSigningWallet";
 import { useSession } from "@/hooks/api/use-auth-api";
 import {
   ACCEPT_MESSAGE,
@@ -28,14 +29,6 @@ import {
 import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import { shortAddress } from "@/lib/format";
 import { CHAIN_NAME, toWalletChain } from "@/network/api/chains";
-
-/** What the user has to do before the accept button can mean anything. */
-const BLOCKED: Record<"looking" | "not-connected" | "wrong-chain" | "wrong-account", string> = {
-  looking: "Looking for your wallet…",
-  "not-connected": "Connect the wallet this invitation is for, so it can sign.",
-  "wrong-chain": "The wallet connected is for another chain than this invitation.",
-  "wrong-account": "Switch your wallet to the account you signed in with, then sign.",
-};
 
 export function InvitationCard({
   invitation,
@@ -124,18 +117,13 @@ export function InvitationCard({
         </>
       ) : null}
 
-      {blocked ? (
-        <p className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-card/50 px-3 py-2 text-xs text-muted-foreground">
-          {signing.state === "looking" ? (
-            <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-          ) : (
-            <ChainGlyph chain={signing.walletChain} className="size-3.5" />
-          )}
-          {BLOCKED[signing.state as keyof typeof BLOCKED]}
-          {signing.state === "wrong-chain" || signing.state === "not-connected"
-            ? ` This invitation needs a ${CHAIN_NAME[invitation.chain]} wallet.`
-            : null}
-        </p>
+      {needsSignature ? (
+        <ConnectSigningWallet
+          chain={signing.walletChain}
+          state={signing.state}
+          accept={accept}
+          why="its signature is what makes it one of the organization's signers"
+        />
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">

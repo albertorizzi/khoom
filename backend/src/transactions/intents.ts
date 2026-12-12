@@ -141,8 +141,9 @@ export type ReclaimIntent = ProposalBase & {
 };
 
 /**
- * A Minswap V2 swap (spec/swap.md): the order output first, then the treasury's change. The
- * request is kept as made; the quote the order was priced at is in the summary.
+ * A Minswap V2 swap (spec/swap.md): the order output first, then Khoom's fee when there is one,
+ * then the treasury's change. The request is kept as made; the quote the order was priced at, and
+ * the fee, are in the summary.
  */
 export type SwapIntent = ProposalBase & {
   kind: "swap";

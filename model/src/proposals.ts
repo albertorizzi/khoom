@@ -107,6 +107,20 @@ export const SwapQuoteQuery = Type.Object({
 });
 export type SwapQuoteQuery = Static<typeof SwapQuoteQuery>;
 
+/**
+ * Khoom's fee on a swap (PRD §11, spec/swap.md "The Khoom fee"): a share of the swap's value by
+ * tier, always paid in ADA to Khoom's address as one more approved output.
+ */
+export const SwapFee = Type.Object({
+  address: Address,
+  amount: Lovelace,
+  /** The same in USD, two decimals: "0.75". */
+  usd: Type.String({ pattern: "^[0-9]+\\.[0-9]{2}$" }),
+  /** The tier's rate, in basis points: 30, 20 or 10. */
+  bps: Type.Integer({ minimum: 0 }),
+});
+export type SwapFee = Static<typeof SwapFee>;
+
 /** A live quote: shown while the amount is typed, priced again when the swap is reviewed. */
 export const SwapQuote = Type.Object({
   /** The pool UTxO the quote was read from. */
@@ -119,6 +133,8 @@ export const SwapQuote = Type.Object({
   slippageBps: Type.Integer({ minimum: 1 }),
   poolFeeBps: Type.Integer({ minimum: 0 }),
   priceImpactBps: Type.Integer({ minimum: 0 }),
+  /** The fee the review would add for this amount; null when the swap carries none. */
+  khoomFee: Type.Union([SwapFee, Type.Null()]),
   quotedAt: IsoDateTime,
 });
 export type SwapQuote = Static<typeof SwapQuote>;
@@ -291,6 +307,8 @@ export const SwapSummary = Type.Object({
   deposit: Lovelace,
   /** The order address the treasury pays. */
   orderAddress: Address,
+  /** Khoom's fee; null when the swap carries none, absent on swaps proposed before it existed. */
+  khoomFee: Type.Optional(Type.Union([SwapFee, Type.Null()])),
   treasuryDebit: Type.Array(AssetAmount),
   treasuryRemainder: Type.Array(AssetAmount),
   purpose: Type.Union([Type.String(), Type.Null()]),

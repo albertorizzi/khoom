@@ -76,7 +76,7 @@ import {
   userWallets,
 } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { chooseFeeUnit, dropFee, type FeeConfig, payrollFee } from "../payroll/fee.ts";
+import { chooseFeeUnit, dropFee, type FeeConfig, payrollFee, swapFee } from "../payroll/fee.ts";
 import { payrollRootOf } from "../payroll/store.ts";
 import {
   type PayrollFundingIntent,
@@ -1138,6 +1138,7 @@ async function prepareSwapProposal(
   chain: Chain,
   ctx: ProposalContext,
   request: SwapRequest,
+  fee: FeeConfig | null,
   approverMemberIds?: readonly string[],
   approvalMode: ApprovalMode = "selected",
 ) {
@@ -1145,6 +1146,7 @@ async function prepareSwapProposal(
   const participants = startingGroup(ctx, approverMemberIds, approvalMode);
   const { unitIn, unitOut } = request;
   const { pool } = await findSwapPool(chain, unitIn, unitOut);
+  const priced = swapFee(fee, unitIn, BigInt(request.amountIn));
 
   let prepared: ReturnType<typeof prepareSwap>;
   try {
@@ -1159,6 +1161,7 @@ async function prepareSwapProposal(
       unitIn,
       amountIn: BigInt(request.amountIn),
       slippageBps: request.slippageBps,
+      fee: priced ? { address: priced.address, lovelace: priced.lovelace } : null,
     });
   } catch (error) {
     return mapSwapError(error);
@@ -1191,6 +1194,15 @@ async function prepareSwapProposal(
     batcherFee: quote.batcherFee.toString(),
     deposit: quote.deposit.toString(),
     orderAddress: toBech32(prepared.order.address, chain.networkId),
+    khoomFee:
+      priced && prepared.fee
+        ? {
+            address: priced.address,
+            amount: priced.lovelace.toString(),
+            usd: priced.usd,
+            bps: priced.bps,
+          }
+        : null,
     treasuryDebit: amountsView(prepared.debit),
     treasuryRemainder: amountsView(prepared.remainder),
     purpose,
@@ -1268,6 +1280,7 @@ async function prepare(
         chain,
         ctx,
         body.request,
+        fee,
         body.approverMemberIds,
         body.approvalMode,
       );

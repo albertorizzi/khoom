@@ -96,7 +96,7 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
         ? `The order also takes 4 ADA (batcher fee and deposit), and the treasury has ${format.amount({ unit: "lovelace", quantity: held("lovelace").toString() })} available.`
         : shortfall?.kind === "amount"
           ? unitIn === "lovelace"
-            ? `You can swap up to ${format.amount({ unit: unitIn, quantity: shortfall.max.toString() })}: the order also takes 4 ADA, its batcher fee and deposit.`
+            ? `You can swap up to ${format.amount({ unit: unitIn, quantity: shortfall.max.toString() })}: the order also takes 4 ADA, its batcher fee and deposit, and the Khoom fee up to 0.3%.`
             : `The treasury has ${format.amount({ unit: unitIn, quantity: available.toString() })} available.`
           : null;
   const valid =
@@ -264,9 +264,15 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
                       >
                         {touched && amountError
                           ? amountError
-                          : direction === "buy"
-                            ? "Plus 2 ADA batcher fee and 2 ADA deposit that comes back."
-                            : "Plus 4 ADA: 2 ADA batcher fee and a 2 ADA deposit that comes back."}
+                          : `${
+                              direction === "buy"
+                                ? "Plus 2 ADA batcher fee and 2 ADA deposit that comes back"
+                                : "Plus 4 ADA: 2 ADA batcher fee and a 2 ADA deposit that comes back"
+                            }${
+                              shown?.khoomFee
+                                ? `, and a ${format.amount({ unit: "lovelace", quantity: shown.khoomFee.amount })} Khoom fee (${percent(shown.khoomFee.bps)}).`
+                                : "."
+                            }`}
                       </span>
                     }
                   />

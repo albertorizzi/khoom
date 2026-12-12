@@ -88,7 +88,7 @@ export async function buildApp({
   await app.register(transactionRoutes, { fee });
   await app.register(payrollRoutes);
   await app.register(assetRoutes, { fee });
-  await app.register(swapRoutes);
+  await app.register(swapRoutes, { fee });
   if (chain && reconcileIntervalMs > 0) {
     let stop: (() => void) | undefined;
     app.addHook("onReady", async () => {

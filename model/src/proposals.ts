@@ -96,6 +96,34 @@ export const SwapRequest = Type.Object({
 export type SwapRequest = Static<typeof SwapRequest>;
 
 /**
+ * `GET /api/swaps/quote`: what the pool pays now for `amountIn` of `unitIn` (spec/swap.md, "The
+ * live quote"). The same pair and slippage rules as a `SwapRequest`; nothing is built or stored.
+ */
+export const SwapQuoteQuery = Type.Object({
+  unitIn: AssetUnit,
+  unitOut: AssetUnit,
+  amountIn: Quantity,
+  slippageBps: Type.Integer({ minimum: 1, maximum: 1000 }),
+});
+export type SwapQuoteQuery = Static<typeof SwapQuoteQuery>;
+
+/** A live quote: shown while the amount is typed, priced again when the swap is reviewed. */
+export const SwapQuote = Type.Object({
+  /** The pool UTxO the quote was read from. */
+  pool: Type.Object({ txHash: TxHash, outputIndex: Type.Integer({ minimum: 0 }) }),
+  unitIn: AssetUnit,
+  unitOut: AssetUnit,
+  amountIn: Quantity,
+  expectedOut: Quantity,
+  minimumReceive: Quantity,
+  slippageBps: Type.Integer({ minimum: 1 }),
+  poolFeeBps: Type.Integer({ minimum: 0 }),
+  priceImpactBps: Type.Integer({ minimum: 0 }),
+  quotedAt: IsoDateTime,
+});
+export type SwapQuote = Static<typeof SwapQuote>;
+
+/**
  * A proposal to review. `approverMemberIds`: exactly M current signers of the treasury, the
  * proposer among them in selected mode. Open payments omit the group and fill it
  * through verified participation before preparation.

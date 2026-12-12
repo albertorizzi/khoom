@@ -24,19 +24,14 @@ export function SwapSummaryView({
   treasuryName: string;
   title?: string;
 }) {
-  const assetAmount = useAssetFormat([
+  const format = useAssetFormat([
     summary.unitIn,
     summary.unitOut,
     ...summary.treasuryDebit.map((one) => one.unit),
     ...summary.treasuryRemainder.map((one) => one.unit),
-  ]).amount;
+  ]);
+  const assetAmount = format.amount;
   const out = assetLabel(summary.unitOut);
-  // The figure alone: the pill beside it already names the token.
-  const figure = (unit: string, quantity: string) => {
-    const text = assetAmount({ unit, quantity });
-    const ticker = ` ${assetLabel(unit)}`;
-    return text.endsWith(ticker) ? text.slice(0, -ticker.length) : text;
-  };
   return (
     <Section>
       <SectionHeader
@@ -49,7 +44,11 @@ export function SwapSummaryView({
           <SwapSide
             label="You pay"
             actions={<TokenPill unit={summary.unitIn} />}
-            amount={<SwapAmount>{figure(summary.unitIn, summary.amountIn)}</SwapAmount>}
+            amount={
+              <SwapAmount>
+                {format.figure({ unit: summary.unitIn, quantity: summary.amountIn })}
+              </SwapAmount>
+            }
             note={`From ${treasuryName}`}
           />
           <div className="relative z-10 -my-3.5 flex items-center justify-center sm:my-0 sm:-mx-3.5">
@@ -58,7 +57,11 @@ export function SwapSummaryView({
           <SwapSide
             label="You receive"
             actions={<TokenPill unit={summary.unitOut} />}
-            amount={<SwapAmount>{figure(summary.unitOut, summary.expectedOut)}</SwapAmount>}
+            amount={
+              <SwapAmount>
+                {format.figure({ unit: summary.unitOut, quantity: summary.expectedOut })}
+              </SwapAmount>
+            }
             note={
               <>
                 At least{" "}

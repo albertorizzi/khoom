@@ -116,8 +116,33 @@ describe("preparePayrollFunding", () => {
     expect(run.outputs).toHaveLength(4);
     expect(run.outputs[2]!.address).toEqual(fromBech32(FEE_ADDRESS));
     expect(fromLedgerAssets(run.outputs[2]!.assets)).toEqual({ lovelace: 15n * ADA });
-    expect(run.fee).toEqual({ address: FEE_ADDRESS, amount: 15n * ADA, accompanyingLovelace: 0n });
+    expect(run.fee).toEqual({ address: FEE_ADDRESS, unit: "lovelace", amount: 15n * ADA, accompanyingLovelace: 0n });
     expectConserved(run.inputs, run.outputs);
+  });
+
+  it("pays the fee in its own asset: ADA for a token run, a token for an ADA run", async () => {
+    const funds = [settingsUtxo, at("11".repeat(32), 0, { lovelace: 10_000n * ADA, [TOKEN]: 1_000_000_000_000n })];
+    const tokenRun = await preparePayrollFunding(
+      args({ unit: TOKEN, months: 1, employees: employees(2, ADA), fee: { address: FEE_ADDRESS, amount: 5n * ADA, unit: "lovelace" }, utxos: funds }),
+    );
+    expect(fromLedgerAssets(tokenRun.outputs[1]!.assets)).toEqual({ lovelace: 5n * ADA });
+    expect(tokenRun.fee).toEqual({ address: FEE_ADDRESS, unit: "lovelace", amount: 5n * ADA, accompanyingLovelace: 0n });
+    expectConserved(tokenRun.inputs, tokenRun.outputs);
+
+    const adaRun = await preparePayrollFunding(
+      args({ months: 1, employees: employees(2, 5n * ADA), fee: { address: FEE_ADDRESS, amount: 2_400_000n, unit: TOKEN }, utxos: funds }),
+    );
+    const fee = fromLedgerAssets(adaRun.outputs[1]!.assets);
+    expect(fee[TOKEN]).toBe(2_400_000n);
+    expect(fee.lovelace).toBe(adaRun.fee!.accompanyingLovelace);
+    expect(adaRun.fee!.unit).toBe(TOKEN);
+    expect(adaRun.remainder[TOKEN]).toBe(1_000_000_000_000n - 2_400_000n);
+    expectConserved(adaRun.inputs, adaRun.outputs);
+
+    await refused(
+      preparePayrollFunding(args({ fee: { address: FEE_ADDRESS, amount: 5n * ADA, unit: TOKEN } })),
+      "INSUFFICIENT_TREASURY_FUNDS",
+    );
   });
 
   it("funds a token run: the token in each output, its ADA as the deposit, a token fee with its min-ADA", async () => {

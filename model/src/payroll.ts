@@ -37,8 +37,16 @@ export const PayrollFundingRequest = Type.Object({
   memberIds: Type.Array(Uuid, { minItems: 1 }),
   /** Off-chain name of the run, e.g. "Salaries 2027". */
   label: Type.Optional(Type.String({ maxLength: 120 })),
+  /** The asset the Khoom fee is paid in, one of `FeeUnits`; by default the run's asset when priced, else ADA. */
+  feeUnit: Type.Optional(AssetUnit),
 });
 export type PayrollFundingRequest = Static<typeof PayrollFundingRequest>;
+
+/** The assets the Khoom fee can be paid in, ADA first; empty when this server charges no fee. */
+export const FeeUnits = Type.Object({
+  units: Type.Array(AssetUnit),
+});
+export type FeeUnits = Static<typeof FeeUnits>;
 
 /** Taking back what is left of a payroll into the treasury that funded it. */
 export const ReclaimRequest = Type.Object({
@@ -46,10 +54,12 @@ export const ReclaimRequest = Type.Object({
 });
 export type ReclaimRequest = Static<typeof ReclaimRequest>;
 
-/** The Khoom fee of a run (PRD §11): a price hypothesis, paid in the run's asset. */
+/** The Khoom fee of a run (PRD §11): a price hypothesis, paid in ADA or a priced token. */
 export const PayrollFee = Type.Object({
   address: Address,
-  /** In the run's asset, smallest unit. */
+  /** The asset it is paid in. Absent on runs proposed before the choice existed: the run's asset. */
+  unit: Type.Optional(AssetUnit),
+  /** In `unit`, smallest unit. */
   amount: Quantity,
   /** The same in USD, two decimals: "38.40". */
   usd: Type.String({ pattern: "^[0-9]+\\.[0-9]{2}$" }),

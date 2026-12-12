@@ -252,3 +252,19 @@ export const periodHref = (organizationId: string, payrollId: string) =>
 
 export const reclaimHref = (organizationId: string, payrollId: string) =>
   `${periodHref(organizationId, payrollId)}/reclaim`;
+
+/**
+ * The asset the Khoom fee of a run or a drop in `assetUnit` is paid in, among `feeUnits` (the
+ * server's, ADA first): the one picked when the server still prices it, else the payouts' own
+ * asset when priced, else the first, ADA. Undefined when the server charges no fee: the request
+ * then leaves it out.
+ */
+export function feeUnitFor(
+  feeUnits: readonly string[],
+  assetUnit: string,
+  picked: string | null,
+): string | undefined {
+  if (picked && feeUnits.includes(picked)) return picked;
+  if (feeUnits.includes(assetUnit)) return assetUnit;
+  return feeUnits[0];
+}

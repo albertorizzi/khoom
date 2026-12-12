@@ -14,6 +14,7 @@ import type { DropSchedule, OrganizationSummary, TreasuryAccount } from "@khoom/
 import { CalendarRange, FileSpreadsheet, Landmark, Loader2, Upload } from "lucide-react";
 import Link from "next/link";
 import { type ChangeEvent, type FormEvent, type ReactNode, useRef, useState } from "react";
+import { FeeAssetField } from "@/components/payroll/FeeAssetField";
 import { DropSummary } from "@/components/rewards/DropSummary";
 import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
 import { ProposerWallet } from "@/components/transactions/PaymentFlow";
@@ -35,11 +36,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAccountBalance, useAccounts } from "@/hooks/api/use-accounts-api";
-import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import { useAssetFormat, useFeeUnits } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { errorMessage } from "@/lib/errors";
-import { isPayDate, todayUtc } from "@/lib/payroll";
+import { feeUnitFor, isPayDate, todayUtc } from "@/lib/payroll";
 import {
   csvLinesAt,
   csvRowCount,
@@ -150,6 +151,8 @@ function DropFlow({
   const [unlocksInput, setUnlocksInput] = useState("4");
   const [everyMonths, setEveryMonths] = useState<DropSchedule["everyMonths"]>(3);
   const [label, setLabel] = useState("");
+  /** The fee asset picked; null keeps the default (`feeUnitFor`). */
+  const [feePick, setFeePick] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   /** The CSV the last review was asked with: the lines an error names are lines of this text. */
   const [sentCsv, setSentCsv] = useState<string | null>(null);
@@ -163,8 +166,11 @@ function DropFlow({
   const units = dropAssets(balance.data?.availableAssets);
   const unit = units.includes(chosenUnit) ? chosenUnit : "lovelace";
   const available = balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity;
+  const feeUnits = useFeeUnits().data?.units ?? [];
+  const feeUnit = feeUnitFor(feeUnits, unit, feePick);
   const format = useAssetFormat([
     ...units,
+    ...feeUnits,
     ...(flow.reviewed?.preview.summary.kind === "reward_funding"
       ? flow.reviewed.preview.summary.treasuryDebit.map((one) => one.unit)
       : []),
@@ -233,7 +239,7 @@ function DropFlow({
     flow.review({
       kind: "reward_funding",
       ...approvers.body,
-      request: { unit, csv, schedule, label: label.trim() },
+      request: { unit, csv, schedule, label: label.trim(), feeUnit },
     });
   };
 
@@ -405,24 +411,42 @@ function DropFlow({
                   </Field>
                 </div>
 
-                <Field data-invalid={touched && labelError ? true : undefined}>
-                  <FieldLabel htmlFor="drop-label">Name</FieldLabel>
-                  <Input
-                    id="drop-label"
-                    value={label}
-                    maxLength={120}
-                    placeholder="Q1 contributors"
-                    aria-invalid={touched && labelError ? true : undefined}
-                    onChange={(event) => setLabel(event.target.value)}
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <Field data-invalid={touched && labelError ? true : undefined}>
+                    <FieldLabel htmlFor="drop-label">Name</FieldLabel>
+                    <Input
+                      id="drop-label"
+                      value={label}
+                      maxLength={120}
+                      placeholder="Q1 contributors"
+                      aria-invalid={touched && labelError ? true : undefined}
+                      onChange={(event) => setLabel(event.target.value)}
+                    />
+                    {touched && labelError ? (
+                      <FieldError>{labelError}</FieldError>
+                    ) : (
+                      <FieldDescription>
+                        Your team and the recipients see it in Khoom. It is not written on chain.
+                      </FieldDescription>
+                    )}
+                  </Field>
+                  <FeeAssetField
+                    id="drop-fee-asset"
+                    units={feeUnits}
+                    value={feeUnit}
+                    onChange={setFeePick}
+                    available={
+                      feeUnit && balance.data
+                        ? assetAmount({
+                            unit: feeUnit,
+                            quantity:
+                              balance.data.availableAssets.find((one) => one.unit === feeUnit)
+                                ?.quantity ?? "0",
+                          })
+                        : null
+                    }
                   />
-                  {touched && labelError ? (
-                    <FieldError>{labelError}</FieldError>
-                  ) : (
-                    <FieldDescription>
-                      Your team and the recipients see it in Khoom. It is not written on chain.
-                    </FieldDescription>
-                  )}
-                </Field>
+                </div>
               </FieldGroup>
             </SectionPanel>
           </Section>

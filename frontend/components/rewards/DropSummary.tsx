@@ -49,7 +49,9 @@ export function DropSummary({
   rewardsLabel?: string;
 }) {
   const { fee, unit } = summary;
-  const assetAmount = useAssetFormat([unit]).amount;
+  // Paid in its own asset, which may not be the one of the payouts.
+  const feeUnit = fee?.unit ?? unit;
+  const assetAmount = useAssetFormat([unit, feeUnit]).amount;
   const payrolls = payrollCount(summary);
   const note = decimalsNote(summary);
 
@@ -109,7 +111,7 @@ export function DropSummary({
               {fee ? (
                 <>
                   <span className="font-medium tabular-nums">
-                    {assetAmount({ unit, quantity: fee.amount })}
+                    {assetAmount({ unit: feeUnit, quantity: fee.amount })}
                   </span>{" "}
                   <span className="text-muted-foreground tabular-nums">
                     (${fee.usd}, flat per drop)

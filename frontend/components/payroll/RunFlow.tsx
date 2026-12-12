@@ -13,6 +13,7 @@ import type { Member, OrganizationSummary, TreasuryAccount } from "@khoom/model"
 import { CalendarRange, Landmark, Loader2, Users } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { FeeAssetField } from "@/components/payroll/FeeAssetField";
 import { RunSummary } from "@/components/payroll/PayrollSummaries";
 import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
 import { ProposerWallet } from "@/components/transactions/PaymentFlow";
@@ -36,7 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAccountBalance, useAccounts } from "@/hooks/api/use-accounts-api";
-import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import { useAssetFormat, useFeeUnits } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
 import { useMembers } from "@/hooks/api/use-organizations-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
@@ -44,6 +45,7 @@ import { errorMessage } from "@/lib/errors";
 import { shortAddress } from "@/lib/format";
 import {
   discountFor,
+  feeUnitFor,
   isPayDate,
   MAX_MONTHS,
   MONTH_PICKS,
@@ -158,6 +160,8 @@ function RunFlow({
   const [firstPayday, setFirstPayday] = useState(today);
   const [monthsInput, setMonthsInput] = useState("1");
   const [label, setLabel] = useState("");
+  /** The fee asset picked; null keeps the default (`feeUnitFor`). */
+  const [feePick, setFeePick] = useState<string | null>(null);
   /** Employees unticked; everyone eligible is ticked by default, whatever the asset. */
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [touched, setTouched] = useState(false);
@@ -167,6 +171,8 @@ function RunFlow({
   const flow = useProposalFlow(path);
   const balance = useAccountBalance(account?.id);
   const approvers = useApproverChoice(account);
+  const feeUnits = useFeeUnits().data?.units ?? [];
+  const feeUnit = feeUnitFor(feeUnits, unit, feePick);
 
   const { eligible, excluded } = useMemo(() => runCandidates(members, unit), [members, unit]);
   const ticked = eligible.filter((member) => !unticked.has(member.id));
@@ -176,6 +182,7 @@ function RunFlow({
   const available = balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity;
   const assetAmount = useAssetFormat([
     ...units,
+    ...feeUnits,
     unit,
     ...(balance.data?.availableAssets.map((one) => one.unit) ?? []),
     ...(flow.reviewed?.preview.summary.kind === "payroll_funding"
@@ -216,6 +223,7 @@ function RunFlow({
         months,
         memberIds: ticked.map((member) => member.id),
         label: label.trim() || undefined,
+        feeUnit,
       },
     });
   };
@@ -368,19 +376,37 @@ function RunFlow({
                   </Field>
                 </div>
 
-                <Field>
-                  <FieldLabel htmlFor="run-label">Name (optional)</FieldLabel>
-                  <Input
-                    id="run-label"
-                    value={label}
-                    maxLength={120}
-                    placeholder="Salaries 2027"
-                    onChange={(event) => setLabel(event.target.value)}
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="run-label">Name (optional)</FieldLabel>
+                    <Input
+                      id="run-label"
+                      value={label}
+                      maxLength={120}
+                      placeholder="Salaries 2027"
+                      onChange={(event) => setLabel(event.target.value)}
+                    />
+                    <FieldDescription>
+                      For your team and your employees, in Khoom. It is not written on chain.
+                    </FieldDescription>
+                  </Field>
+                  <FeeAssetField
+                    id="run-fee-asset"
+                    units={feeUnits}
+                    value={feeUnit}
+                    onChange={setFeePick}
+                    available={
+                      feeUnit && balance.data
+                        ? assetAmount({
+                            unit: feeUnit,
+                            quantity:
+                              balance.data.availableAssets.find((one) => one.unit === feeUnit)
+                                ?.quantity ?? "0",
+                          })
+                        : null
+                    }
                   />
-                  <FieldDescription>
-                    For your team and your employees, in Khoom. It is not written on chain.
-                  </FieldDescription>
-                </Field>
+                </div>
               </FieldGroup>
             </SectionPanel>
           </Section>

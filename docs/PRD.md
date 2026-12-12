@@ -369,7 +369,7 @@ invitations             org_id, chain, key, roles, salary fields, status, accept
 
 **Who pays:** the organization. **When:** each time it funds payroll.
 
-- A fee per payroll month, paid in the payroll currency (stablecoin or ADA) to a Khoom address as an extra output of the funding transaction.
+- A fee per payroll month, paid to a Khoom address as an extra output of the funding transaction, in ADA or a listed stablecoin (on preprod: tUSDM, USDCx), as the proposer picks. By default it is the payroll currency when listed, else ADA, which every treasury holds (decided 12 Dec).
 - **Prepaying lowers the fee:** funding 3, 6 or 12 months in one transaction costs less per month. Teams that prepay lock in their payroll and never miss a payday.
 - Price hypothesis, to validate: **USD 2 per month + USD 0.20 per employee**, with −20% for 6 months prepaid and −35% for 12. A 20-person team pays USD 6 a month, or about USD 47 a year if prepaid: less than one failed manual payment costs in time.
 - Reward drops: a flat fee per drop, whatever its size (hypothesis: USD 20).

@@ -76,7 +76,7 @@ import {
   userWallets,
 } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { dropFee, type FeeConfig, payrollFee } from "../payroll/fee.ts";
+import { chooseFeeUnit, dropFee, type FeeConfig, payrollFee } from "../payroll/fee.ts";
 import { payrollRootOf } from "../payroll/store.ts";
 import {
   type PayrollFundingIntent,
@@ -594,6 +594,19 @@ async function prepareSettingsChange(
 /** Today's date in UTC, `YYYY-MM-DD`. */
 const todayUtc = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 
+/** The asset the fee is paid in (`chooseFeeUnit`), or a 400 for one with no USD price. */
+function requireFeeUnit(fee: FeeConfig | null, assetUnit: string, requested?: string): string {
+  const unit = chooseFeeUnit(fee, assetUnit, requested);
+  if (unit === null) {
+    throw apiError(
+      400,
+      "INVALID_FEE_ASSET",
+      "The Khoom fee cannot be paid in this asset: pick ADA or a listed stablecoin.",
+    );
+  }
+  return unit;
+}
+
 /**
  * Prepares a payroll run for review (PAYROLL-PLAN §2): one payroll output per month for the
  * chosen employees, all paid in `unit`, then the Khoom fee, then the treasury's change. The
@@ -654,7 +667,8 @@ async function preparePayrollFundingProposal(
       amount: BigInt(m.salaryQuantity!),
     };
   });
-  const priced = payrollFee(fee, request.unit, request.months, employees.length);
+  const feeUnit = requireFeeUnit(fee, request.unit, request.feeUnit);
+  const priced = payrollFee(fee, feeUnit, request.months, employees.length);
 
   let prepared: Awaited<ReturnType<typeof preparePayrollFunding>>;
   try {
@@ -665,7 +679,7 @@ async function preparePayrollFundingProposal(
       firstPayday: request.firstPayday,
       months: request.months,
       employees,
-      fee: priced ? { address: priced.address, amount: priced.amount } : null,
+      fee: priced ? { address: priced.address, amount: priced.amount, unit: priced.unit } : null,
       utxos: ctx.utxos,
       reserved: ctx.reserved,
       networkId: chain.networkId,
@@ -708,6 +722,7 @@ async function preparePayrollFundingProposal(
       priced && prepared.fee
         ? {
             address: priced.address,
+            unit: priced.unit,
             amount: priced.amount.toString(),
             usd: priced.usd,
             usdPerMonth: priced.usdPerMonth,
@@ -751,11 +766,13 @@ async function preparePayrollFundingProposal(
       months: request.months,
       memberIds: request.memberIds,
       label,
+      feeUnit,
     },
     periods,
     fee: priced
       ? {
           address: priced.address,
+          unit: priced.unit,
           amount: priced.amount.toString(),
           usd: priced.usd,
           discount: priced.discount,
@@ -797,7 +814,8 @@ async function prepareRewardFundingProposal(
   const { decimals } = await chainGuard(() =>
     resolveAssetInfo(chain, fee?.usdTokens ?? {}, request.unit),
   );
-  const priced = dropFee(fee, request.unit);
+  const feeUnit = requireFeeUnit(fee, request.unit, request.feeUnit);
+  const priced = dropFee(fee, feeUnit);
 
   let prepared: Awaited<ReturnType<typeof prepareDropFunding>>;
   let rows: ReturnType<typeof parseRewardCsv>;
@@ -809,7 +827,7 @@ async function prepareRewardFundingProposal(
       unit: request.unit,
       rows,
       schedule: request.schedule,
-      fee: priced ? { address: priced.address, amount: priced.amount } : null,
+      fee: priced ? { address: priced.address, amount: priced.amount, unit: priced.unit } : null,
       utxos: ctx.utxos,
       reserved: ctx.reserved,
       networkId: chain.networkId,
@@ -863,6 +881,7 @@ async function prepareRewardFundingProposal(
       priced && prepared.fee
         ? {
             address: priced.address,
+            unit: priced.unit,
             amount: priced.amount.toString(),
             usd: priced.usd,
             accompanyingLovelace: prepared.fee.accompanyingLovelace.toString(),
@@ -895,6 +914,7 @@ async function prepareRewardFundingProposal(
       decimals,
       recipients: prepared.recipients,
       total: prepared.total.toString(),
+      feeUnit,
     },
     periods: prepared.drops.map((d) => ({
       claimAfter: d.claimAfter.toString(),
@@ -909,7 +929,12 @@ async function prepareRewardFundingProposal(
       })),
     })),
     fee: priced
-      ? { address: priced.address, amount: priced.amount.toString(), usd: priced.usd }
+      ? {
+          address: priced.address,
+          unit: priced.unit,
+          amount: priced.amount.toString(),
+          usd: priced.usd,
+        }
       : null,
     settingsRef,
     settingsDatum: ctx.settingsUtxo.output.plutusData ?? "",

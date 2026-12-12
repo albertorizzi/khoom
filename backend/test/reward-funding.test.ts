@@ -67,6 +67,7 @@ describe("the drop fee", () => {
     const config = { address: FEE_ADDRESS, adaUsd: "0.50", usdTokens: { [TOKEN]: 6 } };
     expect(dropFee(config, "lovelace")).toEqual({
       address: FEE_ADDRESS,
+      unit: "lovelace",
       amount: 40n * ADA,
       usd: "20.00",
     });

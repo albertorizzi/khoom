@@ -1,4 +1,4 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { type AssetFormat, assetFormat } from "@/lib/assets";
 import { queries } from "@/network/queries";
@@ -28,4 +28,9 @@ export function useAssetFormat(units: Iterable<string | null | undefined>): Asse
     const [decimals, asking] = JSON.parse(key) as [Record<string, number>, string[]];
     return assetFormat(decimals, new Set(asking));
   }, [key]);
+}
+
+/** The assets the Khoom fee can be paid in, ADA first; empty when the server charges none. */
+export function useFeeUnits() {
+  return useQuery({ ...queries.assets.feeUnits(), meta: { silent: true } });
 }

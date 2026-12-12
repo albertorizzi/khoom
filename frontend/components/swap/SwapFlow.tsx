@@ -44,7 +44,14 @@ import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { errorMessage } from "@/lib/errors";
-import { DEFAULT_SLIPPAGE, percent, SLIPPAGE_CHOICES, swapShare, swapTokens } from "@/lib/swap";
+import {
+  DEFAULT_SLIPPAGE,
+  percent,
+  SLIPPAGE_CHOICES,
+  swapShare,
+  swapShortfall,
+  swapTokens,
+} from "@/lib/swap";
 import { assetLabel, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
@@ -72,12 +79,20 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
     BigInt(balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity ?? "0");
   const available = held(unitIn);
   const quantity = format.parse(unitIn, amount);
+  const shortfall =
+    quantity === null || !balance.data
+      ? null
+      : swapShortfall(unitIn, BigInt(quantity), available, held("lovelace"));
   const amountError =
     quantity === null
       ? format.inputRule(unitIn)
-      : balance.data && BigInt(quantity) > available
-        ? `The treasury has ${format.amount({ unit: unitIn, quantity: available.toString() })} available.`
-        : null;
+      : shortfall?.kind === "order_ada"
+        ? `The order also takes 4 ADA (batcher fee and deposit), and the treasury has ${format.amount({ unit: "lovelace", quantity: held("lovelace").toString() })} available.`
+        : shortfall?.kind === "amount"
+          ? unitIn === "lovelace"
+            ? `You can swap up to ${format.amount({ unit: unitIn, quantity: shortfall.max.toString() })}: the order also takes 4 ADA, its batcher fee and deposit.`
+            : `The treasury has ${format.amount({ unit: unitIn, quantity: available.toString() })} available.`
+          : null;
   const valid = !!token && !amountError && !!balance.data && purpose.trim().length <= 120;
 
   const flip = () => {

@@ -44,6 +44,31 @@ export function swapShare(unitIn: string, available: bigint, share: "half" | "ma
   return amount > 0n ? amount : null;
 }
 
+/**
+ * Why the treasury cannot pay a swap of `quantity` of `unitIn`, or null when it can. The order
+ * takes `ORDER_ADA` besides the amount, whichever way the swap goes: swapping ADA, at most
+ * `available - ORDER_ADA` (what Max gives); swapping a token, the token's balance and 4 ADA.
+ * `lovelace` is the treasury's available ADA.
+ */
+export type SwapShortfall =
+  /** More than can be swapped: `max` is the most that can. */
+  | { kind: "amount"; max: bigint }
+  /** Not enough ADA for the order's own 4 ADA. */
+  | { kind: "order_ada" };
+
+export function swapShortfall(
+  unitIn: string,
+  quantity: bigint,
+  available: bigint,
+  lovelace: bigint,
+): SwapShortfall | null {
+  // Swapping ADA needs something left after the order's 4 ADA; a token needs the 4 ADA themselves.
+  const short = unitIn === "lovelace" ? lovelace <= ORDER_ADA : lovelace < ORDER_ADA;
+  if (short) return { kind: "order_ada" };
+  const max = swapShare(unitIn, available, "max") ?? 0n;
+  return quantity > max ? { kind: "amount", max } : null;
+}
+
 /** The swap form of a treasury. */
 export const newSwapHref = (path: TreasuryPath) =>
   `/o/${path.organizationId}/treasury/${path.accountId}/swap`;

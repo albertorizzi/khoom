@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TUSDM_PREPROD } from "./assets";
-import { newSwapHref, percent, swapShare, swapTokens } from "./swap";
+import { newSwapHref, percent, swapShare, swapShortfall, swapTokens } from "./swap";
 
 describe("swaps", () => {
   it("offers tUSDM on preprod only", () => {
@@ -22,6 +22,19 @@ describe("swaps", () => {
     expect(swapShare(TUSDM_PREPROD, 9n, "max")).toBe(9n);
     expect(swapShare(TUSDM_PREPROD, 9n, "half")).toBe(4n);
     expect(swapShare(TUSDM_PREPROD, 1n, "half")).toBeNull();
+  });
+
+  it("refuses an amount the order's 4 ADA would push past the balance", () => {
+    const ada = 200_000_000n;
+    expect(swapShortfall("lovelace", 196_000_000n, ada, ada)).toBeNull();
+    expect(swapShortfall("lovelace", 196_000_001n, ada, ada)).toEqual({
+      kind: "amount",
+      max: 196_000_000n,
+    });
+    expect(swapShortfall("lovelace", 1n, 4_000_000n, 4_000_000n)).toEqual({ kind: "order_ada" });
+    expect(swapShortfall(TUSDM_PREPROD, 9n, 9n, 4_000_000n)).toBeNull();
+    expect(swapShortfall(TUSDM_PREPROD, 10n, 9n, ada)).toEqual({ kind: "amount", max: 9n });
+    expect(swapShortfall(TUSDM_PREPROD, 9n, 9n, 3_999_999n)).toEqual({ kind: "order_ada" });
   });
 
   it("links to a treasury's swap form", () => {

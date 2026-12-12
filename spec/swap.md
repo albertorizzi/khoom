@@ -69,6 +69,19 @@ priceImpactBps = (spot − expectedOut) · 10000 / spot,  spot = in·reserveOut 
 Slippage is 1 to 1,000 basis points (0.01% to 10%, `INVALID_SLIPPAGE`). A swap
 whose minimum is 0 is refused (`SWAP_TOO_SMALL`).
 
+### The live quote
+
+While the proposer types the amount, the form shows what the pool pays for it:
+`GET /api/swaps/quote?unitIn&unitOut&amountIn&slippageBps`, for any signed-in
+user. The backend finds the pool and prices the swap exactly as above, with
+the same errors, and answers the quote with the pool UTxO it read. Nothing is
+built, reserved or stored, and the treasury's funds are not checked: the
+review does that.
+
+The live quote is only shown. The order is priced again when the swap is
+reviewed, from the pool as it is then, and that review is what the signers
+approve.
+
 ## The order output
 
 - **Address:** the order address, enterprise (no stake part).

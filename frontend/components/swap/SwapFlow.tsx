@@ -10,7 +10,7 @@
 
 import type { TreasuryAccount } from "@khoom/model";
 import { ArrowLeftRight, Loader2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import {
   SwapAmount,
   SwapArrow,
@@ -43,9 +43,17 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
+import { useSwapQuote } from "@/hooks/api/use-swaps-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { errorMessage } from "@/lib/errors";
-import { DEFAULT_SLIPPAGE, percent, SLIPPAGE_CHOICES, swapShare, swapTokens } from "@/lib/swap";
+import {
+  DEFAULT_SLIPPAGE,
+  percent,
+  SLIPPAGE_CHOICES,
+  swapShare,
+  swapShortfall,
+  swapTokens,
+} from "@/lib/swap";
 import { assetLabel, treasuryHref } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 
@@ -63,6 +71,9 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
   const [token, setToken] = useState(tokens[0] ?? "");
   const [direction, setDirection] = useState<Direction>("buy");
   const [amount, setAmount] = useState("");
+  // The amount the live quote is asked for: the typed one, 400 ms after the last keystroke.
+  const [quotedAmount, setQuotedAmount] = useState("");
+  const quoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [slippage, setSlippage] = useState<number>(DEFAULT_SLIPPAGE);
   const [purpose, setPurpose] = useState("");
   const [touched, setTouched] = useState(false);
@@ -74,27 +85,57 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
     BigInt(balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity ?? "0");
   const available = held(unitIn);
   const quantity = format.parse(unitIn, amount);
+  const shortfall =
+    quantity === null || !balance.data
+      ? null
+      : swapShortfall(unitIn, BigInt(quantity), available, held("lovelace"));
   const amountError =
     quantity === null
       ? format.inputRule(unitIn)
-      : balance.data && BigInt(quantity) > available
-        ? `The treasury has ${format.amount({ unit: unitIn, quantity: available.toString() })} available.`
-        : null;
+      : shortfall?.kind === "order_ada"
+        ? `The order also takes 4 ADA (batcher fee and deposit), and the treasury has ${format.amount({ unit: "lovelace", quantity: held("lovelace").toString() })} available.`
+        : shortfall?.kind === "amount"
+          ? unitIn === "lovelace"
+            ? `You can swap up to ${format.amount({ unit: unitIn, quantity: shortfall.max.toString() })}: the order also takes 4 ADA, its batcher fee and deposit.`
+            : `The treasury has ${format.amount({ unit: unitIn, quantity: available.toString() })} available.`
+          : null;
   const valid =
     !!token && !amountError && !!balance.data && purpose.trim().length <= 120 && approvers.complete;
 
+  const quotedQuantity = format.parse(unitIn, quotedAmount);
+  const quote = useSwapQuote(
+    token && quotedQuantity !== null
+      ? { unitIn, unitOut, amountIn: quotedQuantity, slippageBps: slippage }
+      : null,
+  );
+  // The quote on screen: the last one for this pair, kept while the next one is read.
+  const shown =
+    quantity !== null && quote.data?.unitIn === unitIn && quote.data.unitOut === unitOut
+      ? quote.data
+      : null;
+  const settling =
+    !!shown && (shown.amountIn !== quantity || shown.slippageBps !== slippage || quote.isFetching);
+  const quoteError = quantity !== null && amount === quotedAmount && quote.isError;
+
+  /** Sets the amount; the quote follows 400 ms later, or at once (`now`) for a whole value. */
+  const changeAmount = (next: string, now = false) => {
+    setAmount(next);
+    clearTimeout(quoteTimer.current);
+    if (now) setQuotedAmount(next);
+    else quoteTimer.current = setTimeout(() => setQuotedAmount(next), 400);
+  };
   const flip = () => {
     setDirection(direction === "buy" ? "sell" : "buy");
-    setAmount("");
+    changeAmount("", true);
     setTouched(false);
   };
   const pickToken = (next: string) => {
     setToken(next);
-    setAmount("");
+    changeAmount("", true);
   };
   const fill = (share: "half" | "max") => {
     const quantity = swapShare(unitIn, available, share);
-    if (quantity !== null) setAmount(format.toInput(unitIn, quantity.toString()));
+    if (quantity !== null) changeAmount(format.toInput(unitIn, quantity.toString()), true);
   };
 
   const submit = (event: FormEvent) => {
@@ -200,7 +241,7 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
                         placeholder="0.0"
                         aria-invalid={touched && amountError ? true : undefined}
                         aria-describedby="swap-amount-note"
-                        onChange={(event) => setAmount(event.target.value)}
+                        onChange={(event) => changeAmount(event.target.value)}
                         className="w-full min-w-0 bg-transparent text-3xl font-semibold tracking-tight tabular-nums outline-none placeholder:text-muted-foreground/50 sm:text-4xl"
                       />
                     }
@@ -237,7 +278,16 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
                   </div>
                   <SwapSide
                     label="You receive"
-                    amount={<SwapAmount muted>0.0</SwapAmount>}
+                    amount={
+                      <SwapAmount
+                        muted={!shown}
+                        className={cn("transition-opacity", settling && "opacity-50")}
+                      >
+                        {shown
+                          ? format.figure({ unit: unitOut, quantity: shown.expectedOut })
+                          : "0.0"}
+                      </SwapAmount>
+                    }
                     token={
                       direction === "buy" ? (
                         <TokenSelect tokens={tokens} value={token} onChange={pickToken} />
@@ -250,7 +300,29 @@ export function SwapFlow({ account }: { account: TreasuryAccount }) {
                         ? format.amount({ unit: unitOut, quantity: held(unitOut).toString() })
                         : "…"
                     }
-                    note="Priced from the Minswap pool on the review."
+                    note={
+                      <span
+                        aria-live="polite"
+                        className={quoteError ? "text-destructive" : undefined}
+                      >
+                        {quoteError ? (
+                          errorMessage(quote.error)
+                        ) : shown ? (
+                          <>
+                            At least{" "}
+                            <span className="font-medium text-foreground tabular-nums">
+                              {format.amount({ unit: unitOut, quantity: shown.minimumReceive })}
+                            </span>{" "}
+                            with {percent(shown.slippageBps)} slippage. Price impact{" "}
+                            {percent(shown.priceImpactBps)}.
+                          </>
+                        ) : quantity !== null ? (
+                          "Reading the Minswap pool…"
+                        ) : (
+                          "Priced from the Minswap pool as you type."
+                        )}
+                      </span>
+                    }
                   />
                 </div>
                 {balance.isError ? (

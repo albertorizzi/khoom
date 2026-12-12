@@ -1,7 +1,7 @@
 // A Minswap V2 swap through the API (spec/swap.md): the pool read from the chain, the quote, the
 // order as the first approved output, and the whole proposal built, signed and confirmed like any
 // treasury spend. Same treasury and fake chain as the payroll tests.
-import type { SwapSummary, TransactionDetail, TransactionPreview } from "@khoom/model";
+import type { SwapQuote, SwapSummary, TransactionDetail, TransactionPreview } from "@khoom/model";
 import { deserialiseHex, MINSWAP_V2_PREPROD, quoteSwap, readPool } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
@@ -145,6 +145,67 @@ describe("an open swap", SLOW, () => {
     expect(detail.approvalMode).toBe("open");
     // A 1-of-1: the proposer alone fills the group.
     expect(detail.phase).toBe("ready_to_build");
+  });
+});
+
+const quoteUrl = (q: Record<string, string | number>) =>
+  `/api/swaps/quote?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}`;
+
+describe("the live quote", SLOW, () => {
+  it("prices both directions with the pool, as the review does", async () => {
+    const s = await withPool();
+    await using _ = s.harness;
+    const { purpose: _purpose, ...query } = buy();
+    const res = await send(s.app, "GET", quoteUrl(query), s.cookie);
+    expect(res.statusCode, res.body).toBe(200);
+    const quote = quoteSwap(readPool(pool)!, "lovelace", 100n * ADA, 100);
+    expect(res.json() as SwapQuote).toMatchObject({
+      pool: pool.input,
+      unitIn: "lovelace",
+      unitOut: TUSDM,
+      amountIn: (100n * ADA).toString(),
+      expectedOut: quote.expectedOut.toString(),
+      minimumReceive: quote.minimumReceive.toString(),
+      slippageBps: 100,
+      poolFeeBps: 30,
+      priceImpactBps: quote.priceImpactBps,
+    });
+
+    const sell = await send(
+      s.app,
+      "GET",
+      quoteUrl({ unitIn: TUSDM, unitOut: "lovelace", amountIn: 50_000_000, slippageBps: 50 }),
+      s.cookie,
+    );
+    expect(sell.statusCode, sell.body).toBe(200);
+    const back = quoteSwap(readPool(pool)!, TUSDM, 50_000_000n, 50);
+    expect((sell.json() as SwapQuote).expectedOut).toBe(back.expectedOut.toString());
+    expect((sell.json() as SwapQuote).unitOut).toBe("lovelace");
+  });
+
+  it("answers with the review's errors, and only to a signed-in user", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const query = { unitIn: "lovelace", unitOut: TUSDM, amountIn: 100_000_000, slippageBps: 100 };
+    const noPool = await send(s.app, "GET", quoteUrl(query), s.cookie);
+    expect(noPool.statusCode).toBe(422);
+    expect(noPool.json().code).toBe("NO_POOL");
+    const tokens = await send(
+      s.app,
+      "GET",
+      quoteUrl({ ...query, unitIn: TUSDM, unitOut: `${"70".repeat(28)}55534443` }),
+      s.cookie,
+    );
+    expect(tokens.json().code).toBe("INVALID_SWAP");
+    const slippage = await send(s.app, "GET", quoteUrl({ ...query, slippageBps: 5_000 }), s.cookie);
+    expect(slippage.statusCode).toBe(400);
+    const anonymous = await send(s.app, "GET", quoteUrl(query), "");
+    expect(anonymous.statusCode).toBe(401);
+
+    s.chain.utxos.set(MINSWAP_V2_PREPROD.poolAddress, [pool]);
+    const dust = await send(s.app, "GET", quoteUrl({ ...query, amountIn: 1 }), s.cookie);
+    expect(dust.statusCode).toBe(422);
+    expect(dust.json().code).toBe("SWAP_TOO_SMALL");
   });
 });
 

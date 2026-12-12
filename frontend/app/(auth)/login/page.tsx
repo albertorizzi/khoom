@@ -9,6 +9,15 @@ import { Button } from "@/components/ui/button";
 import { WalletPicker } from "@/components/wallets/WalletPicker";
 import { SIGN_IN_MESSAGE, useSignIn } from "@/hooks/api/use-auth-api";
 import { useWallets } from "@/hooks/use-wallets";
+
+const VISIBLE_WALLET_IDS = [
+  "cardano:eternl",
+  "cardano:lace",
+  "evm:io.metamask",
+  "btc:xverse",
+  "btc:unisat",
+];
+
 export default function LoginPage() {
   // Someone already signed in has nothing to do here. The guard is in the page and not in
   // the layout: see `app/(private)/(shell)/layout.tsx`. Where a *fresh* sign-in lands is decided by
@@ -94,6 +103,7 @@ function SignIn() {
 
           <WalletPicker
             entries={wallets ?? undefined}
+            visibleWalletIds={VISIBLE_WALLET_IDS}
             discovering={wallets === null}
             onSelect={(entry) => signIn.mutate(entry)}
             pending={

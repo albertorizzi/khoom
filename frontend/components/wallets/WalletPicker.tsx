@@ -41,6 +41,7 @@ const TABS = CHAINS.map((chain) => ({ value: chain, label: CHAIN_STYLE[chain].la
 
 export function WalletPicker({
   entries = KNOWN_WALLETS,
+  visibleWalletIds,
   onSelect,
   /** The wallet a sign-in is running with, and what it is waiting for. */
   pending,
@@ -48,6 +49,7 @@ export function WalletPicker({
   discovering = false,
 }: {
   entries?: WalletEntry[];
+  visibleWalletIds?: readonly string[];
   onSelect?: (entry: WalletEntry) => void;
   pending?: { entryId: string; note: string } | null;
   discovering?: boolean;
@@ -58,9 +60,9 @@ export function WalletPicker({
   const shown = useMemo(
     () =>
       entries
-        .filter((w) => w.chain === tab)
+        .filter((w) => w.chain === tab && (!visibleWalletIds || visibleWalletIds.includes(w.id)))
         .sort((a, b) => Number(b.installed) - Number(a.installed)),
-    [tab, entries],
+    [tab, entries, visibleWalletIds],
   );
 
   return (

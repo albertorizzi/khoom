@@ -84,6 +84,27 @@ Bitcoin keys only sign messages; treasury transactions and funds remain on Carda
 
 ## Development
 
+### Edit the pitch in FigCraft
+
+With FigCraft installed, run from the repository root:
+
+```bash
+npm run pitch
+```
+
+This opens `docs/pitch/khoom-pitch.figcraft` with the MCP control port set to
+`7979`. Automation can read the repository and write to `docs/pitch/` and the
+system temporary directory. All project paths resolve from the checkout, so
+the command works regardless of where each teammate keeps the repository.
+
+On macOS, the launcher looks in `/Applications` and `~/Applications`; otherwise
+it uses `figcraft` (`FigCraft.exe` on Windows) from `PATH`. For a custom install
+or control port, set `FIGCRAFT_BIN` or `FIGCRAFT_PORT`, for example on macOS/Linux:
+
+```bash
+FIGCRAFT_BIN="/path/to/FigCraft" FIGCRAFT_PORT=7980 npm run pitch
+```
+
 ### Frontend and backend tooling
 
 The frontend uses Next.js App Router, Tailwind CSS 4, shadcn/ui (Radix Luma,

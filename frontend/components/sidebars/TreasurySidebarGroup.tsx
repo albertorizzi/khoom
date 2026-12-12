@@ -34,7 +34,7 @@ export function TreasurySidebarGroup({
     <SidebarGroup>
       <SidebarGroupLabel className="pr-8">Treasuries</SidebarGroupLabel>
       {organization.roles.isAdmin ? (
-        <SidebarGroupAction asChild>
+        <SidebarGroupAction className="text-sidebar-foreground/70 [&>svg]:size-3" asChild>
           <Link href={`/o/${organization.id}/treasury/new`} title="Create treasury">
             <Plus aria-hidden="true" />
             <span className="sr-only">Create treasury</span>

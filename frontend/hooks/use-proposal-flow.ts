@@ -39,11 +39,11 @@ export function useProposalFlow(path: { organizationId: string; accountId: strin
       },
     });
 
-  /** Reviews a request with the default approvers. */
+  /** Reviews a request, preserving an explicit approver choice when provided. */
   const review = (body: PreviewTransaction) => {
     setStale(false);
     create.reset();
-    run(withApprovers(body));
+    run(body);
   };
 
   /** Reviews the same request again with these approvers. */

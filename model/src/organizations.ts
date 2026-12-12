@@ -4,6 +4,7 @@
 //   GET  /api/organizations/:id                               → OrganizationSummary     (members)
 //   GET  /api/organizations/:id/members                       → Member[]                (members)
 //   POST /api/organizations/:id/invitations                   CreateInvitation → Invitation (admins)
+//   PATCH /api/organizations/:id/invitations/:invitationId    CreateInvitation → Invitation (admins; replaces pending link)
 //   GET  /api/organizations/:id/invitations                   → Invitation[]            (admins)
 //   POST /api/organizations/:id/invitations/:invitationId/revoke → Invitation          (admins)
 //   GET  /api/invitations                                     → Invitation[]  (pending, for my wallets)
@@ -76,9 +77,9 @@ export const Member = Type.Object({
   userId: Type.Union([Uuid, Type.Null()]),
   displayName: DisplayName,
   roles: Roles,
-  /** Set for signers. */
+  /** Verified signing key, retained when the organization signer role is disabled. */
   signer: Type.Union([SignerKey, Type.Null()]),
-  /** Where payroll pays an employee. */
+  /** Verified payroll address, retained when the employee role is disabled. */
   payoutAddress: Type.Union([Address, Type.Null()]),
   salary: Type.Union([Salary, Type.Null()]),
   twitter: Type.Union([Handle, Type.Null()]),

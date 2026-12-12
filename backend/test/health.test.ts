@@ -15,6 +15,47 @@ describe("GET /api/health", () => {
   });
 });
 
+describe("browser requests", () => {
+  it.each(["PATCH", "DELETE"])(
+    "allows authenticated %s preflight requests from the dApp",
+    async (method) => {
+      await using harness = await testApp();
+      const origin = "http://localhost:3000";
+      const res = await harness.app.inject({
+        method: "OPTIONS",
+        url: "/api/organizations/00000000-0000-4000-8000-000000000001/members/00000000-0000-4000-8000-000000000002",
+        headers: {
+          origin,
+          "access-control-request-method": method,
+          "access-control-request-headers": "content-type",
+        },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(res.headers["access-control-allow-origin"]).toBe(origin);
+      expect(res.headers["access-control-allow-credentials"]).toBe("true");
+      const allowedMethods = String(res.headers["access-control-allow-methods"])
+        .split(",")
+        .map((value) => value.trim());
+      expect(allowedMethods).toContain(method);
+      expect(res.headers["access-control-allow-headers"]).toBe("content-type");
+    },
+  );
+
+  it("keeps other origins outside the allowed dApp origins", async () => {
+    await using harness = await testApp();
+    const res = await harness.app.inject({
+      method: "OPTIONS",
+      url: "/api/organizations",
+      headers: {
+        origin: "https://unrelated.example",
+        "access-control-request-method": "PATCH",
+        "access-control-request-headers": "content-type",
+      },
+    });
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});
+
 describe("error handler", () => {
   it("answers an unknown route with an ApiError body", async () => {
     const app = await build();

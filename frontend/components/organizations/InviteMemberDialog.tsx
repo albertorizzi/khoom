@@ -23,7 +23,7 @@
 // On success the dialog does not close: the link is the point of the whole exercise, and
 // Khoom sends nothing — the admin has to copy it.
 
-import type { Chain, CreateInvitation } from "@khoom/model";
+import type { Chain, CreateInvitation, Invitation } from "@khoom/model";
 import { Check, Copy, Send, UserPlus } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -56,7 +56,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { ChainGlyph } from "@/components/wallets/ChainGlyph";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
-import { useInvite } from "@/hooks/api/use-organizations-api";
+import { useInvite, useReplaceInvitation } from "@/hooks/api/use-organizations-api";
 import { salaryOptions } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
 import { assetLabel } from "@/lib/treasury";
@@ -77,13 +77,25 @@ export function InviteMemberDialog({
   organizationId,
   open,
   onOpenChange,
+  initialValues,
+  replacing,
 }: {
   organizationId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Existing members can accept another invitation to verify an additional role's wallet. */
+  initialValues?: Partial<CreateInvitation>;
+  replacing?: Invitation;
 }) {
   const invite = useInvite(organizationId);
-  const { reset } = invite;
+  const replace = useReplaceInvitation(organizationId);
+  const mutation = replacing ? replace : invite;
+  const initialSalary = initialValues?.salary;
+  // An existing salary keeps its asset, even one this network no longer offers for new salaries.
+  const salaryUnits =
+    initialSalary && !SALARY_UNITS.includes(initialSalary.unit)
+      ? [...SALARY_UNITS, initialSalary.unit]
+      : SALARY_UNITS;
   const addressId = useId();
   const nameId = useId();
   const salaryId = useId();
@@ -91,16 +103,22 @@ export function InviteMemberDialog({
   const adminId = useId();
   const employeeId = useId();
 
-  const [chain, setChain] = useState<Chain>("cardano");
-  const [address, setAddress] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [isSigner, setIsSigner] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [isEmployee, setIsEmployee] = useState(false);
-  const [salary, setSalary] = useState("");
-  const [salaryUnit, setSalaryUnit] = useState("lovelace");
+  const [chain, setChain] = useState<Chain>(initialValues?.chain ?? "cardano");
+  const [address, setAddress] = useState(initialValues?.address ?? "");
+  const [displayName, setDisplayName] = useState(initialValues?.displayName ?? "");
+  const [isSigner, setIsSigner] = useState(initialValues?.roles?.isSigner ?? true);
+  const [isAdmin, setIsAdmin] = useState(initialValues?.roles?.isAdmin ?? false);
+  const [isEmployee, setIsEmployee] = useState(initialValues?.roles?.isEmployee ?? false);
+  // null until the amount is edited: an existing salary is shown once its decimals are known.
+  const [typedSalary, setSalary] = useState<string | null>(initialSalary ? null : "");
+  const [salaryUnit, setSalaryUnit] = useState(initialSalary?.unit ?? "lovelace");
   // A token's decimals come from the API (its CIP-68 datum): 50 tUSDM is typed as 50.
-  const format = useAssetFormat(SALARY_UNITS);
+  const format = useAssetFormat(salaryUnits);
+  const salary =
+    typedSalary ??
+    (initialSalary && format.decimals(initialSalary.unit) !== undefined
+      ? format.toInput(initialSalary.unit, initialSalary.quantity)
+      : "");
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -118,6 +136,7 @@ export function InviteMemberDialog({
 
   /** A dialog that closes and reopens starts clean, the link included. */
   function change(next: boolean) {
+    if (mutation.isPending) return;
     if (!next) {
       setAddress("");
       setDisplayName("");
@@ -128,7 +147,8 @@ export function InviteMemberDialog({
       setIsAdmin(false);
       setIsSigner(true);
       setIsEmployee(false);
-      reset();
+      invite.reset();
+      replace.reset();
     }
     onOpenChange(next);
   }
@@ -140,14 +160,18 @@ export function InviteMemberDialog({
       roles: { isAdmin, isSigner: signer, isEmployee: employee },
       displayName: displayName.trim(),
       ...(employee && quantity ? { salary: { unit: salaryUnit, quantity } } : {}),
+      ...(initialValues?.twitter ? { twitter: initialValues.twitter } : {}),
+      ...(initialValues?.discord ? { discord: initialValues.discord } : {}),
     };
-    invite.mutate(body, {
-      onSuccess: (invitation) => {
+    const options = {
+      onSuccess: (invitation: Invitation) => {
         setLink(`${window.location.origin}/invite/${invitation.id}`);
         setAddress("");
         setSalary("");
       },
-    });
+    };
+    if (replacing) replace.mutate({ invitationId: replacing.id, body }, options);
+    else invite.mutate(body, options);
   }
 
   return (
@@ -164,29 +188,39 @@ export function InviteMemberDialog({
                 setTimeout(() => setCopied(false), 1400);
               });
             }}
-            onAnother={() => {
-              setLink(null);
-              setDisplayName("");
-              setIsAdmin(false);
-              setIsSigner(true);
-              setIsEmployee(false);
-              reset();
-            }}
+            onAnother={
+              replacing || initialValues
+                ? undefined
+                : () => {
+                    setLink(null);
+                    setDisplayName("");
+                    setIsAdmin(false);
+                    setIsSigner(true);
+                    setIsEmployee(false);
+                    invite.reset();
+                    replace.reset();
+                  }
+            }
             onClose={() => change(false)}
           />
         ) : (
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (ready && !invite.isPending) submit();
+              if (ready && !mutation.isPending) submit();
             }}
             className="flex min-w-0 flex-col gap-5"
           >
             <DialogHeader>
-              <DialogTitle>Invite someone</DialogTitle>
+              <DialogTitle>
+                {replacing ? `Edit invitation for ${replacing.displayName}` : "Invite someone"}
+              </DialogTitle>
               <DialogDescription>
-                An invitation belongs to a wallet, not to a person: whoever accepts it has to hold
-                that wallet. Khoom sends nothing — you get a link to pass on.
+                {replacing
+                  ? "Saving revokes the old link and creates a new invitation. Share the new link so they can accept the updated roles."
+                  : initialValues
+                    ? "Ask this member to accept while signed in to the same account. If using another wallet, they must link it to their account first."
+                    : "An invitation belongs to a wallet: whoever accepts it has to hold that wallet. You get a link to pass on."}
               </DialogDescription>
             </DialogHeader>
 
@@ -234,7 +268,7 @@ export function InviteMemberDialog({
                 spellCheck={false}
                 autoComplete="off"
                 className="font-mono text-xs"
-                aria-invalid={invite.isError || undefined}
+                aria-invalid={mutation.isError || undefined}
                 required
               />
               <p className="text-xs text-pretty text-muted-foreground">
@@ -329,7 +363,7 @@ export function InviteMemberDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {SALARY_UNITS.map((unit) => (
+                      {salaryUnits.map((unit) => (
                         <SelectItem key={unit} value={unit}>
                           {assetLabel(unit)}
                         </SelectItem>
@@ -345,9 +379,9 @@ export function InviteMemberDialog({
               </div>
             ) : null}
 
-            {invite.isError ? (
+            {mutation.isError ? (
               <p role="alert" className="text-sm text-destructive">
-                {errorMessage(invite.error)}
+                {errorMessage(mutation.error)}
               </p>
             ) : null}
 
@@ -356,17 +390,21 @@ export function InviteMemberDialog({
                 type="button"
                 variant="ghost"
                 onClick={() => change(false)}
-                disabled={invite.isPending}
+                disabled={mutation.isPending}
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={!ready || invite.isPending}
-                aria-busy={invite.isPending}
+                disabled={!ready || mutation.isPending}
+                aria-busy={mutation.isPending}
               >
                 <Send data-icon="inline-start" aria-hidden="true" />
-                {invite.isPending ? "Creating…" : "Create invitation"}
+                {mutation.isPending
+                  ? "Saving…"
+                  : replacing
+                    ? "Save invitation"
+                    : "Create invitation"}
               </Button>
             </DialogFooter>
           </form>
@@ -389,7 +427,7 @@ function Done({
   copied: boolean;
   displayName: string;
   onCopy: () => void;
-  onAnother: () => void;
+  onAnother?: () => void;
   onClose: () => void;
 }) {
   return (
@@ -423,10 +461,12 @@ function Done({
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onAnother}>
-          <UserPlus data-icon="inline-start" aria-hidden="true" />
-          Invite another
-        </Button>
+        {onAnother ? (
+          <Button type="button" variant="ghost" onClick={onAnother}>
+            <UserPlus data-icon="inline-start" aria-hidden="true" />
+            Invite another
+          </Button>
+        ) : null}
         <Button type="button" onClick={onClose}>
           Done
         </Button>

@@ -14,7 +14,7 @@
 import { type Static, Type } from "typebox";
 import { AssetAmount } from "./accounts.ts";
 import { Address, AssetUnit, IsoDateTime, Lovelace, Quantity, TxHash, Uuid } from "./common.ts";
-import { Salary } from "./organizations.ts";
+import { Roles, Salary } from "./organizations.ts";
 import { WalletContext } from "./transactions.ts";
 
 /** A UTxO as `<txHash>#<index>`. A payroll's id is the UTxO its funding created. */
@@ -203,9 +203,15 @@ export const CreateClaim = Type.Object({
 });
 export type CreateClaim = Static<typeof CreateClaim>;
 
-/** What an admin changes on a member. Payout addresses stay the employee's to set. */
+/** Organization roles and profile. Verified signing keys and payout addresses stay fixed. */
 export const UpdateMember = Type.Object(
-  { salary: Type.Union([Salary, Type.Null()]) },
-  { additionalProperties: false },
+  {
+    displayName: Type.Optional(Type.String({ minLength: 1, maxLength: 80, pattern: "\\S" })),
+    roles: Type.Optional(Type.Object(Roles.properties, { additionalProperties: false })),
+    salary: Type.Optional(Type.Union([Salary, Type.Null()])),
+    twitter: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 80 }), Type.Null()])),
+    discord: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 80 }), Type.Null()])),
+  },
+  { additionalProperties: false, minProperties: 1 },
 );
 export type UpdateMember = Static<typeof UpdateMember>;

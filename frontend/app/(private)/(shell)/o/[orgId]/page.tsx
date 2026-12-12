@@ -1,21 +1,13 @@
 "use client";
 
-// The organization's home: what is set up, and what is missing.
-//
-// It is a checklist rather than a wizard because the steps genuinely span days and other
-// people: inviting co-signers is done when *they* accept, which is not something a wizard can
-// wait for. Each step reads from data the page already has — roles, the treasury count, the
-// members and the pending invitations — so nothing here is a stored "onboarding step" that
-// could drift from the truth.
-
 import type { Member, OrganizationSummary } from "@khoom/model";
-import { Check, Coins, Landmark, type LucideIcon, Receipt, Users } from "lucide-react";
+import { Check, Landmark, type LucideIcon, Receipt, Users } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
+import { EmployeeOverview } from "@/components/organizations/EmployeeOverview";
 import { OperationalOverview } from "@/components/organizations/OperationalOverview";
-import { RoleChips } from "@/components/organizations/RoleChips";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
@@ -72,15 +64,6 @@ function steps(organization: OrganizationSummary, members: Member[] | undefined)
       blocked: !hasTreasury,
       href: admin ? at("payroll") : undefined,
     },
-    {
-      icon: Coins,
-      title: "Reward your community",
-      description:
-        "A CSV of any size becomes one transaction: one UTxO per unlock date, and recipients claim their own part as it vests.",
-      done: false,
-      blocked: !hasTreasury,
-      href: admin ? at("rewards") : undefined,
-    },
   ];
 }
 
@@ -100,82 +83,101 @@ export default function OrganizationPage() {
     <div className="flex flex-col gap-6">
       <PageHero
         title={organization.name}
-        description="Treasury, payroll and rewards for this team. Every outflow goes through the same approval by the people who hold the keys."
-        actions={<RoleChips roles={organization.roles} />}
+        description={
+          organization.roles.isAdmin || organization.roles.isSigner
+            ? "Your team’s treasury activity and payments, in one place."
+            : "Your salary, upcoming paydays and team, in one place."
+        }
+        actions={
+          organization.roles.isAdmin && treasuryCount > 0 ? (
+            <Button asChild>
+              <Link href={`/o/${organization.id}/payroll/new`}>Run payroll</Link>
+            </Button>
+          ) : undefined
+        }
       />
 
-      <OperationalOverview organizationId={organization.id} isAdmin={organization.roles.isAdmin} />
+      {organization.roles.isAdmin || organization.roles.isSigner ? (
+        <OperationalOverview
+          organizationId={organization.id}
+          isAdmin={organization.roles.isAdmin}
+        />
+      ) : (
+        <EmployeeOverview organizationId={organization.id} />
+      )}
 
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: "easeOut" }}
-      >
-        <Section>
-          <SectionHeader
-            title="Team setup"
-            count={`${done} of ${list.length} ready`}
-            action={
-              organization.roles.isAdmin ? (
-                <Button variant="ghost" size="sm" asChild>
-                  <Link href={`/o/${organization.id}/members`}>
-                    {pending.length ? `${pending.length} invitations pending` : "Manage team"}
-                  </Link>
-                </Button>
-              ) : undefined
-            }
-          />
-          <SectionPanel divided={false}>
-            <details open={treasuryCount === 0}>
-              <summary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground">
-                Setup checklist
-              </summary>
-              <div className="divide-y divide-border/60">
-                {list.map((step) => (
-                  <SectionRow
-                    key={step.title}
-                    href={step.blocked ? undefined : step.href}
-                    disabled={step.blocked}
-                  >
-                    <span
-                      className={cn(
-                        "grid size-7 shrink-0 place-items-center rounded-full",
-                        step.done
-                          ? "bg-primary text-primary-foreground"
-                          : "border border-dashed border-border text-muted-foreground",
-                      )}
+      {organization.roles.isAdmin && treasuryCount === 0 ? (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, ease: "easeOut" }}
+        >
+          <Section>
+            <SectionHeader
+              title="Team setup"
+              count={`${done} of ${list.length} ready`}
+              action={
+                organization.roles.isAdmin ? (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href={`/o/${organization.id}/members`}>
+                      {pending.length ? `${pending.length} invitations pending` : "Manage team"}
+                    </Link>
+                  </Button>
+                ) : undefined
+              }
+            />
+            <SectionPanel divided={false}>
+              <details open={treasuryCount === 0}>
+                <summary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground">
+                  Setup checklist
+                </summary>
+                <div className="divide-y divide-border/60">
+                  {list.map((step) => (
+                    <SectionRow
+                      key={step.title}
+                      href={step.blocked ? undefined : step.href}
+                      disabled={step.blocked}
                     >
-                      {step.done ? (
-                        <Check aria-hidden="true" className="size-3.5" />
-                      ) : (
-                        <step.icon aria-hidden="true" className="size-3.5" />
-                      )}
-                    </span>
-
-                    <span className="min-w-0 flex-1 space-y-0.5">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">{step.title}</span>
-                        {step.blocked ? (
-                          <Badge variant="outline" className="text-muted-foreground">
-                            Needs the step above
-                          </Badge>
-                        ) : null}
+                      <span
+                        className={cn(
+                          "grid size-7 shrink-0 place-items-center rounded-full",
+                          step.done
+                            ? "bg-primary text-primary-foreground"
+                            : "border border-dashed border-border text-muted-foreground",
+                        )}
+                      >
+                        {step.done ? (
+                          <Check aria-hidden="true" className="size-3.5" />
+                        ) : (
+                          <step.icon aria-hidden="true" className="size-3.5" />
+                        )}
                       </span>
-                      {isPending ? (
-                        <Skeleton className="h-3.5 w-3/4" />
-                      ) : (
-                        <span className="block text-xs text-pretty text-muted-foreground">
-                          {step.description}
+
+                      <span className="min-w-0 flex-1 space-y-0.5">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">{step.title}</span>
+                          {step.blocked ? (
+                            <Badge variant="outline" className="text-muted-foreground">
+                              Needs the step above
+                            </Badge>
+                          ) : null}
                         </span>
-                      )}
-                    </span>
-                  </SectionRow>
-                ))}
-              </div>
-            </details>
-          </SectionPanel>
-        </Section>
-      </motion.div>
+                        {isPending ? (
+                          <Skeleton className="h-3.5 w-3/4" />
+                        ) : (
+                          <span className="block text-xs text-pretty text-muted-foreground">
+                            {step.description}
+                          </span>
+                        )}
+                      </span>
+                    </SectionRow>
+                  ))}
+                </div>
+              </details>
+            </SectionPanel>
+          </Section>
+        </motion.div>
+      ) : null}
     </div>
   );
 }

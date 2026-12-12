@@ -22,6 +22,7 @@ import {
   toLedgerAssets,
   valueOf as utxoValue,
 } from "@khoom/off-chain";
+import { guard } from "@meshsdk/core";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { build } from "../chain/builder.ts";
 import { ChainError, chainGuard } from "../chain/errors.ts";
@@ -301,23 +302,32 @@ export async function createClaim(
   const validUntilSlot = chain.builder.slotAt(until, "down");
 
   const payerWallet = await freeWallet(db, input.wallet);
+  const payerKey = fromBech32(payerWallet.changeAddress).payment;
+  if (payerKey.type !== "key") {
+    throw apiError(400, "INVALID_WALLET", "The wallet's change address must have a payment key.");
+  }
   const payrollAddress = fromBech32(payroll.address);
   let built: Awaited<ReturnType<typeof build>>;
   try {
     built = await build(
       chain,
-      payrollClaim({
-        script: payrollScript(),
-        payroll: live,
-        payrollRef: liveRef,
-        terms: state.terms,
-        planned,
-        rootAfter,
-        rest,
-        validFromSlot,
-        validUntilSlot,
-        networkId: chain.networkId,
-      }),
+      [
+        ...payrollClaim({
+          script: payrollScript(),
+          payroll: live,
+          payrollRef: liveRef,
+          terms: state.terms,
+          planned,
+          rootAfter,
+          rest,
+          validFromSlot,
+          validUntilSlot,
+          networkId: chain.networkId,
+        }),
+        // The last claim can pay its fee from the released deposit, leaving only
+        // collateral for the wallet. Lace needs this key explicitly in the body.
+        guard.pubKey({ keyHash: payerKey.hash }),
+      ],
       payerWallet,
     );
   } catch (error) {

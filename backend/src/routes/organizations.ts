@@ -15,6 +15,7 @@ import {
 } from "@khoom/model";
 import { and, desc, eq } from "drizzle-orm";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { invitationMatchKey } from "../auth/address.ts";
 import { invitations, members, organizations, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
@@ -39,6 +40,31 @@ function checkSalary(isEmployee: boolean, salary: Salary | null | undefined): vo
   if (salary && BigInt(salary.quantity) === 0n) {
     throw apiError(400, "SALARY_ZERO", "A salary must be more than zero.");
   }
+}
+
+function invitationFields(body: CreateInvitation, network: Network) {
+  if (body.roles.isAdmin && !body.roles.isSigner) {
+    throw apiError(
+      400,
+      "ADMIN_MUST_SIGN",
+      "An admin is always a signer: invite them with both roles.",
+    );
+  }
+  const matchKey = invitationMatchKey(body.chain, body.address, body.roles, network);
+  checkSalary(body.roles.isEmployee, body.salary);
+  return {
+    chain: body.chain,
+    address: body.address,
+    matchKey,
+    isAdmin: body.roles.isAdmin ?? false,
+    isSigner: body.roles.isSigner,
+    isEmployee: body.roles.isEmployee,
+    displayName: body.displayName,
+    twitter: body.twitter ?? null,
+    discord: body.discord ?? null,
+    salaryUnit: body.salary?.unit ?? null,
+    salaryQuantity: body.salary?.quantity ?? null,
+  };
 }
 
 export const organizationRoutes: FastifyPluginAsyncTypebox<{
@@ -150,11 +176,22 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
     },
   );
 
-  // An admin sets an employee's salary (M5.1); runs snapshot it, so a change applies to the next
-  // run only. The payout address is not here: it is the employee's, from their invitation.
+  // Organization roles do not change a treasury's settings. Keep the verified keys and payout
+  // address when a role is disabled: existing treasuries and funded payrolls still use them.
   app.patch(
     "/api/organizations/:id/members/:memberId",
     {
+      // Check the original body before Fastify strips additional properties. Otherwise a
+      // forbidden wallet-only edit becomes an empty patch after validation.
+      preValidation: async (request) => {
+        if (!Value.Check(UpdateMember, request.body)) {
+          throw apiError(
+            400,
+            "BAD_REQUEST",
+            "Provide valid member profile fields, roles or salary. Signing keys and payout addresses cannot be edited.",
+          );
+        }
+      },
       schema: {
         params: MemberParams,
         body: UpdateMember,
@@ -162,25 +199,112 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
       },
     },
     async (request) => {
-      await requireMembership(db, request.params.id, sessionUserId(request), { admin: true });
-      const [row] = await db
-        .select()
-        .from(members)
-        .where(
-          and(
-            eq(members.id, request.params.memberId),
-            eq(members.organizationId, request.params.id),
-          ),
-        );
-      if (!row) throw apiError(404, "MEMBER_NOT_FOUND", "There is no such member.");
-      const { salary } = request.body;
-      if (salary) checkSalary(row.isEmployee, salary);
-      const [updated] = await db
-        .update(members)
-        .set({ salaryUnit: salary?.unit ?? null, salaryQuantity: salary?.quantity ?? null })
-        .where(eq(members.id, row.id))
-        .returning();
-      return toMember(updated as typeof row);
+      return db.transaction(async (tx) => {
+        // Serialize edits in this organization, including two admins demoting each other.
+        await tx
+          .select({ id: organizations.id })
+          .from(organizations)
+          .where(eq(organizations.id, request.params.id))
+          .for("update");
+        await requireMembership(tx, request.params.id, sessionUserId(request), { admin: true });
+        const [row] = await tx
+          .select()
+          .from(members)
+          .where(
+            and(
+              eq(members.id, request.params.memberId),
+              eq(members.organizationId, request.params.id),
+            ),
+          );
+        if (!row) throw apiError(404, "MEMBER_NOT_FOUND", "There is no such member.");
+        const { salary, roles, displayName, twitter, discord } = request.body;
+        let payoutAddress = row.payoutAddress;
+        if (roles) {
+          if (roles.isAdmin && !roles.isSigner) {
+            throw apiError(400, "ADMIN_MUST_SIGN", "An admin is always a signer.");
+          }
+          if (!roles.isSigner && !roles.isEmployee) {
+            throw apiError(400, "ROLE_REQUIRED", "Keep at least one role for the member.");
+          }
+          if (roles.isSigner && (!row.signerType || !row.signerKey)) {
+            throw apiError(
+              409,
+              "SIGNER_INVITATION_REQUIRED",
+              "Invite their wallet as a signer so they can verify their signing key.",
+            );
+          }
+          if (roles.isEmployee && !payoutAddress) {
+            // A registered Cardano signer has already proved this wallet at sign-in.
+            if (row.userId && row.signerType === "cardano" && row.signerKey) {
+              const [wallet] = await tx
+                .select()
+                .from(userWallets)
+                .where(
+                  and(
+                    eq(userWallets.userId, row.userId),
+                    eq(userWallets.chain, "cardano"),
+                    eq(userWallets.key, row.signerKey),
+                  ),
+                );
+              if (wallet) {
+                invitationMatchKey(
+                  "cardano",
+                  wallet.address,
+                  { isSigner: false, isEmployee: true },
+                  opts.network,
+                );
+                payoutAddress = wallet.address;
+              }
+            }
+            if (!payoutAddress) {
+              throw apiError(
+                409,
+                "EMPLOYEE_INVITATION_REQUIRED",
+                "Invite their Cardano wallet as an employee to verify where payroll pays them.",
+              );
+            }
+          }
+          if (row.isAdmin && !roles.isAdmin) {
+            const admins = await tx
+              .select({ id: members.id })
+              .from(members)
+              .where(
+                and(eq(members.organizationId, row.organizationId), eq(members.isAdmin, true)),
+              );
+            if (admins.length === 1) {
+              throw apiError(
+                409,
+                "LAST_ADMIN",
+                "Assign another admin before removing the last admin role.",
+              );
+            }
+          }
+        }
+        const isEmployee = roles?.isEmployee ?? row.isEmployee;
+        if (salary) checkSalary(isEmployee, salary);
+        const [updated] = await tx
+          .update(members)
+          .set({
+            ...(displayName !== undefined && { displayName: displayName.trim() }),
+            ...(roles && {
+              isAdmin: roles.isAdmin,
+              isSigner: roles.isSigner,
+              isEmployee: roles.isEmployee,
+            }),
+            ...(twitter !== undefined && { twitter }),
+            ...(discord !== undefined && { discord }),
+            ...(payoutAddress !== row.payoutAddress && { payoutAddress }),
+            ...(!isEmployee || salary !== undefined
+              ? {
+                  salaryUnit: isEmployee ? (salary?.unit ?? null) : null,
+                  salaryQuantity: isEmployee ? (salary?.quantity ?? null) : null,
+                }
+              : {}),
+          })
+          .where(eq(members.id, row.id))
+          .returning();
+        return toMember(updated as typeof row);
+      });
     },
   );
 
@@ -194,32 +318,13 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
       const { organization } = await requireMembership(db, request.params.id, userId, {
         admin: true,
       });
-      const { body } = request;
-      if (body.roles.isAdmin && !body.roles.isSigner) {
-        throw apiError(
-          400,
-          "ADMIN_MUST_SIGN",
-          "An admin is always a signer: invite them with both roles.",
-        );
-      }
-      const matchKey = invitationMatchKey(body.chain, body.address, body.roles, opts.network);
-      checkSalary(body.roles.isEmployee, body.salary);
+      const fields = invitationFields(request.body, opts.network);
 
       const [row] = await db
         .insert(invitations)
         .values({
           organizationId: organization.id,
-          chain: body.chain,
-          address: body.address,
-          matchKey,
-          isAdmin: body.roles.isAdmin ?? false,
-          isSigner: body.roles.isSigner,
-          isEmployee: body.roles.isEmployee,
-          displayName: body.displayName,
-          twitter: body.twitter ?? null,
-          discord: body.discord ?? null,
-          salaryUnit: body.salary?.unit ?? null,
-          salaryQuantity: body.salary?.quantity ?? null,
+          ...fields,
           invitedBy: userId,
         })
         // The partial unique index allows one pending invitation per wallet.
@@ -232,6 +337,54 @@ export const organizationRoutes: FastifyPluginAsyncTypebox<{
           "That wallet already has a pending invitation here. Revoke it to send another.",
         );
       }
+      return toInvitation(row, organization.name, opts.domain);
+    },
+  );
+
+  // A changed invitation gets a fresh id and acceptance message. The old link cannot accept
+  // stale roles, even when acceptance races the edit; either transaction wins, never both.
+  app.patch(
+    "/api/organizations/:id/invitations/:invitationId",
+    { schema: { params: InvitationParams, body: CreateInvitation, response: { 200: Invitation } } },
+    async (request) => {
+      const userId = sessionUserId(request);
+      const { organization } = await requireMembership(db, request.params.id, userId, {
+        admin: true,
+      });
+      const fields = invitationFields(request.body, opts.network);
+      const row = await db.transaction(async (tx) => {
+        const [revoked] = await tx
+          .update(invitations)
+          .set({ status: "revoked", decidedBy: userId, decidedAt: new Date() })
+          .where(
+            and(
+              eq(invitations.id, request.params.invitationId),
+              eq(invitations.organizationId, organization.id),
+              eq(invitations.status, "pending"),
+            ),
+          )
+          .returning();
+        if (!revoked) {
+          throw apiError(409, "INVITATION_CLOSED", "Only a pending invitation can be edited.");
+        }
+        const [created] = await tx
+          .insert(invitations)
+          .values({
+            organizationId: organization.id,
+            invitedBy: userId,
+            ...fields,
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!created) {
+          throw apiError(
+            409,
+            "ALREADY_INVITED",
+            "That wallet already has a pending invitation here.",
+          );
+        }
+        return created;
+      });
       return toInvitation(row, organization.name, opts.domain);
     },
   );

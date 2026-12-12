@@ -10,8 +10,8 @@
 // interchangeable: a signing key approves spends, a payout address receives salary, and the
 // same person may have both on different wallets.
 //
-// Read-only on purpose. Changing a signer is a treasury proposal that needs M approvals
-// (R4), not an edit here, and the API has no route to change a salary yet.
+// Organization roles and salaries can be edited by admins. Treasury signer settings still
+// change through a proposal with M approvals (R4).
 
 import type { Member } from "@khoom/model";
 import { Check, Copy, PenLine, ShieldCheck, Wallet } from "lucide-react";
@@ -83,21 +83,33 @@ function Copyable({
 export function MemberDetailDialog({
   member,
   onOpenChange,
+  onEdit,
+  onEditSalary,
 }: {
   /** The member to show, or null when the dialog is closed. */
   member: Member | null;
   onOpenChange: (open: boolean) => void;
+  onEdit?: () => void;
+  onEditSalary?: () => void;
 }) {
   return (
     <Dialog open={member !== null} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100svh-4rem)] overflow-y-auto scroll-slim sm:max-w-lg">
-        {member ? <Detail member={member} /> : null}
+        {member ? <Detail member={member} onEdit={onEdit} onEditSalary={onEditSalary} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Detail({ member }: { member: Member }) {
+function Detail({
+  member,
+  onEdit,
+  onEditSalary,
+}: {
+  member: Member;
+  onEdit?: () => void;
+  onEditSalary?: () => void;
+}) {
   const format = useAssetFormat([member.salary?.unit]);
   const joined = new Date(member.createdAt).toLocaleDateString(undefined, {
     day: "numeric",
@@ -189,10 +201,17 @@ function Detail({ member }: { member: Member }) {
       ) : null}
 
       <DialogFooter>
-        <p className="mr-auto text-xs text-pretty text-muted-foreground">
-          Changing a signer is a treasury proposal that needs the other signers&apos; approval, not
-          an edit here.
-        </p>
+        {onEditSalary && member.roles.isEmployee ? (
+          <Button variant="outline" onClick={onEditSalary}>
+            Edit salary
+          </Button>
+        ) : null}
+        {onEdit ? (
+          <Button onClick={onEdit}>
+            <PenLine data-icon="inline-start" aria-hidden="true" />
+            Edit member
+          </Button>
+        ) : null}
       </DialogFooter>
     </div>
   );

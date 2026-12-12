@@ -68,7 +68,11 @@ export async function buildApp({
   const { domain, secureCookie } = site(origins);
 
   // With credentials a wildcard origin is refused by browsers, so the list is explicit.
-  await app.register(cors, { origin: origins, credentials: true });
+  await app.register(cors, {
+    origin: origins,
+    credentials: true,
+    methods: ["GET", "HEAD", "POST", "PATCH", "DELETE"],
+  });
   await app.register(cookie);
 
   app.decorate("db", db);

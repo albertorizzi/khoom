@@ -1,8 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@/network/errors";
 import { errorMessage, errorNotice } from "./errors";
+import { WALLET_ERROR_MESSAGE, WalletError, walletErrorMessage } from "./wallets/types";
 
 describe("errorNotice", () => {
+  it("keeps the wallet's failure detail in both error displays", () => {
+    const message = "No collateral is set. Set collateral in your wallet's settings.";
+    const error = new WalletError("failed", message);
+    expect(errorMessage(error)).toBe(message);
+    expect(walletErrorMessage(error)).toBe(message);
+  });
+
+  it("falls back when a wallet failure carries no detail", () => {
+    expect(errorMessage(new WalletError("failed", "  "))).toBe(WALLET_ERROR_MESSAGE.failed);
+  });
+
+  it("keeps a dismissed request distinct from a wallet failure", () => {
+    expect(errorMessage(new WalletError("refused", "User declined"))).toBe(
+      WALLET_ERROR_MESSAGE.refused,
+    );
+  });
+
   it("names every refusal of the treasury and transaction routes", () => {
     for (const code of [
       "NOT_AN_ADMIN",

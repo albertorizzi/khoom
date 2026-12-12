@@ -153,8 +153,12 @@ the usual statuses: `awaiting_signatures` → `submitted` → `confirmed`, or
    building, the backend checks that the chain holds the live UTxO with the
    recorded root, and `checkClaimBody` checks the built body.
 4. Fee inputs, collateral and change come from the beneficiary's wallet
-   (CIP-30 `getUtxos`, `getCollateral`, `getChangeAddress`). The
-   beneficiary signs with `signTx(cbor, true)`; the backend submits.
+   (CIP-30 `getUtxos`, `getCollateral`, `getChangeAddress`). The payment
+   key of the wallet's change address is also an explicit required signer.
+   This is needed even when the last claim's released min-ADA covers the
+   fee and the builder selects no ordinary wallet inputs: wallets must
+   recognise the key to sign without relying on collateral discovery alone.
+   The beneficiary signs with `signTx(cbor, true)`; the backend submits.
 5. On confirmation: `store.append({ kind: "claimed", spent, next, claimed, rootAfter, txHash })`,
    where `next` is the new payroll UTxO (`txHash#n`), or `null` if the trie
    is now empty.

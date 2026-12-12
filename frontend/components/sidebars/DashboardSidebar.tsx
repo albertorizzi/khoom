@@ -30,7 +30,6 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -67,7 +66,7 @@ function organizationItems(organization: OrganizationSummary): Item[] {
       href: `/o/${id}`,
       label: "Overview",
       icon: LayoutDashboard,
-      tooltip: "What is set up and what is missing",
+      tooltip: "Activity, payments and team overview",
     },
     { href: `/o/${id}/members`, label: "Members", icon: Users, tooltip: "People and invitations" },
     // Keep the general list alongside the direct links in the Treasuries group.
@@ -161,9 +160,8 @@ export function DashboardSidebar() {
 
       <SidebarSeparator />
 
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>{organization ? organization.name : "Personal"}</SidebarGroupLabel>
+      <SidebarContent className="gap-0">
+        <SidebarGroup className="pb-0">
           <SidebarGroupContent>
             <nav aria-label="Dashboard navigation">
               <SidebarMenu>

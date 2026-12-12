@@ -17,6 +17,8 @@ import {
 } from "@khoom/model";
 import { Loader2, Send } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
+import { AppLoading } from "@/components/loading/AppLoading";
+import { PaymentApprovers } from "@/components/transactions/PaymentApprovers";
 import {
   type PaymentAssetRow,
   PaymentAssets,
@@ -33,11 +35,11 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ConnectCardanoWallet } from "@/components/wallets/ConnectSigningWallet";
 import { useAccountBalance } from "@/hooks/api/use-accounts-api";
 import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useSession } from "@/hooks/api/use-auth-api";
+import { useMembers } from "@/hooks/api/use-organizations-api";
 import { useProposalFlow } from "@/hooks/use-proposal-flow";
 import { useSigningWallet } from "@/hooks/use-signing-wallet";
 import type { AssetFormat } from "@/lib/assets";
@@ -73,25 +75,50 @@ export function PaymentFlow({
   prefill: PaymentPrefill;
 }) {
   const format = useAssetFormat(prefillAssets(prefill).map((one) => one.unit));
+  const members = useMembers(account.organizationId);
+  const { data: session } = useSession();
+  const me = members.data?.find((member) => member.userId === session?.userId);
+  const proposer = account.settings.signers.find(
+    (signer) => signer.memberId === me?.id && signer.chain === "cardano",
+  );
   const ready = prefillAssets(prefill).every((one) => format.decimals(one.unit) !== undefined);
-  if (!ready) {
+  if (!ready || members.isPending) return <AppLoading label="Opening payment…" />;
+  if (members.isError || !proposer)
     return (
-      <div className="grid min-h-dvh place-items-center">
-        <Loader2 aria-label="Loading" className="size-5 animate-spin text-muted-foreground" />
-      </div>
+      <Section>
+        <SectionHeader title="Could not load approvers" />
+        <SectionPanel className="flex flex-col items-start gap-3 p-4">
+          <p role="alert" className="text-sm text-muted-foreground">
+            {members.isError
+              ? errorMessage(members.error)
+              : "Your Cardano signer could not be found in this treasury."}
+          </p>
+          <Button variant="outline" onClick={() => void members.refetch()}>
+            Try again
+          </Button>
+        </SectionPanel>
+      </Section>
     );
-  }
-  return <PaymentForm account={account} prefill={prefill} prefillFormat={format} />;
+  return (
+    <PaymentForm
+      account={account}
+      prefill={prefill}
+      prefillFormat={format}
+      proposerMemberId={proposer.memberId}
+    />
+  );
 }
 
 function PaymentForm({
   account,
   prefill,
   prefillFormat,
+  proposerMemberId,
 }: {
   account: TreasuryAccount;
   prefill: PaymentPrefill;
   prefillFormat: AssetFormat;
+  proposerMemberId: string;
 }) {
   const path = { organizationId: account.organizationId, accountId: account.id };
   const flow = useProposalFlow(path);
@@ -109,6 +136,7 @@ function PaymentForm({
     })),
   );
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("open");
+  const [approverMemberIds, setApproverMemberIds] = useState([proposerMemberId]);
   const [purpose, setPurpose] = useState(prefill.purpose ?? "");
   const [touched, setTouched] = useState(false);
 
@@ -129,7 +157,8 @@ function PaymentForm({
     !!balance.data &&
     !balance.isError &&
     rows.every((row) => !paymentAmountError(row, assets, format)) &&
-    purpose.trim().length <= 120;
+    purpose.trim().length <= 120 &&
+    (approvalMode === "open" || approverMemberIds.length === account.settings.threshold);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -138,6 +167,7 @@ function PaymentForm({
     flow.review({
       kind: "spend",
       approvalMode,
+      approverMemberIds: approvalMode === "selected" ? approverMemberIds : undefined,
       request: {
         recipient: recipient.trim(),
         assets: rows.map((row) => ({
@@ -180,11 +210,11 @@ function PaymentForm({
           >
             <ProposerWallet account={account} />
           </WhoPaysSection>
-          <ApproversSection flow={flow} preview={reviewed.preview} />
+          <ApproversSection flow={flow} preview={reviewed.preview} readOnly />
           <PublishBar flow={flow} what="this payment" />
         </>
       ) : (
-        <form onSubmit={submit} noValidate>
+        <form onSubmit={submit} noValidate className="flex flex-col gap-5">
           <Section>
             <SectionHeader
               icon={Send}
@@ -226,29 +256,6 @@ function PaymentForm({
                   </p>
                 ) : null}
                 <Field>
-                  <FieldLabel id="payment-approval-mode">Who can approve</FieldLabel>
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    value={approvalMode}
-                    aria-labelledby="payment-approval-mode"
-                    onValueChange={(value) => {
-                      if (value) setApprovalMode(value as ApprovalMode);
-                    }}
-                  >
-                    <ToggleGroupItem value="open">Open approval</ToggleGroupItem>
-                    <ToggleGroupItem value="selected">Selected approvers</ToggleGroupItem>
-                  </ToggleGroup>
-                  <FieldDescription>
-                    {approvalMode === "open"
-                      ? account.settings.threshold === 1
-                        ? "Your Cardano signature is enough. You prepare and sign this payment yourself."
-                        : `You remain the Cardano proposer. The first ${Math.max(0, account.settings.threshold - 1)} other verified participants fill the remaining places. Cardano participants then sign the final transaction.`
-                      : `Choose ${account.settings.threshold} approvers at review, including yourself. Everyone selected will be required.`}
-                  </FieldDescription>
-                </Field>
-
-                <Field>
                   <FieldLabel htmlFor="payment-purpose">Purpose (optional)</FieldLabel>
                   <Input
                     id="payment-purpose"
@@ -265,6 +272,18 @@ function PaymentForm({
               </FieldGroup>
             </SectionPanel>
           </Section>
+
+          <PaymentApprovers
+            signers={account.settings.signers}
+            threshold={account.settings.threshold}
+            proposerMemberId={proposerMemberId}
+            mode={approvalMode}
+            onModeChange={setApprovalMode}
+            selected={approverMemberIds}
+            onSelectionChange={setApproverMemberIds}
+            touched={touched}
+            disabled={flow.previewing}
+          />
 
           {flow.previewError ? (
             <p role="alert" className="mt-3 text-sm text-pretty text-destructive">

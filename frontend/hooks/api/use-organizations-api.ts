@@ -79,8 +79,18 @@ export function useRevokeInvitation(organizationId: string) {
   });
 }
 
+export function useReplaceInvitation(organizationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ invitationId, body }: { invitationId: string; body: CreateInvitation }) =>
+      client.organizations.replaceInvitation(organizationId, invitationId, body),
+    meta: { silent: true },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queries.organizations.all }),
+  });
+}
+
 /**
- * An admin changes a member's salary. Silent: the dialog shows the refusal next to the field.
+ * An admin changes a member's roles, profile or salary. The dialog shows any refusal.
  * Funded months keep the salary they were funded with; only the next run reads the new one.
  */
 export function useUpdateMember(organizationId: string) {
@@ -90,10 +100,14 @@ export function useUpdateMember(organizationId: string) {
     mutationFn: ({ memberId, body }: { memberId: string; body: UpdateMember }) =>
       client.organizations.updateMember(organizationId, memberId, body),
     meta: { silent: true },
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: queries.organizations.members(organizationId).queryKey,
-      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queries.organizations.all }),
+        queryClient.invalidateQueries({ queryKey: queries.payrolls.all }),
+        queryClient.invalidateQueries({ queryKey: queries.accounts.all }),
+        queryClient.invalidateQueries({ queryKey: queries.transactions.all }),
+      ]);
+    },
   });
 }
 

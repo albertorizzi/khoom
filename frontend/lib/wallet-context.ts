@@ -20,18 +20,20 @@ export async function collectWalletContext(wallet: ConnectedWallet): Promise<Wal
     );
   }
 
-  const [changeAddress, utxos, collateral] = await Promise.all([
-    getChangeAddress.call(wallet),
-    getUtxos.call(wallet),
-    getCollateral.call(wallet),
-  ]);
-
+  // Lace may create a collateral UTxO here, spending the wallet's previous UTxOs.
+  // Read the payer inputs afterwards so the backend gets the updated wallet state.
+  const collateral = await getCollateral.call(wallet);
   if (collateral.length === 0) {
     throw new WalletError(
       "failed",
-      "Your wallet has no collateral set. Set collateral in the wallet's settings, then try again.",
+      "Your wallet has no collateral set. Set about 5 ADA as collateral in your wallet's settings. If this creates a transaction, wait for confirmation, then try again.",
     );
   }
+
+  const [changeAddress, utxos] = await Promise.all([
+    getChangeAddress.call(wallet),
+    getUtxos.call(wallet),
+  ]);
   if (utxos.length === 0) {
     throw new WalletError("failed", "Your wallet holds no UTxOs: fund it with some ADA first.");
   }

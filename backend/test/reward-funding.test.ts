@@ -172,6 +172,25 @@ describe("previewing a reward drop", SLOW, () => {
   }, 120_000);
 });
 
+describe("an open reward drop", SLOW, () => {
+  it("keeps the approval mode from review to the proposal", async () => {
+    const s = await setup();
+    await using _ = s.harness;
+    const body = { kind: "reward_funding", approvalMode: "open", request: drop() };
+    const transactionsOf = `/api/accounts/${s.account.id}/transactions`;
+    const reviewed = await send(s.app, "POST", `${transactionsOf}/preview`, s.cookie, body);
+    expect(reviewed.statusCode, reviewed.body).toBe(200);
+    const p = reviewed.json() as TransactionPreview;
+    expect(p.approvalMode).toBe("open");
+    const created = await send(s.app, "POST", transactionsOf, s.cookie, {
+      ...body,
+      previewHash: p.previewHash,
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect((created.json() as TransactionDetail).approvalMode).toBe("open");
+  });
+});
+
 describe("a confirmed reward drop", SLOW, () => {
   it("records the drop, its payrolls and leaves with no member, apart from the payroll months", async () => {
     const s = await setup();

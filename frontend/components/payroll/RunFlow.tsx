@@ -14,6 +14,7 @@ import { CalendarRange, Landmark, Loader2, Users } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
 import { RunSummary } from "@/components/payroll/PayrollSummaries";
+import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
 import { ProposerWallet } from "@/components/transactions/PaymentFlow";
 import { ProposalFrame, ProposalFrameFallback } from "@/components/transactions/ProposalFrame";
 import {
@@ -165,6 +166,7 @@ function RunFlow({
   const path = { organizationId: organization.id, accountId: account?.id ?? "" };
   const flow = useProposalFlow(path);
   const balance = useAccountBalance(account?.id);
+  const approvers = useApproverChoice(account);
 
   const { eligible, excluded } = useMemo(() => runCandidates(members, unit), [members, unit]);
   const ticked = eligible.filter((member) => !unticked.has(member.id));
@@ -191,7 +193,8 @@ function RunFlow({
       ? null
       : `A run pays 1 to ${MAX_MONTHS} months.`;
   const employeesError = ticked.length === 0 ? "Tick at least one employee." : null;
-  const valid = !paydayError && !monthsError && !employeesError && account !== undefined;
+  const valid =
+    !paydayError && !monthsError && !employeesError && account !== undefined && approvers.complete;
 
   const toggle = (memberId: string, on: boolean) => {
     const next = new Set(unticked);
@@ -206,6 +209,7 @@ function RunFlow({
     if (!valid) return;
     flow.review({
       kind: "payroll_funding",
+      ...approvers.body,
       request: {
         unit,
         firstPayday,
@@ -250,7 +254,7 @@ function RunFlow({
           >
             <ProposerWallet account={account} />
           </WhoPaysSection>
-          <ApproversSection flow={flow} preview={reviewed.preview} />
+          <ApproversSection flow={flow} preview={reviewed.preview} readOnly />
           <PublishBar flow={flow} what="this payroll run" action="Propose run" />
         </>
       ) : (
@@ -478,6 +482,19 @@ function RunFlow({
               </p>
             </SectionPanel>
           </Section>
+
+          <ApproverChoice
+            what="payroll run"
+            signers={approvers.signers}
+            threshold={approvers.threshold}
+            proposerMemberId={approvers.proposerMemberId}
+            mode={approvers.mode}
+            onModeChange={approvers.setMode}
+            selected={approvers.selected}
+            onSelectionChange={approvers.setSelected}
+            touched={touched}
+            disabled={flow.previewing}
+          />
 
           {touched && employeesError ? (
             <p role="alert" className="text-sm text-pretty text-destructive">

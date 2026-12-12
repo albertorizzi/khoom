@@ -1,15 +1,66 @@
 "use client";
 
-import type { ApprovalMode, SignerRef } from "@khoom/model";
+// "Who can approve", chosen in the form of a payment, swap, payroll run or reward drop: open (the
+// first signers to respond fill the group) or exactly M chosen in advance. spec/treasury.md, "The
+// approving group". Settings changes and reclaims stay in selected mode, chosen at review.
+
+import type { ApprovalMode, SignerRef, TreasuryAccount } from "@khoom/model";
 import { Users } from "lucide-react";
+import { useId, useState } from "react";
 import { SignerName } from "@/components/transactions/ProposalParts";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useSession } from "@/hooks/api/use-auth-api";
+import { useMembers } from "@/hooks/api/use-organizations-api";
 
-export function PaymentApprovers({
+/** The session's member when it is a Cardano signer of the treasury: who proposes. */
+export function useProposerMemberId(account: TreasuryAccount | undefined): string | undefined {
+  const members = useMembers(account?.organizationId);
+  const { data: session } = useSession();
+  const me = members.data?.find((member) => member.userId === session?.userId);
+  return account?.settings.signers.find(
+    (signer) => signer.memberId === me?.id && signer.chain === "cardano",
+  )?.memberId;
+}
+
+/**
+ * The choice of a form whose treasury may change under it: approvers who are not signers of the
+ * current treasury are dropped, and the proposer is always in. Open by default.
+ */
+export function useApproverChoice(account: TreasuryAccount | undefined) {
+  const proposerMemberId = useProposerMemberId(account);
+  const [mode, setMode] = useState<ApprovalMode>("open");
+  const [picked, setPicked] = useState<string[]>([]);
+  const signers = account?.settings.signers ?? [];
+  const threshold = account?.settings.threshold ?? 1;
+  const others = picked.filter(
+    (id) => id !== proposerMemberId && signers.some((one) => one.memberId === id),
+  );
+  const selected = proposerMemberId ? [proposerMemberId, ...others] : others;
+  return {
+    signers,
+    threshold,
+    proposerMemberId,
+    mode,
+    setMode,
+    selected,
+    setSelected: setPicked,
+    complete: mode === "open" || selected.length === threshold,
+    /** What the preview request carries. */
+    body: {
+      approvalMode: mode,
+      approverMemberIds: mode === "selected" ? selected : undefined,
+    },
+  };
+}
+
+export type ApproverChoiceState = ReturnType<typeof useApproverChoice>;
+
+export function ApproverChoice({
+  what,
   signers,
   threshold,
   proposerMemberId,
@@ -20,9 +71,11 @@ export function PaymentApprovers({
   touched,
   disabled,
 }: {
+  /** "payment", "swap", "payroll run", "drop". */
+  what: string;
   signers: SignerRef[];
   threshold: number;
-  proposerMemberId: string;
+  proposerMemberId: string | undefined;
   mode: ApprovalMode;
   onModeChange: (mode: ApprovalMode) => void;
   selected: string[];
@@ -30,6 +83,7 @@ export function PaymentApprovers({
   touched: boolean;
   disabled: boolean;
 }) {
+  const ids = useId();
   return (
     <Section>
       <SectionHeader
@@ -40,13 +94,13 @@ export function PaymentApprovers({
       />
       <SectionPanel>
         <Field className="p-4">
-          <FieldLabel id="payment-approval-mode">Approval method</FieldLabel>
+          <FieldLabel id={`${ids}-mode`}>Approval method</FieldLabel>
           <ToggleGroup
             type="single"
             variant="outline"
             value={mode}
             disabled={disabled}
-            aria-labelledby="payment-approval-mode"
+            aria-labelledby={`${ids}-mode`}
             className="flex-wrap justify-start"
             onValueChange={(value) => {
               if (value) onModeChange(value as ApprovalMode);
@@ -57,10 +111,10 @@ export function PaymentApprovers({
           </ToggleGroup>
           <FieldDescription>
             {threshold === 1
-              ? "Only your signature is needed for this payment."
+              ? `Only your signature is needed for this ${what}.`
               : mode === "open"
                 ? `The first ${threshold - 1} other ${threshold === 2 ? "signer to join fills the remaining place" : "signers to join fill the remaining places"}. The group is then locked; its Cardano signers sign the final transaction.`
-                : `Choose ${threshold - 1} other ${threshold === 2 ? "approver" : "approvers"} below. Everyone you choose must approve this payment.`}
+                : `Choose ${threshold - 1} other ${threshold === 2 ? "approver" : "approvers"} below. Everyone you choose must approve this ${what}.`}
           </FieldDescription>
         </Field>
         <fieldset disabled={disabled}>
@@ -71,7 +125,7 @@ export function PaymentApprovers({
             {signers.map((signer) => {
               const proposer = signer.memberId === proposerMemberId;
               const checked = selected.includes(signer.memberId);
-              const id = `payment-approver-${signer.memberId}`;
+              const id = `${ids}-${signer.memberId}`;
               return (
                 <label
                   key={signer.memberId}

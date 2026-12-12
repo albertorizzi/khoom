@@ -186,8 +186,8 @@ exactly M distinct current signers, including the Cardano proposer, at publicati
 Without an explicit group, legacy clients use the proposer and the next M−1
 signers in stored on-chain order. Review can change that group before publishing.
 
-Payments also offer open mode: the proposer starts in the group and the first
-M−1 verified participants fill it. Ethereum/Bitcoin approve the digest; Cardano
+Payments, swaps, payroll runs and reward drops also offer open mode: the
+proposer starts in the group and the first M−1 verified participants fill it. Ethereum/Bitcoin approve the digest; Cardano
 confirm availability with a proposal-specific message. The group is fixed once
 it fills, before preparation; availability never counts as a final witness.
 M=1 is immediately ready. Every selected external signer approves before the
@@ -449,8 +449,8 @@ refused (`UNSUPPORTED_SPEND_RULE`).
 | `DELETE /api/accounts/:accountId` | admin | → `204`. Removes an unsigned creation draft, its unsigned transaction records and signer links. Refused with `409 ACCOUNT_NOT_DELETABLE` once any signature, submission attempt or on-chain activity is recorded. Transaction rows are locked against concurrent signing before removal. |
 | `GET /api/transactions/:id` | member | → `TransactionDetail` (creations included: its `unsignedCbor`, `requiredCardanoSigners` and `collected` keep the creation flow working). Also how a transaction is followed (below) |
 | `POST /api/transactions/:id/witnesses` | a member whose Cardano key the body requires: the creator for a creation; for a proposal, a selected Cardano signer, or the proposer for any other key of their wallet the build spends | `{ witness }` (what `signTx(cbor, true)` returns) → `TransactionDetail` |
-| `POST /api/accounts/:accountId/transactions/preview` | proposer (above) | `PreviewTransaction` (`spend` or `settings_change`, optional `approverMemberIds`) → `TransactionPreview { summary, participants, eligibleApprovers, inputs, outputs, estimatedFee, collateral, previewHash }`. Stores and reserves nothing |
-| `POST /api/accounts/:accountId/transactions` | proposer | `CreateTransaction` (the reviewed request, `approverMemberIds`, `previewHash`) → `TransactionDetail`. Stores the proposal and reserves its inputs |
+| `POST /api/accounts/:accountId/transactions/preview` | proposer (above) | `PreviewTransaction` (any proposal kind, optional `approverMemberIds`; `approvalMode` for `spend`, `swap`, `payroll_funding`, `reward_funding`) → `TransactionPreview { summary, participants, eligibleApprovers, inputs, outputs, estimatedFee, collateral, previewHash }`. Stores and reserves nothing |
+| `POST /api/accounts/:accountId/transactions` | proposer | `CreateTransaction` (the reviewed request, `approvalMode`, `approverMemberIds` unless open, `previewHash`) → `TransactionDetail`. Stores the proposal and reserves its inputs |
 | `GET /api/accounts/:accountId/transactions` | member | `?filter=pending\|history\|all&cursor&limit` → `TransactionList { items, nextCursor, pendingCount }`, newest first. `pendingCount` ignores the filter |
 | `POST /api/transactions/:id/approvals` | a selected Ethereum / Bitcoin signer | `AddApproval { signature }` (what the wallet returned for `approvalMessage`) → `TransactionDetail` |
 | `POST /api/transactions/:id/build` | the proposer | `BuildTransaction { wallet }` → `TransactionDetail` with `built` (exact fee, validity limit, required and missing keys) |
@@ -715,8 +715,10 @@ positive integers. Every token and the treasury change are conserved. Token bund
 receive the missing minimum ADA from the treasury, shown separately from requested
 ADA and the proposer's fee. ADA-only payments below the output minimum are refused.
 
-`approvalMode` is `selected` by default for existing API clients, or `open` for the
-new payment form. The mode, signer eligibility and initial group are covered by
+`approvalMode` is `selected` by default for existing API clients, or `open`. It is
+accepted by payments, swaps, payroll runs (`payroll_funding`) and reward drops
+(`reward_funding`); their forms offer both and start on `open`. Settings changes
+and reclaims stay in selected mode. The mode, signer eligibility and initial group are covered by
 the preview hash. Selected mode retains the exactly-M group at publication.
 Open mode initially selects the Cardano proposer. Ethereum/Bitcoin sign the
 existing digest. Other Cardano signers use `POST /api/transactions/:id/participations`
@@ -732,6 +734,9 @@ and all selected external approvals are verified. No body is rebuilt after it
 is stored. Expiry, settings invalidation and input reservations apply unchanged.
 The validator and its datum/redeemers do not change. New payment intents are v2;
 older v1 intents retain their selected behavior and are normalized only in views.
+Swap, payroll-run and drop intents now store `approvalMode` too, and the
+preview hash covers it; an intent without it is selected, as every earlier
+one is.
 
 The personal action feed (`GET /api/me/transaction-actions`) derives actions from
 the same projection as transaction detail, restricted to the session user's

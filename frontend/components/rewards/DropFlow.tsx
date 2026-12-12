@@ -15,6 +15,7 @@ import { CalendarRange, FileSpreadsheet, Landmark, Loader2, Upload } from "lucid
 import Link from "next/link";
 import { type ChangeEvent, type FormEvent, type ReactNode, useRef, useState } from "react";
 import { DropSummary } from "@/components/rewards/DropSummary";
+import { ApproverChoice, useApproverChoice } from "@/components/transactions/ApproverChoice";
 import { ProposerWallet } from "@/components/transactions/PaymentFlow";
 import { ProposalFrame, ProposalFrameFallback } from "@/components/transactions/ProposalFrame";
 import {
@@ -158,6 +159,7 @@ function DropFlow({
   const path = { organizationId: organization.id, accountId: account?.id ?? "" };
   const flow = useProposalFlow(path);
   const balance = useAccountBalance(account?.id);
+  const approvers = useApproverChoice(account);
   const units = dropAssets(balance.data?.availableAssets);
   const unit = units.includes(chosenUnit) ? chosenUnit : "lovelace";
   const available = balance.data?.availableAssets.find((one) => one.unit === unit)?.quantity;
@@ -196,7 +198,13 @@ function DropFlow({
       ? null
       : `Vesting unlocks 2 to ${MAX_UNLOCKS} times.`;
   const labelError = label.trim() === "" ? "Name the drop." : null;
-  const valid = !csvError && !dateError && !unlocksError && !labelError && account !== undefined;
+  const valid =
+    !csvError &&
+    !dateError &&
+    !unlocksError &&
+    !labelError &&
+    account !== undefined &&
+    approvers.complete;
 
   // A refusal that names lines of the CSV is shown on the CSV, while it is the text that was sent.
   const faultLines = sentCsv === csv ? linesAtFault(flow.previewError) : [];
@@ -224,6 +232,7 @@ function DropFlow({
     setSentCsv(csv);
     flow.review({
       kind: "reward_funding",
+      ...approvers.body,
       request: { unit, csv, schedule, label: label.trim() },
     });
   };
@@ -262,7 +271,7 @@ function DropFlow({
           >
             <ProposerWallet account={account} />
           </WhoPaysSection>
-          <ApproversSection flow={flow} preview={reviewed.preview} />
+          <ApproversSection flow={flow} preview={reviewed.preview} readOnly />
           <PublishBar flow={flow} what="this drop" action="Propose drop" />
         </>
       ) : (
@@ -527,6 +536,19 @@ function DropFlow({
               </FieldGroup>
             </SectionPanel>
           </Section>
+
+          <ApproverChoice
+            what="drop"
+            signers={approvers.signers}
+            threshold={approvers.threshold}
+            proposerMemberId={approvers.proposerMemberId}
+            mode={approvers.mode}
+            onModeChange={approvers.setMode}
+            selected={approvers.selected}
+            onSelectionChange={approvers.setSelected}
+            touched={touched}
+            disabled={flow.previewing}
+          />
 
           {flow.previewError && linesAtFault(flow.previewError).length === 0 ? (
             <p role="alert" className="text-sm text-pretty text-destructive">

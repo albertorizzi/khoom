@@ -97,7 +97,7 @@ export async function buildTransaction(
   }
   const intent = row.intent as ProposalIntent;
   if (!groupIsFull(intent))
-    throw apiError(409, "PARTICIPANTS_MISSING", "The payment is still waiting for participants.");
+    throw apiError(409, "PARTICIPANTS_MISSING", "The proposal is still waiting for participants.");
 
   const approved = await db.select().from(approvals).where(eq(approvals.transactionId, row.id));
   const byIndex = new Map(

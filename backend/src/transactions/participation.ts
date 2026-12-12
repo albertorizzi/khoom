@@ -4,13 +4,13 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { accounts, transactionSignatures, transactions, userWallets } from "../db/schema.ts";
 import { apiError } from "../errors.ts";
-import { groupIsFull, isOpenPayment, isProposal, type ProposalIntent } from "./intents.ts";
+import { groupIsFull, isOpenProposal, isProposal, type ProposalIntent } from "./intents.ts";
 import { requireTransaction, type TransactionRow } from "./service.ts";
 
 /** Availability only. The selected Cardano key must still witness the final body. */
 export const participationMessageOf = (row: TransactionRow, network: string) =>
   [
-    "Khoom payment participation",
+    "Khoom proposal participation",
     `Proposal: ${row.id}`,
     `Treasury: ${row.accountId}`,
     `Network: ${network}`,
@@ -35,16 +35,16 @@ export async function addParticipation(
       .where(eq(transactions.id, transaction.id))
       .for("update");
     if (!row || !isProposal(row.kind))
-      throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such payment.");
+      throw apiError(404, "TRANSACTION_NOT_FOUND", "There is no such proposal.");
     const intent = row.intent as ProposalIntent;
     if (
-      !isOpenPayment(intent) ||
+      !isOpenProposal(intent) ||
       row.status !== "awaiting_approvals" ||
       row.unsignedCbor ||
       !row.proposalExpiresAt ||
       row.proposalExpiresAt.getTime() <= Date.now()
     ) {
-      throw apiError(409, "TRANSACTION_CLOSED", "This payment no longer accepts participants.");
+      throw apiError(409, "TRANSACTION_CLOSED", "This proposal no longer accepts participants.");
     }
     const index = intent.settingsSnapshot.signers.findIndex((one) => one.memberId === member.id);
     const signer = intent.settingsSnapshot.signers[index];

@@ -115,6 +115,39 @@ describe("previewing a swap", SLOW, () => {
   });
 });
 
+describe("an open swap", SLOW, () => {
+  it("keeps the approval mode from review to the proposal", async () => {
+    const s = await withPool();
+    await using _ = s.harness;
+    const body = { kind: "swap", approvalMode: "open", request: buy() };
+    const reviewed = await send(
+      s.app,
+      "POST",
+      `/api/accounts/${s.account.id}/transactions/preview`,
+      s.cookie,
+      body,
+    );
+    expect(reviewed.statusCode, reviewed.body).toBe(200);
+    const p = reviewed.json() as TransactionPreview;
+    expect(p.approvalMode).toBe("open");
+    const created = await send(
+      s.app,
+      "POST",
+      `/api/accounts/${s.account.id}/transactions`,
+      s.cookie,
+      {
+        ...body,
+        previewHash: p.previewHash,
+      },
+    );
+    expect(created.statusCode, created.body).toBe(200);
+    const detail = created.json() as TransactionDetail;
+    expect(detail.approvalMode).toBe("open");
+    // A 1-of-1: the proposer alone fills the group.
+    expect(detail.phase).toBe("ready_to_build");
+  });
+});
+
 describe("a swap proposal", SLOW, () => {
   it("is published, built with the order output, signed and confirmed", async () => {
     const s = await withPool();

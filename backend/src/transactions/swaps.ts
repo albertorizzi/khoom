@@ -11,10 +11,12 @@ import {
   minswapV2,
   quoteSwap,
   SwapError,
+  swapFeeOutput,
 } from "@khoom/off-chain";
 import { chainGuard } from "../chain/errors.ts";
 import { type Chain, isNotFound } from "../chain/provider.ts";
 import { apiError } from "../errors.ts";
+import { type FeeConfig, swapFee } from "../payroll/fee.ts";
 
 /** A `SwapError` as the API answers it; anything else is thrown on. */
 export function swapApiError(error: unknown): never {
@@ -61,8 +63,15 @@ export async function findSwapPool(
   return { pool, config };
 }
 
-/** What the pool pays now (spec/swap.md, "The live quote"). Nothing is built or stored. */
-export async function liveSwapQuote(chain: Chain, query: SwapQuoteQuery): Promise<SwapQuote> {
+/**
+ * What the pool pays now (spec/swap.md, "The live quote"), with the Khoom fee the review would
+ * add for the same amount. Nothing is built or stored.
+ */
+export async function liveSwapQuote(
+  chain: Chain,
+  query: SwapQuoteQuery,
+  fee: FeeConfig | null = null,
+): Promise<SwapQuote> {
   const { pool } = await findSwapPool(chain, query.unitIn, query.unitOut);
   let quote: ReturnType<typeof quoteSwap>;
   try {
@@ -80,6 +89,32 @@ export async function liveSwapQuote(chain: Chain, query: SwapQuoteQuery): Promis
     slippageBps: quote.slippageBps,
     poolFeeBps: Number(quote.feeNumerator),
     priceImpactBps: quote.priceImpactBps,
+    khoomFee: await quotedFee(chain, fee, query.unitIn, quote.amountIn),
     quotedAt: new Date().toISOString(),
   };
+}
+
+/** The fee of a quote, as `prepareSwap` would charge it: none below an output's minimum ADA. */
+async function quotedFee(
+  chain: Chain,
+  fee: FeeConfig | null,
+  unitIn: string,
+  amountIn: bigint,
+): Promise<SwapQuote["khoomFee"]> {
+  const priced = swapFee(fee, unitIn, amountIn);
+  if (!priced) return null;
+  const { params } = await chainGuard(() => chain.builder.chain());
+  const output = swapFeeOutput(
+    { address: priced.address, lovelace: priced.lovelace },
+    chain.networkId,
+    params.coinsPerUtxoSize,
+  );
+  return output
+    ? {
+        address: priced.address,
+        amount: priced.lovelace.toString(),
+        usd: priced.usd,
+        bps: priced.bps,
+      }
+    : null;
 }

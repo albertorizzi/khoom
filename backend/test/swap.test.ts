@@ -5,9 +5,10 @@ import type { SwapQuote, SwapSummary, TransactionDetail, TransactionPreview } fr
 import { deserialiseHex, MINSWAP_V2_PREPROD, quoteSwap, readPool } from "@khoom/off-chain";
 import type { UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
+import { swapFee, swapFeeBps } from "../src/payroll/fee.ts";
 import { MNEMONIC_A } from "./helpers/auth.ts";
 import { testWallet } from "./helpers/chain.ts";
-import { ADA, type Setup, SLOW, send, setup } from "./helpers/payroll.ts";
+import { ADA, FEE_ADDRESS, type Setup, SLOW, send, setup, TOKEN } from "./helpers/payroll.ts";
 
 // The ADA / tUSDM pool on preprod, as read on 12 Dec 2026.
 const TUSDM = "11c93226aabf1e9157620857d9ac013ba111680bd837f62a7ca902140014df10745553444d";
@@ -47,8 +48,8 @@ const preview = (s: Setup, request: object) =>
     request,
   });
 
-async function withPool() {
-  const s = await setup();
+async function withPool(options?: Parameters<typeof setup>[0]) {
+  const s = await setup(options);
   s.chain.utxos.set(MINSWAP_V2_PREPROD.poolAddress, [pool]);
   return s;
 }
@@ -77,8 +78,11 @@ describe("previewing a swap", SLOW, () => {
       batcherFee: "2000000",
       deposit: "2000000",
       orderAddress: ORDER_ADDRESS,
+      // 0.30% of 100 ADA is 0.3 ADA, below what an output must hold: not charged.
+      khoomFee: null,
       purpose: "Stablecoins for salaries",
     });
+    expect(p.outputs).toHaveLength(2);
     const [order, change] = p.outputs;
     expect(order).toMatchObject({
       address: ORDER_ADDRESS,
@@ -112,6 +116,86 @@ describe("previewing a swap", SLOW, () => {
     const res = await preview(s, buy(1_000_000n * ADA));
     expect(res.statusCode).toBe(422);
     expect(res.json().code).toBe("INSUFFICIENT_TREASURY_FUNDS");
+  });
+});
+
+describe("the Khoom fee on a swap", () => {
+  const config = { address: FEE_ADDRESS, adaUsd: "0.50", usdTokens: { [TOKEN]: 6 } };
+
+  it("takes 0.30%, 0.20% or 0.10% of the swap's value in USD", () => {
+    expect(swapFeeBps(5_000_000n)).toBe(30);
+    expect(swapFeeBps(5_000_001n)).toBe(20);
+    expect(swapFeeBps(100_000_000n)).toBe(20);
+    expect(swapFeeBps(100_000_001n)).toBe(10);
+    // 1,000 ADA at 0.50 = USD 500: 0.30% is 3 ADA, USD 1.50.
+    expect(swapFee(config, "lovelace", 1_000n * ADA)).toEqual({
+      address: FEE_ADDRESS,
+      lovelace: 3n * ADA,
+      usd: "1.50",
+      bps: 30,
+    });
+    // USD 100,000 and USD 1.5M.
+    expect(swapFee(config, "lovelace", 200_000n * ADA)?.lovelace).toBe(400n * ADA);
+    expect(swapFee(config, "lovelace", 3_000_000n * ADA)?.lovelace).toBe(3_000n * ADA);
+  });
+
+  it("is paid in ADA for a token too, and needs a USD price for both", () => {
+    // 1,000 tokens at 1 USD: 0.30% is USD 3, 6 ADA at 0.50.
+    expect(swapFee(config, TOKEN, 1_000_000_000n)).toEqual({
+      address: FEE_ADDRESS,
+      lovelace: 6n * ADA,
+      usd: "3.00",
+      bps: 30,
+    });
+    expect(swapFee(config, TUSDM, 1_000_000_000n)).toBeNull();
+    expect(swapFee({ ...config, adaUsd: "" }, "lovelace", 1_000n * ADA)).toBeNull();
+    expect(swapFee({ ...config, address: "" }, "lovelace", 1_000n * ADA)).toBeNull();
+    expect(swapFee(null, "lovelace", 1_000n * ADA)).toBeNull();
+  });
+
+  it(
+    "is an approved output after the order, shown on the review and the live quote",
+    SLOW,
+    async () => {
+      const s = await withPool();
+      await using _ = s.harness;
+      const res = await preview(s, buy(1_000n * ADA));
+      expect(res.statusCode, res.body).toBe(200);
+      const p = res.json() as TransactionPreview;
+      const fee = { address: FEE_ADDRESS, amount: (3n * ADA).toString(), usd: "1.50", bps: 30 };
+      expect((p.summary as SwapSummary).khoomFee).toEqual(fee);
+      expect(p.outputs).toHaveLength(3);
+      const [order, paid, change] = p.outputs;
+      expect(order).toMatchObject({ address: ORDER_ADDRESS, toTreasury: false });
+      expect(paid).toMatchObject({
+        address: FEE_ADDRESS,
+        assets: [{ unit: "lovelace", quantity: (3n * ADA).toString() }],
+        datum: null,
+        toTreasury: false,
+      });
+      expect(change).toMatchObject({ address: s.account.address, toTreasury: true });
+
+      const { purpose: _purpose, ...query } = buy(1_000n * ADA);
+      const quoted = await send(s.app, "GET", quoteUrl(query), s.cookie);
+      expect((quoted.json() as SwapQuote).khoomFee).toEqual(fee);
+      const small = await send(
+        s.app,
+        "GET",
+        quoteUrl({ ...query, amountIn: "100000000" }),
+        s.cookie,
+      );
+      expect((small.json() as SwapQuote).khoomFee).toBeNull();
+    },
+  );
+
+  it("is left out when Khoom has no fee address", SLOW, async () => {
+    const s = await withPool({ fee: false });
+    await using _ = s.harness;
+    const res = await preview(s, buy(1_000n * ADA));
+    expect(res.statusCode, res.body).toBe(200);
+    const p = res.json() as TransactionPreview;
+    expect((p.summary as SwapSummary).khoomFee).toBeNull();
+    expect(p.outputs).toHaveLength(2);
   });
 });
 

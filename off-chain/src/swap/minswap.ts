@@ -17,8 +17,10 @@ import { fromBech32 } from "../contracts.js";
 import { bytesToHex, constr, deserialiseHex, hexToBytes, int, type PData } from "../plutus/data.js";
 import { addressData, type Address, type TxOutput } from "../plutus/ledger.js";
 import {
+  minLovelace,
   type PreparedOutputs,
   prepareOutputs,
+  recipientAddress,
   toLedgerAssets,
   type UnitAmounts,
 } from "../smart-account/payment.js";
@@ -288,7 +290,15 @@ export type PrepareSwapArgs = {
   unitIn: string;
   amountIn: bigint;
   slippageBps: number;
+  /**
+   * Khoom's fee in lovelace to `address` (spec/swap.md, "The Khoom fee"), or none. A fee below
+   * the ADA an output must hold is dropped rather than raised (`swapFeeOutput`).
+   */
+  fee?: SwapFeeRequest | null;
 };
+
+/** Khoom's fee on a swap: `lovelace` to `address`, bech32. */
+export type SwapFeeRequest = { address: string; lovelace: bigint };
 
 export type SwapQuote = {
   unitIn: string;
@@ -307,7 +317,31 @@ export type SwapQuote = {
   deposit: bigint;
 };
 
-export type PreparedSwap = PreparedOutputs & { quote: SwapQuote; order: TxOutput };
+export type PreparedSwap = PreparedOutputs & {
+  quote: SwapQuote;
+  order: TxOutput;
+  /** The fee output's content, null when the swap carries none. */
+  fee: SwapFeeRequest | null;
+};
+
+/**
+ * The output paying Khoom's fee on a swap: ADA only, to a key address of `networkId`, no datum.
+ * Null when `lovelace` is below what such an output must hold: a fee that small is not charged.
+ */
+export function swapFeeOutput(
+  fee: SwapFeeRequest,
+  networkId: 0 | 1,
+  coinsPerUtxoSize: number,
+): TxOutput | null {
+  if (fee.lovelace <= 0n) return null;
+  const output: TxOutput = {
+    address: recipientAddress(fee.address, networkId),
+    assets: toLedgerAssets({ lovelace: fee.lovelace }),
+    datum: { type: "none" },
+    referenceScript: null,
+  };
+  return fee.lovelace < minLovelace(output, networkId, coinsPerUtxoSize) ? null : output;
+}
 
 /** The quote of a swap against a pool, or a `SwapError`. */
 export function quoteSwap(
@@ -354,8 +388,9 @@ export function quoteSwap(
 }
 
 /**
- * Picks the treasury UTxOs that pay a swap order and the approved outputs (the order, then the
- * change), with the quote it was priced at. Throws a `SwapError` or a `PaymentError`.
+ * Picks the treasury UTxOs that pay a swap order and the approved outputs (the order, then
+ * Khoom's fee when there is one, then the change), with the quote it was priced at. Throws a
+ * `SwapError` or a `PaymentError`.
  */
 export function prepareSwap(a: PrepareSwapArgs): PreparedSwap {
   const config = minswapV2(a.networkId);
@@ -371,16 +406,19 @@ export function prepareSwap(a: PrepareSwapArgs): PreparedSwap {
     },
     config,
   );
+  const feeOutput = a.fee ? swapFeeOutput(a.fee, a.networkId, a.coinsPerUtxoSize) : null;
   const prepared = prepareOutputs({
     accountHash: a.accountHash,
     accountAddress: a.accountAddress,
     networkId: a.networkId,
     utxos: a.utxos,
     reserved: a.reserved,
-    requested: [order],
+    requested: feeOutput ? [order, feeOutput] : [order],
     coinsPerUtxoSize: a.coinsPerUtxoSize,
     insufficientMessage: () =>
-      "The treasury does not hold enough for this swap, its 2 ADA batcher fee and the 2 ADA deposit that comes back with the result.",
+      feeOutput
+        ? "The treasury does not hold enough for this swap, its 2 ADA batcher fee, the 2 ADA deposit that comes back with the result and the Khoom fee."
+        : "The treasury does not hold enough for this swap, its 2 ADA batcher fee and the 2 ADA deposit that comes back with the result.",
   });
-  return { ...prepared, quote, order };
+  return { ...prepared, quote, order, fee: feeOutput && a.fee ? a.fee : null };
 }

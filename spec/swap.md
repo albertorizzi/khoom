@@ -74,7 +74,8 @@ whose minimum is 0 is refused (`SWAP_TOO_SMALL`).
 While the proposer types the amount, the form shows what the pool pays for it:
 `GET /api/swaps/quote?unitIn&unitOut&amountIn&slippageBps`, for any signed-in
 user. The backend finds the pool and prices the swap exactly as above, with
-the same errors, and answers the quote with the pool UTxO it read. Nothing is
+the same errors, and answers the quote with the pool UTxO it read and the
+Khoom fee the review would add. Nothing is
 built, reserved or stored, and the treasury's funds are not checked: the
 review does that.
 
@@ -104,10 +105,37 @@ approve.
 Bool is `False = C0[]`, `True = C1[]`. ADA is always asset A, so ADA → token is
 `a_to_b = True`.
 
+## The Khoom fee
+
+PRD §11: Khoom takes a share of each swap paid from a treasury, as one more
+approved output, shown on the review before anyone signs. Like the payroll fee
+it is added by Khoom's transaction builder, not enforced on chain.
+
+- **Rate,** by the swap's value in USD: **0.30%** up to USD 50,000, **0.20%**
+  up to USD 1,000,000, **0.10%** above (`SWAP_FEE_TIERS`). The value is
+  `amountIn` priced the way the payroll fee is: ADA at `KHOOM_FEE_ADA_USD`, a token
+  of `KHOOM_FEE_TOKENS` at 1 USD per whole unit.
+- **Always in ADA,** whichever way the swap goes, so the fee output needs no
+  extra ADA to carry a token: `ceil(amountIn × bps / 10000)` for ADA paid in,
+  the same share of the token's USD value converted at `KHOOM_FEE_ADA_USD` for a
+  token paid in.
+- **To** `KHOOM_FEE_ADDRESS`, an output with ADA only, no datum.
+- **No fee** when there is no fee address or ADA price, when the token paid in
+  has no USD price, or when the fee is below the ADA a Cardano output must hold
+  (about 1 ADA, so swaps worth less than about 330 ADA at 0.30%): such a swap
+  carries no fee output rather than a fee larger than its rate.
+
+The live quote shows the fee the review would add for the same amount. Max in
+the form keeps 0.30% of the amount aside for it, so the amount it fills in fits
+whatever the tier.
+
+## The rest of the transaction
+
 The rest of the transaction is a plain treasury spend: `prepareOutputs` picks
 treasury UTxOs (never the settings UTxO or reserved ones), the order comes
-first, the change goes back to the treasury, and `spendDigest` covers both. The
-spend rules apply to the order like to any outflow.
+first, then the Khoom fee when there is one, the change goes back to the
+treasury, and `spendDigest` covers them all. The spend rules apply to the order
+and the fee like to any outflow.
 
 ## After confirmation
 
@@ -141,4 +169,6 @@ validator does not constrain a cancel's outputs.
 3. The order output, its datum included, is an approved output: changing the
    amount, the minimum or the pool changes `spendDigest` and voids every
    approval.
-4. Swaps run on preprod only.
+4. The Khoom fee, when there is one, is an approved output paying ADA only to
+   the fee address; it is never more than the tier's rate of the swap's value.
+5. Swaps run on preprod only.

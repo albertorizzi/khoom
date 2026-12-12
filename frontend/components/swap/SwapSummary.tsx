@@ -101,6 +101,17 @@ export function SwapSummaryView({
               Travels with the order and comes back to the treasury with the result.
             </span>
           </Fact>
+          {summary.khoomFee ? (
+            <Fact label="Khoom fee">
+              <span className="tabular-nums">
+                {assetAmount({ unit: "lovelace", quantity: summary.khoomFee.amount })}
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                {percent(summary.khoomFee.bps)} of the swap, about USD {summary.khoomFee.usd}, paid
+                to Khoom in this transaction.
+              </span>
+            </Fact>
+          ) : null}
           <Fact label={`Leaves ${treasuryName}`}>
             {summary.treasuryDebit.map((one) => (
               <AssetLine key={one.unit} unit={one.unit} className="block font-medium tabular-nums">

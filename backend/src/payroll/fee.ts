@@ -1,4 +1,5 @@
-// The Khoom fee of a payroll run (PRD §11, PAYROLL-PLAN §2.4): a price hypothesis computed here,
+// The Khoom fees (PRD §11): of a payroll run (PAYROLL-PLAN §2.4), of a reward drop, and of a swap
+// (spec/swap.md). The payroll fee is a price hypothesis computed here,
 // added as an approved output of the run, not enforced on chain.
 //
 //   usd = months × (BASE + PER_EMPLOYEE × employees) × (1 − discount)
@@ -154,4 +155,68 @@ export function parseUsdTokens(value: string): Record<string, number> {
     out[m[1]!] = Number(m[2]);
   }
   return out;
+}
+
+/**
+ * The Khoom fee on a swap (PRD §11, spec/swap.md "The Khoom fee"), by the swap's value: basis
+ * points for a value up to `upToCents` USD cents, the last tier without a cap.
+ */
+export const SWAP_FEE_TIERS: readonly { upToCents: bigint | null; bps: number }[] = [
+  { upToCents: 5_000_000n, bps: 30 },
+  { upToCents: 100_000_000n, bps: 20 },
+  { upToCents: null, bps: 10 },
+];
+
+/** The rate of a swap worth `cents` USD cents, in basis points. */
+export function swapFeeBps(cents: bigint): number {
+  const tier = SWAP_FEE_TIERS.find((t) => t.upToCents === null || cents <= t.upToCents);
+  return tier!.bps;
+}
+
+export type SwapFee = {
+  address: string;
+  /** Always ADA, so the output needs no ADA to carry a token. */
+  lovelace: bigint;
+  /** The fee in USD, two decimals, rounded up. */
+  usd: string;
+  bps: number;
+};
+
+/** `amount` of `unit` in micro-USD, or null for an asset with no USD price. */
+function microUsd(config: FeeConfig, unit: string, amount: bigint): bigint | null {
+  if (unit === "lovelace") {
+    const microUsdPerAda = scaled(config.adaUsd, 6);
+    return microUsdPerAda === null ? null : (amount * microUsdPerAda) / 1_000_000n;
+  }
+  const decimals = config.usdTokens[unit];
+  return decimals === undefined ? null : (amount * 1_000_000n) / 10n ** BigInt(decimals);
+}
+
+/**
+ * The fee on swapping `amountIn` of `unitIn`, in lovelace, or null: no fee address, no ADA price,
+ * or no USD price for the asset paid in. Whether an output that small can exist is the swap
+ * builder's call (`swapFeeOutput`): a fee below an output's minimum ADA is not charged.
+ */
+export function swapFee(
+  config: FeeConfig | null,
+  unitIn: string,
+  amountIn: bigint,
+): SwapFee | null {
+  if (!config?.address) return null;
+  const microUsdPerAda = scaled(config.adaUsd, 6);
+  if (microUsdPerAda === null) return null;
+  const value = microUsd(config, unitIn, amountIn);
+  if (value === null) return null;
+  const bps = BigInt(swapFeeBps(value / 10_000n));
+  const lovelace =
+    unitIn === "lovelace"
+      ? ceilDiv(amountIn * bps, 10_000n)
+      : ceilDiv(value * bps * 1_000_000n, 10_000n * microUsdPerAda);
+  const feeMicroUsd = ceilDiv(value * bps, 10_000n);
+  return {
+    address: config.address,
+    lovelace,
+    usd: dollars(ceilDiv(feeMicroUsd, 10_000n)),
+    bps: Number(bps),
+  };
 }

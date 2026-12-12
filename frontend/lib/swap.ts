@@ -34,12 +34,21 @@ export function percent(bps: number): string {
 export const ORDER_ADA = 4_000_000n;
 
 /**
+ * The highest rate of Khoom's fee on a swap, in basis points (spec/swap.md, "The Khoom fee"). The
+ * fee is paid in ADA and never above this share of the swap, so keeping it aside always suffices.
+ */
+export const SWAP_FEE_MAX_BPS = 30n;
+
+/**
  * What the form's Half and Max put in the amount, in the smallest unit: a share of what the
- * treasury has available of `unitIn`. Swapping ADA keeps the order's own 4 ADA aside, since they
- * leave the treasury too. Null when nothing is left to swap.
+ * treasury has available of `unitIn`. Swapping ADA keeps aside the order's own 4 ADA and room for
+ * Khoom's fee, since they leave the treasury too. Null when nothing is left to swap.
  */
 export function swapShare(unitIn: string, available: bigint, share: "half" | "max"): bigint | null {
-  const spendable = unitIn === "lovelace" ? available - ORDER_ADA : available;
+  const spendable =
+    unitIn === "lovelace"
+      ? ((available - ORDER_ADA) * 10_000n) / (10_000n + SWAP_FEE_MAX_BPS)
+      : available;
   const amount = share === "half" ? spendable / 2n : spendable;
   return amount > 0n ? amount : null;
 }

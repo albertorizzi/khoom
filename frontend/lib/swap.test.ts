@@ -15,9 +15,10 @@ describe("swaps", () => {
     expect(percent(300)).toBe("3%");
   });
 
-  it("keeps the order's 4 ADA aside when Half or Max swaps ADA", () => {
-    expect(swapShare("lovelace", 104_000_000n, "max")).toBe(100_000_000n);
-    expect(swapShare("lovelace", 104_000_000n, "half")).toBe(50_000_000n);
+  it("keeps the order's 4 ADA and room for the Khoom fee aside when Half or Max swaps ADA", () => {
+    // 100.3 ADA left after the order's 4: 100 ADA and 0.30% of it.
+    expect(swapShare("lovelace", 104_300_000n, "max")).toBe(100_000_000n);
+    expect(swapShare("lovelace", 104_300_000n, "half")).toBe(50_000_000n);
     expect(swapShare("lovelace", 4_000_000n, "max")).toBeNull();
     expect(swapShare(TUSDM_PREPROD, 9n, "max")).toBe(9n);
     expect(swapShare(TUSDM_PREPROD, 9n, "half")).toBe(4n);
@@ -25,7 +26,8 @@ describe("swaps", () => {
   });
 
   it("refuses an amount the order's 4 ADA would push past the balance", () => {
-    const ada = 200_000_000n;
+    // 4 ADA for the order, 196 ADA to swap and 0.588 ADA for the fee at its highest rate.
+    const ada = 200_588_000n;
     expect(swapShortfall("lovelace", 196_000_000n, ada, ada)).toBeNull();
     expect(swapShortfall("lovelace", 196_000_001n, ada, ada)).toEqual({
       kind: "amount",

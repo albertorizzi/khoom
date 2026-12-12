@@ -26,6 +26,7 @@
 import type { Chain, CreateInvitation, Invitation } from "@khoom/model";
 import { Check, Copy, Send, UserPlus } from "lucide-react";
 import { useId, useState } from "react";
+import { AssetName } from "@/components/assets/AssetName";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -59,7 +60,6 @@ import { useAssetFormat } from "@/hooks/api/use-assets-api";
 import { useInvite, useReplaceInvitation } from "@/hooks/api/use-organizations-api";
 import { salaryOptions } from "@/lib/assets";
 import { errorMessage } from "@/lib/errors";
-import { assetLabel } from "@/lib/treasury";
 import { cn } from "@/lib/utils";
 import { SIGN_IN_CHAINS } from "@/lib/wallets";
 import { CHAIN_NAME, toApiChain, toWalletChain } from "@/network/api/chains";
@@ -359,13 +359,13 @@ export function InviteMemberDialog({
                       setSalary("");
                     }}
                   >
-                    <SelectTrigger aria-label="Salary asset" className="w-28 shrink-0">
+                    <SelectTrigger aria-label="Salary asset" className="w-32 shrink-0">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       {salaryUnits.map((unit) => (
                         <SelectItem key={unit} value={unit}>
-                          {assetLabel(unit)}
+                          <AssetName unit={unit} among={salaryUnits} />
                         </SelectItem>
                       ))}
                     </SelectContent>

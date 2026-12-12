@@ -17,6 +17,7 @@ import {
 import { ArrowLeft, Check, ChevronDown, Clock, Code2, Link2, Send, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { AssetLine } from "@/components/assets/AssetName";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { ReclaimSummaryView, RunSummary } from "@/components/payroll/PayrollSummaries";
@@ -342,9 +343,9 @@ function SummarySection({
               <Fact label="Amount">
                 <span className="text-base font-semibold tabular-nums">
                   {spendAssets(summary).map((one) => (
-                    <span key={one.unit} className="block">
+                    <AssetLine key={one.unit} unit={one.unit} className="block">
                       {assetAmount(one)}
-                    </span>
+                    </AssetLine>
                   ))}
                 </span>
               </Fact>
@@ -374,9 +375,13 @@ function SummarySection({
               ) : null}
               <Fact label={`Leaves ${account.name}`}>
                 {summary.treasuryDebit.map((one) => (
-                  <span key={one.unit} className="block font-medium tabular-nums">
+                  <AssetLine
+                    key={one.unit}
+                    unit={one.unit}
+                    className="block font-medium tabular-nums"
+                  >
                     {assetAmount(one)}
-                  </span>
+                  </AssetLine>
                 ))}
               </Fact>
             </>

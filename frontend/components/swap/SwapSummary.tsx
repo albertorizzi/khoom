@@ -6,6 +6,7 @@
 
 import type { SwapSummary } from "@khoom/model";
 import { ArrowLeftRight, ExternalLink } from "lucide-react";
+import { AssetLine } from "@/components/assets/AssetName";
 import { SwapAmount, SwapArrow, SwapSide, TokenPill } from "@/components/swap/SwapCard";
 import { Fact } from "@/components/transactions/ProposalParts";
 import { Section, SectionHeader, SectionPanel } from "@/components/ui/section";
@@ -102,17 +103,17 @@ export function SwapSummaryView({
           </Fact>
           <Fact label={`Leaves ${treasuryName}`}>
             {summary.treasuryDebit.map((one) => (
-              <span key={one.unit} className="block font-medium tabular-nums">
+              <AssetLine key={one.unit} unit={one.unit} className="block font-medium tabular-nums">
                 {assetAmount(one)}
-              </span>
+              </AssetLine>
             ))}
           </Fact>
           {summary.treasuryRemainder.length > 0 ? (
             <Fact label="Comes back as change">
               {summary.treasuryRemainder.map((one) => (
-                <span key={one.unit} className="block tabular-nums">
+                <AssetLine key={one.unit} unit={one.unit} className="block tabular-nums">
                   {assetAmount(one)}
-                </span>
+                </AssetLine>
               ))}
             </Fact>
           ) : null}

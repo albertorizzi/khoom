@@ -3,6 +3,7 @@ import {
   assetFormat,
   BASE_UNITS,
   fromBaseUnits,
+  policyHint,
   salaryOptions,
   TUSDM_PREPROD,
   toBaseUnits,
@@ -81,5 +82,21 @@ describe("tokenIcon", () => {
     expect(tokenIcon(TUSDM)).toBe("/tokens/USDM.png");
     // A token whose name is not a ticker we have an icon for.
     expect(tokenIcon(`${"ab".repeat(28)}${Buffer.from("HOSKY").toString("hex")}`)).toBeNull();
+  });
+
+  it("draws a wrapped token with the token it wraps", () => {
+    expect(tokenIcon(`${"d8".repeat(28)}${Buffer.from("USDCx").toString("hex")}`)).toBe(
+      "/tokens/USDC.png",
+    );
+  });
+});
+
+describe("policyHint", () => {
+  const OTHER_TUSDM = `${"e6".repeat(28)}0014df10745553444d`;
+  it("names the policy only when two assets shown together share a name", () => {
+    expect(policyHint(TUSDM, ["lovelace", TUSDM])).toBeNull();
+    expect(policyHint(TUSDM, ["lovelace", TUSDM, OTHER_TUSDM])).toBe("11c932…");
+    expect(policyHint(OTHER_TUSDM, [TUSDM, OTHER_TUSDM])).toBe("e6e6e6…");
+    expect(policyHint("lovelace", ["lovelace", "lovelace"])).toBeNull();
   });
 });

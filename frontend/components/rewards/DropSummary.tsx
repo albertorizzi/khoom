@@ -9,6 +9,7 @@ import type { RewardFundingSummary } from "@khoom/model";
 import { CalendarRange, Coins, ListOrdered } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { AssetLine } from "@/components/assets/AssetName";
 import { Fact } from "@/components/transactions/ProposalParts";
 import { Button } from "@/components/ui/button";
 import { Section, SectionHeader, SectionPanel, SectionRow } from "@/components/ui/section";
@@ -28,9 +29,9 @@ function Amounts({ list }: { list: readonly { unit: string; quantity: string }[]
   const assetAmount = useAssetFormat(list.map((one) => one.unit)).amount;
   if (list.length === 0) return <span className="text-muted-foreground">Nothing</span>;
   return list.map((one) => (
-    <span key={one.unit} className="block font-medium tabular-nums">
+    <AssetLine key={one.unit} unit={one.unit} className="block font-medium tabular-nums">
       {assetAmount(one)}
-    </span>
+    </AssetLine>
   ));
 }
 

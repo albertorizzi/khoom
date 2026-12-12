@@ -9,6 +9,7 @@
 import type { DropPayroll, RewardDropDetail, TreasuryAccount } from "@khoom/model";
 import { ArrowLeft, CalendarRange, Coins, Undo2 } from "lucide-react";
 import Link from "next/link";
+import { TokenMark } from "@/components/assets/AssetName";
 import { PageHero } from "@/components/headers/PageHero";
 import { useActiveOrganization } from "@/components/organizations/ActiveOrganization";
 import { Fact } from "@/components/transactions/ProposalParts";
@@ -109,7 +110,10 @@ function Loaded({
         back={<BackLink href={back} />}
         description={
           <span className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="outline">{assetLabel(unit)}</Badge>
+            <Badge variant="outline">
+              <TokenMark unit={unit} className="size-3.5 text-[0.5rem]" />
+              {assetLabel(unit)}
+            </Badge>
             <span>
               {recipientsText(drop.recipients)} ·{" "}
               {assetAmount({ unit, quantity: drop.claimedAmount })} of{" "}

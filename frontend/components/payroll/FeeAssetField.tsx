@@ -3,6 +3,7 @@
 // "Khoom fee in": the asset a run or a drop pays the Khoom fee in (PRD §11), among those the
 // server prices: ADA and the listed stablecoins. Shown only when the server charges a fee.
 
+import { AssetName } from "@/components/assets/AssetName";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import {
   Select,
@@ -11,7 +12,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { assetLabel } from "@/lib/treasury";
 
 export function FeeAssetField({
   id,
@@ -40,7 +40,7 @@ export function FeeAssetField({
         <SelectContent>
           {units.map((one) => (
             <SelectItem key={one} value={one}>
-              {assetLabel(one)}
+              <AssetName unit={one} among={units} />
             </SelectItem>
           ))}
         </SelectContent>

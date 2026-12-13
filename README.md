@@ -4,6 +4,8 @@
 
 Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Generated with [cardano-init](https://github.com/input-output-hk/cardano-init) `--contracts-library` and built on IOG's [ContractsLibrary](https://github.com/input-output-hk/contracts-library): the treasury follows its smart-wallet design and imports its checks.
 
+- **Live demo (preprod):** [khoom.wecoode.it](https://khoom.wecoode.it). Sign in with Eternl or Lace on preprod, MetaMask, Unisat or Xverse
+- **Pitch:** [docs/pitch/khoom-export/khoom-pitch.pdf](docs/pitch/khoom-export/khoom-pitch.pdf)
 - **Product requirements:** [docs/PRD.md](docs/PRD.md)
 - **Protocol specification:** [spec/](spec/)
 
@@ -17,9 +19,26 @@ Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Ge
 
 ## Deployed on preprod
 
-| Script | Address / policy ID |
-|---|---|
-| _to be filled at deployment_ | |
+Plutus V3, compiled with Aiken v1.1.24. `just addresses` writes every hash and address to `blueprint/addresses.json`.
+
+| Script | Hash | On preprod |
+|---|---|---|
+| `payroll` (spend) | `ae1900f08ff68d255f62c8aeaf07ee98e43641bcd34804a1190377ab` | One script for every company and period. Payroll UTxOs sit at the script with the treasury's stake credential, e.g. [`addr_test1xzhpjq8s…guen0j`](https://preprod.cardanoscan.io/address/addr_test1xzhpjq8s3lmg6f2lvty2atc8a6vwgdjphnf5sp9pryph026vwgypgysz8627dg2yc596wgumpznhlmazjetj2dqp67asguen0j) |
+| `unlock_after` (spend rule, withdraw-0) | `4774cee0b057b50163eef3759748f28b8aa732f0e3e1ed36777b84c6` | Registered: [`stake_test17prhfnhq…f3snw3dfj`](https://preprod.cardanoscan.io/stakekey/stake_test17prhfnhqkptm2qtrameht96g729c4fej7r37rmfkwaacf3snw3dfj) |
+| `spend_limit` (spend rule, withdraw-0) | `81afc5f9dc32ad7eb765b55880f4ce51edc46f4d71683df820abb4dc` | Registered: [`stake_test17zq6l30e…fhqhwvu7z`](https://preprod.cardanoscan.io/stakekey/stake_test17zq6l30emse26l4hvk643q85eeg7m3r0f4cks00cyz4mfhqhwvu7z) |
+| `smart_account` (mint, spend, withdraw, publish) | `0b44188d8ce503404f7287247ae16ab891e96894cd09729d92464eb8` before its `seed` parameter | One instance per treasury, parameterised by the UTxO its creation spends. Example: hash and settings NFT policy `4c72081412023e95e6a144c50ba7239b08a77fefa29657253401d7bb` (asset `settings`), address [`addr_test1xpx8yzq5…ux53c0`](https://preprod.cardanoscan.io/address/addr_test1xpx8yzq5zgpra90x59zv2za8ywds3fmla73fv4e9xsqa0w6vwgypgysz8627dg2yc596wgumpznhlmazjetj2dqp67asux53c0) |
+
+A full run on preprod, 12 Dec 2026, through Khoom's API (`just payroll-preprod submit`). Every spend from the treasury carries the approvals of a Cardano key and an Ethereum key:
+
+| Step | Fee | Transaction |
+|---|---:|---|
+| Treasury created, 2 of 2 (Cardano + Ethereum), settings NFT minted | 0.47 ADA | [e6bc1785…039a](https://preprod.cardanoscan.io/transaction/e6bc1785e0b89118a3d818a2e5046ab889a46365254a8c730211a4b695f1039a) |
+| The treasury swaps 20 ADA on Minswap V2 | 0.54 ADA | [57aa5e8e…ac84](https://preprod.cardanoscan.io/transaction/57aa5e8ed190d4ccea0ca3a22a5285d234b8224e134f0177cd8308162f29ac84) |
+| Minswap's batcher fills it: 12.35 tUSDM to the treasury | | [9bec0b00…d109](https://preprod.cardanoscan.io/transaction/9bec0b004da5e09380df793e9d92dd6d6d229cb569357fb89d95b1d49252d109) |
+| Payroll run in tUSDM, 1 month × 2 employees, with the Khoom fee | 0.56 ADA | [929f9f00…f03b](https://preprod.cardanoscan.io/transaction/929f9f00ce06f677a72dc6f857a1be1235108a92cff93908004a5f6e171bf03b) |
+| An employee claims 2 tUSDM from their own wallet | 0.47 ADA | [b0e387a0…bd6b](https://preprod.cardanoscan.io/transaction/b0e387a09d49fa0a8e61f2d670240cc31276151a40106ddaf6aa4ed3c14abd6b) |
+| The company reclaims the unclaimed salary | 0.77 ADA | [b04a8e9a…0672](https://preprod.cardanoscan.io/transaction/b04a8e9ac42c7e5d02d59919ef1a2bbef03714f35a749c0f2bedafffc9570672) |
+| The treasury pays its ADA and tUSDM back | 0.52 ADA | [f45a6ac4…6193](https://preprod.cardanoscan.io/transaction/f45a6ac426542db1a18018effee76239841d877b0b5fd8116f40286b213e6193) |
 
 The demo runs as two Docker images built from the repo root: `backend/Dockerfile` (compiles the validators with Aiken, then serves the API on :4000) and `frontend/Dockerfile` (Next.js standalone on :3000, with `NEXT_PUBLIC_API_URL` as a build argument). The API reads `DATABASE_URL`, `DEMETER_API_KEY` and `CORS_ORIGINS` from its environment. The `Docker` workflow builds and starts both images on every push to `main`, and on pull requests that change the Dockerfiles, the dependencies or `frontend/next.config.ts`.
 

@@ -1,10 +1,13 @@
 # Khoom
 
+![Khoom: team money, shared control. The on-chain back office for teams on Cardano.](docs/readme-cover.png)
+
 **The on-chain back office for teams on Cardano.** A company keeps its treasury in a multisig smart account, whose signers can use Cardano, Ethereum or Bitcoin wallets, and from that one place pays salaries, distributes community rewards and uses DeFi, with every move approved by the agreed number of signers.
 
 Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Generated with [cardano-init](https://github.com/input-output-hk/cardano-init) `--contracts-library` and built on IOG's [ContractsLibrary](https://github.com/input-output-hk/contracts-library): the treasury follows its smart-wallet design and imports its checks.
 
 - **Live demo (preprod):** [khoom.wecoode.it](https://khoom.wecoode.it). Sign in with Eternl or Lace on preprod, MetaMask, Unisat or Xverse
+- **Demo video (3:44):** [docs/demo/khoom-demo.mp4](docs/demo/khoom-demo.mp4). Recorded on preprod; narration voiced with ElevenLabs, music "Chillwave" by The_Mountain from Pixabay
 - **Pitch:** [docs/pitch/khoom-export/khoom-pitch.pdf](docs/pitch/khoom-export/khoom-pitch.pdf)
 - **Product requirements:** [docs/PRD.md](docs/PRD.md)
 - **Protocol specification:** [spec/](spec/)

@@ -98,8 +98,9 @@ smoke-preprod arg="": _install build-on-chain build-off-chain
     @npm run --silent smoke:preprod -w backend -- {{arg}}
 
 # A payroll and a reward drop on preprod through the API with the test wallet: run, claim,
-# reclaims, a drop and its claim, funds back. No argument: read the wallets and balances only.
-# `submit`: send it all (about 14 transactions).
+# reclaims, a drop and its claim, funds back. No argument: read the wallets, balances and a swap
+# quote only. `submit`: send it all in ADA (about 14 transactions). `submit-token`: swap ADA for
+# tUSDM on Minswap, then a run in tUSDM, a claim, a reclaim, funds back (about 9 transactions).
 payroll-preprod arg="": _install build-on-chain build-off-chain
     @npm run --silent payroll:preprod -w backend -- {{arg}}
 

@@ -8,7 +8,7 @@ Built for the [Cardano DevX Hackathon 2026](https://alwaystrue.io/hackathon). Ge
 
 - **Live demo (preprod):** [khoom.wecoode.it](https://khoom.wecoode.it). Sign in with Eternl or Lace on preprod, MetaMask, Unisat or Xverse
 - **Demo video (3:44):** [watch it below](#demo-video) or download [docs/demo/khoom-demo.mp4](docs/demo/khoom-demo.mp4)
-- **Pitch:** [docs/pitch/khoom-export/khoom-pitch.pdf](docs/pitch/khoom-export/khoom-pitch.pdf)
+- **Pitch:** [khoom-pitch.pdf](khoom-pitch.pdf)
 - **Product requirements:** [docs/PRD.md](docs/PRD.md)
 - **Protocol specification:** [spec/](spec/)
 

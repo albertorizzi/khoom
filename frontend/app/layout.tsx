@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
+import { SITE_URL, sharePreview } from "@/lib/site";
 
 const manrope = Manrope({
   variable: "--font-manrope",
@@ -9,9 +10,14 @@ const manrope = Manrope({
   display: "swap",
 });
 
+const title = "Khoom";
+const description = "Treasury, payroll and rewards for teams on Cardano";
+
 export const metadata: Metadata = {
-  title: "Khoom",
-  description: "Treasury, payroll and rewards for teams on Cardano",
+  metadataBase: new URL(SITE_URL),
+  title,
+  description,
+  ...sharePreview(title, description),
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
